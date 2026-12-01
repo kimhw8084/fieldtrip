@@ -1,16 +1,10 @@
-import type { DayPlan } from "@/domain/model"
+import type { DayPlan, Segment } from "@/domain/model"
+import { mapSegmentCoordinates } from "./map-routes"
 
 export type MapCoordinate = [longitude: number, latitude: number]
 
-function usableRouteCoordinates(segments: { geometry: MapCoordinate[] | null }[] | undefined): MapCoordinate[] | null {
-  const geometry = segments?.find((segment) => segment.geometry && segment.geometry.length > 1)?.geometry
-  if (!geometry) return null
-
-  const coordinates = geometry.filter(([longitude, latitude]) =>
-    Number.isFinite(longitude) && Number.isFinite(latitude)
-    && longitude >= -180 && longitude <= 180
-    && latitude >= -90 && latitude <= 90,
-  )
+function usableRouteCoordinates(segments: Segment[] | undefined): MapCoordinate[] | null {
+  const coordinates = segments?.flatMap((segment) => mapSegmentCoordinates(segment) ?? []) ?? []
   return coordinates.length > 1 ? coordinates : null
 }
 

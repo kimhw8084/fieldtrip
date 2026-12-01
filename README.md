@@ -26,7 +26,7 @@ Playwright runs five browser projects: Chromium, Firefox, desktop WebKit, tablet
 
 Fieldtrip combines a day timeline, map, selected-stop inspector, and one-handed Today actions. It supports trip import/export, local bookings and costs, evidence records, scenario branches, undo, route references, weather requests, and user-supplied offline map packs. It keeps uncertain hours, access details, transport facts, and geometry explicitly unknown until evidence is entered.
 
-The product is a working candidate, not a family-ready travel authority. Transit schedules, live service, venue hours, venue entrances, family access, and route geometry need current, field-level sources. The included Sapporo rail data is licensed network context, not a timetable or a route plan. Review [`PUBLICATION_SCOPE.md`](PUBLICATION_SCOPE.md) and the feature inventory before relying on any capability.
+The product is a working candidate, not a family-ready travel authority. Transit schedules, live service, venue hours, venue entrances, family access, and route geometry need current, field-level sources. The included Hokkaido rail data is licensed network context, not a timetable or a route plan. Review [`PUBLICATION_SCOPE.md`](PUBLICATION_SCOPE.md) and the feature inventory before relying on any capability.
 
 ## Privacy and external services
 

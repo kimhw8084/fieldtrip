@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Download, LocateFixed, RefreshCw } from "lucide-react"
-import { addProtocol, AttributionControl, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Point as MapPoint, setWorkerUrl, type GeoJSONSource, type MapMouseEvent, type StyleSpecification } from "maplibre-gl"
+import { addProtocol, AttributionControl, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Point as MapPoint, setWorkerUrl, type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent, type StyleSpecification } from "maplibre-gl"
 import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
 import { PMTiles, Protocol } from "pmtiles"
-import type { Feature, FeatureCollection, LineString, Point as GeoJSONPoint } from "geojson"
+import type { Feature, FeatureCollection, Point as GeoJSONPoint } from "geojson"
 import type { DayPlan, Place } from "@/domain/model"
 import { selectedRouteCoordinates, type MapCoordinate } from "@/domain/map-camera"
+import { buildMapRouteFeatures, mapSegmentCoordinates, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
 import { connectionTiming } from "@/domain/schedule"
 import type { OfflineMapPack } from "@/lib/database"
 import { IndexedDbPackSource } from "@/lib/offline-pmtiles"
@@ -46,49 +47,7 @@ function installProtocol(pack: OfflineMapPack, onCorruption: (message: string) =
 
 const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
 
-function routeGeoJson(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null) {
-  const features: Feature<LineString>[] = []
-  for (const [dayIndex, day] of days.entries()) {
-    for (const [index, leg] of day.legs.entries()) {
-      const segment = leg.segments.find((item) => item.geometry && item.geometry.length > 1)
-      if (!segment?.geometry) continue
-      const line: Feature<LineString> = {
-        type: "Feature",
-        id: leg.id,
-        properties: {
-          legId: leg.id,
-          routeId: leg.id,
-          dayId: day.id,
-          color: routePalette[dayIndex % routePalette.length],
-          weight: leg.id === selectedLegId ? 6 : 3.5,
-          offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (index - (day.legs.length - 1) / 2) * 1.4,
-        },
-        geometry: { type: "LineString", coordinates: segment.geometry },
-      }
-      features.push(line)
-    }
-    for (const [index, activity] of day.activities.entries()) {
-      const segment = activity.segments?.find((item) => item.geometry && item.geometry.length > 1)
-      if (!segment?.geometry) continue
-      features.push({
-        type: "Feature",
-        id: `activity-route:${activity.id}`,
-        properties: {
-          activityId: activity.id,
-          routeId: activity.id,
-          dayId: day.id,
-          color: routePalette[dayIndex % routePalette.length],
-          weight: activity.id === selectedActivityId ? 6 : 3.5,
-          offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (index - (day.activities.length - 1) / 2) * 1.1,
-        },
-        geometry: { type: "LineString", coordinates: segment.geometry },
-      })
-    }
-  }
-  return { type: "FeatureCollection", features } as FeatureCollection<LineString>
-}
-
-function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number, number], before: [number, number], after: [number, number], places: Place[], label: string): [number, number] {
+function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number, number], before: [number, number], after: [number, number], places: Place[], label: string, occupiedLabels: [number, number][] = []): [number, number] | null {
   if (!map) return anchor
   const mapRect = map.getContainer().getBoundingClientRect()
   const center = map.project(anchor)
@@ -99,13 +58,19 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
   const length = Math.hypot(dx, dy) || 1
   const normalX = -dy / length
   const normalY = dx / length
-  const halfWidth = Math.min(116, Math.max(60, Math.max(...label.split("\n").map((line) => line.length)) * 3.2))
-  const halfHeight = 24
+  const halfWidth = Math.min(122, Math.max(70, Math.max(...label.split("\n").map((line) => line.length)) * 3.2))
+  const estimatedLines = label.split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 40)), 0)
+  const halfHeight = Math.max(18, estimatedLines * 8 + 7)
   const placeOffsets = collisionOffsets(map, places)
   const markerPoints = places.map((place, index) => {
     const position = map.project(place.coordinate!)
     return new MapPoint(position.x + placeOffsets[index][0], position.y + placeOffsets[index][1])
   })
+  const markerBoxes = Array.from(map.getContainer().querySelectorAll<HTMLElement>(".map-place-hit")).map((element) => {
+    const bounds = element.getBoundingClientRect()
+    return { left: bounds.left - mapRect.left, right: bounds.right - mapRect.left, top: bounds.top - mapRect.top, bottom: bounds.bottom - mapRect.top }
+  })
+  const occupiedPoints = occupiedLabels.map((coordinate) => map.project(coordinate))
   const overlayBoxes = [".map-top-controls", ".map-provider-note", ".map-status", ".map-route-tray", ".time-scrubber", ".map-focus-button", ".maplibregl-ctrl-top-right", ".maplibregl-ctrl-bottom-right", "#plan-pane"]
     .flatMap((selector) => {
       const element = document.querySelector<HTMLElement>(selector)
@@ -114,78 +79,93 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
       if (bounds.width === 0 || bounds.height === 0) return []
       return [{ left: bounds.left - mapRect.left, right: bounds.right - mapRect.left, top: bounds.top - mapRect.top, bottom: bounds.bottom - mapRect.top }]
     })
-  const offsets = [48, -48, 72, -72, 96, -96, 120, -120]
-  const score = (offset: number) => {
-    const x = center.x + normalX * offset
-    const y = center.y + normalY * offset
-    const overlayPenalty = overlayBoxes.some((box) => x + halfWidth >= box.left && x - halfWidth <= box.right && y + halfHeight >= box.top && y - halfHeight <= box.bottom) ? 10_000 : 0
+  const offsets: [number, number][] = [[0, 0]]
+  for (const radius of [36, 56, 76, 96, 128, 160, 192]) {
+    for (let step = 0; step < 8; step += 1) {
+      const angle = (Math.PI * 2 * step) / 8
+      offsets.push([Math.cos(angle) * radius, Math.sin(angle) * radius])
+    }
+  }
+  offsets.push(...[48, -48, 72, -72, 96, -96, 120, -120].map((distance) => [normalX * distance, normalY * distance] as [number, number]))
+  const score = ([offsetX, offsetY]: [number, number]) => {
+    const x = center.x + offsetX
+    const y = center.y + offsetY
+    const overlayPenalty = overlayBoxes.some((box) => x + halfWidth >= box.left && x - halfWidth <= box.right && y + halfHeight >= box.top && y - halfHeight <= box.bottom)
+      || x - halfWidth < 4 || x + halfWidth > mapRect.width - 4 || y - halfHeight < 4 || y + halfHeight > mapRect.height - 4 ? 10_000 : 0
     const markerClearance = markerPoints.length ? Math.min(...markerPoints.map((marker) => {
       const gapX = Math.max(0, Math.abs(marker.x - x) - halfWidth)
       const gapY = Math.max(0, Math.abs(marker.y - y) - halfHeight)
       return Math.hypot(gapX, gapY) - 22
     })) : 0
-    return markerClearance - overlayPenalty
+    const labelClearance = occupiedPoints.length ? Math.min(...occupiedPoints.map((point) => Math.hypot(point.x - x, point.y - y) - halfWidth - 34)) : 1000
+    const markerPenalty = markerPoints.length && markerClearance < 0 ? 10_000 : 0
+    const actualMarkerCollision = markerBoxes.some((box) => x + halfWidth >= box.left && x - halfWidth <= box.right && y + halfHeight >= box.top && y - halfHeight <= box.bottom)
+    const labelPenalty = occupiedPoints.length && labelClearance < 0 ? 10_000 : 0
+    return Math.min(markerClearance, labelClearance) - overlayPenalty - markerPenalty - (actualMarkerCollision ? 10_000 : 0) - labelPenalty - Math.hypot(offsetX, offsetY) * 0.18
   }
   const offset = offsets.reduce((best, candidate) => score(candidate) > score(best) ? candidate : best)
-  return map.unproject(new MapPoint(center.x + normalX * offset, center.y + normalY * offset)).toArray()
+  if (score(offset) <= -5_000) return null
+  return map.unproject(new MapPoint(center.x + offset[0], center.y + offset[1])).toArray()
 }
 
-function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, selectedLegId: string | null, selectedActivityId: string | null, places: Place[] = []) {
+function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, selectedLegId: string | null, selectedActivityId: string | null, places: Place[] = [], locale: Locale = "en") {
   const features: Feature<GeoJSONPoint>[] = []
+  const occupiedLabels: [number, number][] = []
   for (const day of days) {
     for (const leg of day.legs) {
       if (!selectedLegId || leg.id !== selectedLegId) continue
-      const segment = leg.segments.find((item) => item.geometry && item.geometry.length > 1)
-      if (!segment?.geometry) continue
       const timing = connectionTiming(day, leg)
-      const duration = timing.durationMinutes === null ? "duration unknown" : `${Math.round(timing.durationMinutes)} min`
-      const timingLabel = timing.departure && timing.arrival
-        ? `${timing.timingSource === "planned" ? "Plan " : ""}${timing.departure} → ${timing.arrival} · ${duration}`
-        : `depart ${timing.departure ?? "—"} · arrive ${timing.arrival ?? "—"} · ${duration}`
-      const label = `${leg.label}\n${timingLabel}`
-      const coordinateIndex = Math.floor((segment.geometry.length - 1) / 2)
-      let anchor = segment.geometry[coordinateIndex]
-      const lineOffset = (days.indexOf(day) - (days.length - 1) / 2) * 2.5 + (day.legs.indexOf(leg) - (day.legs.length - 1) / 2) * 1.4
-      if (map && segment.geometry.length > 1 && lineOffset !== 0) {
-        const before = map.project(segment.geometry[Math.max(0, coordinateIndex - 1)])
-        const after = map.project(segment.geometry[Math.min(segment.geometry.length - 1, coordinateIndex + 1)])
-        const length = Math.hypot(after.x - before.x, after.y - before.y) || 1
-        const offsetPoint = map.project(anchor)
-        anchor = map.unproject(new MapPoint(offsetPoint.x - ((after.y - before.y) / length) * lineOffset, offsetPoint.y + ((after.x - before.x) / length) * lineOffset)).toArray()
+      for (const [segmentIndex, segment] of leg.segments.entries()) {
+        const coordinates = mapSegmentCoordinates(segment)
+        if (!coordinates) continue
+        const coordinateIndex = Math.floor((coordinates.length - 1) / 2)
+        const departure = segment.departure ?? (leg.segments.length === 1 ? timing.departure : null)
+        const arrival = segment.arrival ?? (leg.segments.length === 1 ? timing.arrival : null)
+        const durationMinutes = segment.durationMinutes ?? (leg.segments.length === 1 ? timing.durationMinutes : null)
+        const duration = durationMinutes === null ? (locale === "ko" ? "소요 시간 미확인" : "duration unknown") : `${Math.round(durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " est.") : ""}`
+        const timingLabel = departure && arrival ? `${departure} → ${arrival} · ${duration}` : `depart ${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
+        const part = leg.segments.length > 1 ? ` · ${segmentIndex + 1}/${leg.segments.length}` : ""
+        const labelTitle = leg.segments.length > 1 ? `${segmentIndex + 1}/${leg.segments.length} · ${segment.mode}` : leg.label
+        const label = `${labelTitle}${part && leg.segments.length === 1 ? part : ""}\n${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}`
+        let anchor: [number, number] | null = coordinates[coordinateIndex]
+        const lineOffset = (days.indexOf(day) - (days.length - 1) / 2) * 2.5 + (day.legs.indexOf(leg) - (day.legs.length - 1) / 2) * 1.4
+        if (map && coordinates.length > 1 && lineOffset !== 0) {
+          const before = map.project(coordinates[Math.max(0, coordinateIndex - 1)])
+          const after = map.project(coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)])
+          const length = Math.hypot(after.x - before.x, after.y - before.y) || 1
+          const offsetPoint = map.project(anchor)
+          anchor = map.unproject(new MapPoint(offsetPoint.x - ((after.y - before.y) / length) * lineOffset, offsetPoint.y + ((after.x - before.x) / length) * lineOffset)).toArray()
+        }
+        anchor = collisionSafeLabelAnchor(map, anchor, coordinates[Math.max(0, coordinateIndex - 1)], coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)], places, label, occupiedLabels)
+        if (!anchor) continue
+        occupiedLabels.push(anchor)
+        features.push({ type: "Feature", id: `label:${leg.id}:${segment.id}`, properties: { routeId: leg.id, label, color: routePalette[days.indexOf(day) % routePalette.length] }, geometry: { type: "Point", coordinates: anchor } })
       }
-      anchor = collisionSafeLabelAnchor(map, anchor, segment.geometry[Math.max(0, coordinateIndex - 1)], segment.geometry[Math.min(segment.geometry.length - 1, coordinateIndex + 1)], places, label)
-      features.push({
-        type: "Feature",
-        id: `label:${leg.id}`,
-        properties: { routeId: leg.id, label, color: routePalette[days.indexOf(day) % routePalette.length] },
-        geometry: { type: "Point", coordinates: anchor },
-      })
     }
     const activity = day.activities.find((item) => item.id === selectedActivityId)
-    const segment = activity?.segments?.find((item) => item.geometry && item.geometry.length > 1)
-    if (activity && segment?.geometry) {
-      const coordinateIndex = Math.floor((segment.geometry.length - 1) / 2)
-      let anchor = segment.geometry[coordinateIndex]
-      if (map && segment.geometry.length > 1) {
-        const before = map.project(segment.geometry[Math.max(0, coordinateIndex - 1)])
-        const after = map.project(segment.geometry[Math.min(segment.geometry.length - 1, coordinateIndex + 1)])
+    if (!activity) continue
+    for (const [segmentIndex, segment] of (activity.segments ?? []).entries()) {
+      const coordinates = mapSegmentCoordinates(segment)
+      if (!coordinates) continue
+      const coordinateIndex = Math.floor((coordinates.length - 1) / 2)
+      const departure = segment.departure ?? activity.targetStart
+      const arrival = segment.arrival ?? activity.targetEnd
+      const duration = segment.durationMinutes === null ? (locale === "ko" ? "소요 시간 미확인" : "duration unknown") : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " est.") : ""}`
+      const part = activity.segments!.length > 1 ? ` · ${segmentIndex + 1}/${activity.segments!.length}` : ""
+      const timingLabel = departure && arrival ? `${departure} → ${arrival} · ${duration}` : `depart ${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
+      const label = `${activity.title}${part}\n${segment.mode} · ${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}`
+      let anchor: [number, number] | null = coordinates[coordinateIndex]
+      if (map && coordinates.length > 1) {
+        const before = map.project(coordinates[Math.max(0, coordinateIndex - 1)])
+        const after = map.project(coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)])
         const length = Math.hypot(after.x - before.x, after.y - before.y) || 1
         const offsetPoint = map.project(anchor)
         anchor = map.unproject(new MapPoint(offsetPoint.x - ((after.y - before.y) / length) * 2.5, offsetPoint.y + ((after.x - before.x) / length) * 2.5)).toArray()
       }
-      const departure = segment.departure ?? activity.targetStart
-      const arrival = segment.arrival ?? activity.targetEnd
-      const duration = segment.durationMinutes === null ? "duration unknown" : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? " estimate" : ""}`
-      const planned = !segment.departure && activity.targetStart ? "Plan " : ""
-      const timingLabel = departure && arrival ? `${planned}${departure} → ${arrival} · ${duration}` : `depart ${planned}${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
-      const label = `${activity.title}\n${timingLabel}`
-      anchor = collisionSafeLabelAnchor(map, anchor, segment.geometry[Math.max(0, coordinateIndex - 1)], segment.geometry[Math.min(segment.geometry.length - 1, coordinateIndex + 1)], places, label)
-      features.push({
-        type: "Feature",
-        id: `label:activity:${activity.id}`,
-        properties: { routeId: activity.id, label, color: routePalette[days.indexOf(day) % routePalette.length] },
-        geometry: { type: "Point", coordinates: anchor },
-      })
+      anchor = collisionSafeLabelAnchor(map, anchor, coordinates[Math.max(0, coordinateIndex - 1)], coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)], places, label, occupiedLabels)
+      if (!anchor) continue
+      occupiedLabels.push(anchor)
+      features.push({ type: "Feature", id: `label:activity:${activity.id}:${segment.id}`, properties: { routeId: activity.id, label, color: routePalette[days.indexOf(day) % routePalette.length] }, geometry: { type: "Point", coordinates: anchor } })
     }
   }
   return { type: "FeatureCollection", features } as FeatureCollection<GeoJSONPoint>
@@ -193,39 +173,37 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
 
 function syncRouteLabelMarker(
   map: MapLibreMap,
-  markerRef: { current: Marker | null },
+  markerRef: { current: Marker[] },
   days: DayPlan[],
   selectedLegId: string | null,
   selectedActivityId: string | null,
   places: Place[],
+  locale: Locale,
 ) {
-  const feature = routeLabelGeoJson(days, map, selectedLegId, selectedActivityId, places).features[0]
-  if (!feature || feature.geometry.type !== "Point" || !feature.properties) {
-    markerRef.current?.remove()
-    markerRef.current = null
-    return
-  }
-
-  const [longitude, latitude] = feature.geometry.coordinates
-  const label = String(feature.properties.label ?? "")
-  const color = String(feature.properties.color ?? "#202326")
-  let marker = markerRef.current
-  let element = marker?.getElement()
-  const needsAdd = !marker || !element
-  if (!marker || !element) {
-    element = document.createElement("div")
-    element.className = "map-route-label"
-    element.dataset.testid = "map-selected-route-label"
-    element.setAttribute("role", "note")
-    marker = new Marker({ element, anchor: "center" })
-    markerRef.current = marker
-  }
-  element.textContent = label
-  element.title = label.replace("\n", " · ")
-  element.setAttribute("aria-label", label.replace("\n", " · "))
-  element.style.setProperty("--route-label-color", color)
-  marker.setLngLat([longitude, latitude])
-  if (needsAdd) marker.addTo(map)
+  const features = routeLabelGeoJson(days, map, selectedLegId, selectedActivityId, places, locale).features
+  while (markerRef.current.length > features.length) markerRef.current.pop()?.remove()
+  features.forEach((feature, index) => {
+    if (feature.geometry.type !== "Point" || !feature.properties) return
+    const [longitude, latitude] = feature.geometry.coordinates
+    const label = String(feature.properties.label ?? "")
+    const color = String(feature.properties.color ?? "#202326")
+    let marker = markerRef.current[index]
+    let element = marker?.getElement()
+    if (!marker || !element) {
+      element = document.createElement("div")
+      element.className = "map-route-label"
+      element.dataset.testid = index === 0 ? "map-selected-route-label" : `map-selected-route-label-${index + 1}`
+      element.setAttribute("role", "note")
+      marker = new Marker({ element, anchor: "center" })
+      markerRef.current[index] = marker
+    }
+    element.textContent = label
+    element.title = label.replaceAll("\n", " · ")
+    element.setAttribute("aria-label", label.replaceAll("\n", " · "))
+    element.style.setProperty("--route-label-color", color)
+    marker.setLngLat([longitude, latitude])
+    if (!element.isConnected) marker.addTo(map)
+  })
 }
 
 function fitMapCoordinates(
@@ -386,10 +364,11 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   const mapRef = useRef<MapLibreMap | null>(null)
   const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null)
   const markerRefs = useRef<Marker[]>([])
-  const routeLabelMarkerRef = useRef<Marker | null>(null)
+  const routeLabelMarkerRef = useRef<Marker[]>([])
   const previewMarkerRef = useRef<Marker | null>(null)
   const selectedLegIdRef = useRef(selectedLegId)
   const selectedActivityIdRef = useRef(selectedActivityId)
+  const localeRef = useRef(locale)
   const coordinatePickingRef = useRef(coordinatePicking)
   const [status, setStatus] = useState<"loading" | "ready" | "offline" | "error">("loading")
   const [mapIdle, setMapIdle] = useState(false)
@@ -411,22 +390,20 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   const selectedCoordinateIsStale = selectedCoordinateEvidence?.status === "stale" || Boolean(selectedCoordinateEvidence?.validUntil && day.date > selectedCoordinateEvidence.validUntil.slice(0, 10))
   const selectedCoordinateIsVerified = selectedCoordinateEvidence?.status === "verified" && !selectedCoordinateIsStale
   const selectedPlaceZoom = selectedPlace?.coordinate ? Math.min(selectedCoordinateIsVerified ? selectedPlace.coordinateKind === "venue_entrance" ? 17 : 15.5 : 13.5, offlineMapPack?.maxZoom ?? 19) : null
-  const selectedRouteId = selectedLegId ?? selectedActivityId
   const selectedRoute = useMemo(() => selectedRouteCoordinates(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
-  const geojson = useMemo(() => routeGeoJson(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
+  const geojson = useMemo(() => buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
   const geojsonRef = useRef(geojson)
   const transportActivities = day.activities.filter((activity) => activity.status !== "skipped" && activity.transport)
     .sort((left, right) => Number(right.id === selectedActivityId) - Number(left.id === selectedActivityId))
   const routeCount = day.legs.length + transportActivities.length
   const expandedRouteList = expandedRouteDayId === day.id
-  const renderableRouteCount = day.legs.filter((leg) => leg.segments.some((segment) => segment.geometry?.length && segment.geometry.length > 1)).length
-    + transportActivities.filter((activity) => activity.segments?.some((segment) => segment.geometry?.length && segment.geometry.length > 1)).length
-  const routeGeometrySummary = routeCount > 0
-    ? locale === "ko" ? `경로 ${renderableRouteCount}/${routeCount}개 지도화` : `${renderableRouteCount} of ${routeCount} connections have geometry`
-    : `${renderableRouteCount} sourced line${renderableRouteCount === 1 ? "" : "s"} · map view`
-  const compactRouteGeometrySummary = routeCount > 0
-    ? locale === "ko" ? `${renderableRouteCount}/${routeCount} 지도화` : `${renderableRouteCount}/${routeCount} mapped`
-    : locale === "ko" ? `${renderableRouteCount}개 경로` : `${renderableRouteCount} lines`
+  const routeCoverage = routeGeometryCoverage([day])
+  const routeGeometrySummary = locale === "ko"
+    ? `구간 ${routeCoverage.mapped}/${routeCoverage.total} · 확인 ${routeCoverage.verified} · 참고 ${routeCoverage.reference} · 도식 ${routeCoverage.schematic} · 미확인 ${routeCoverage.unknown}`
+    : `${routeCoverage.mapped}/${routeCoverage.total} segments · ${routeCoverage.verified} verified · ${routeCoverage.reference} reference · ${routeCoverage.schematic} schematic · ${routeCoverage.unknown} unknown`
+  const compactRouteGeometrySummary = locale === "ko"
+    ? `${routeCoverage.mapped}/${routeCoverage.total} 구간 표시`
+    : `${routeCoverage.mapped}/${routeCoverage.total} segments mapped`
   const hasPlanEntries = shownDays.some((shownDay) => shownDay.activities.length > 0 || shownDay.legs.length > 0)
   const hasSourcedMapFeatures = activePlaces.length > 0 || geojson.features.length > 0
   const missingBasemap = !offlineMapPack && !onlineBasemap
@@ -448,6 +425,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   useEffect(() => { shownDaysRef.current = shownDays }, [shownDays])
   useEffect(() => { selectedLegIdRef.current = selectedLegId }, [selectedLegId])
   useEffect(() => { selectedActivityIdRef.current = selectedActivityId }, [selectedActivityId])
+  useEffect(() => { localeRef.current = locale }, [locale])
   useEffect(() => { coordinatePickingRef.current = coordinatePicking }, [coordinatePicking])
   useEffect(() => { activePlacesRef.current = activePlaces }, [activePlaces])
   useEffect(() => { geojsonRef.current = geojson }, [geojson])
@@ -524,9 +502,11 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
         layers: [
           { id: "background", type: "background", paint: { "background-color": dark ? "#17191b" : "#e9e8e3" } },
           ...baseLayers,
-          { id: "route-casing", type: "line", source: "routes", paint: { "line-color": dark ? "#f0f1ef" : "#ffffff", "line-width": ["case", ["==", ["get", "routeId"], selectedRouteId ?? ""], 9, 7], "line-offset": ["get", "offset"], "line-opacity": 0.86, "line-blur": 0.5 } },
-          { id: "route-lines", type: "line", source: "routes", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-opacity": ["case", ["==", ["get", "routeId"], selectedRouteId ?? ""], 1, 0.8] } },
-          { id: "route-arrows", type: "symbol", source: "routes", layout: { "symbol-placement": "line", "symbol-spacing": 160, "icon-image": "fieldtrip-arrow", "icon-size": 0.72, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } },
+          { id: "route-casing", type: "line", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], paint: { "line-color": dark ? "#f0f1ef" : "#ffffff", "line-width": ["+", ["get", "weight"], 3], "line-offset": ["get", "offset"], "line-opacity": 0.9 } },
+          { id: "route-lines-verified", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "verified"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-opacity": 1 } },
+          { id: "route-lines-reference", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "reference"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [2, 1.4], "line-opacity": 0.88 } },
+          { id: "route-lines-schematic", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "schematic"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": dark ? "#9b9da0" : "#777a7c", "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [0.7, 2.2], "line-opacity": 0.76 } },
+          { id: "route-arrows", type: "symbol", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], layout: { "symbol-placement": "line", "symbol-spacing": 160, "icon-image": "fieldtrip-arrow", "icon-size": 0.72, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } },
         ],
       },
     })
@@ -547,7 +527,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     map.addControl(new NavigationControl({ showCompass: false }), "top-right")
     map.addControl(new AttributionControl({ compact: true }), "bottom-right")
     const updateRouteLabel = () => {
-      syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current)
+      syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current, localeRef.current)
     }
     const updateViewport = () => {
       const center = map.getCenter()
@@ -566,25 +546,45 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     map.on("movestart", () => setMapIdle(false))
     map.on("idle", () => setMapIdle(true))
     map.on("moveend", () => { updateRouteLabel(); updateViewport() })
+    map.on("resize", updateRouteLabel)
+    const routeLabelOverlayObserver = new ResizeObserver(() => requestAnimationFrame(updateRouteLabel))
+    for (const element of document.querySelectorAll<HTMLElement>(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, .maplibregl-ctrl, #plan-pane")) routeLabelOverlayObserver.observe(element)
+    const routeLabelAfterTransition = (event: Event) => {
+      if (event.target instanceof Element && event.target.matches(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, #plan-pane, .map-region")) requestAnimationFrame(updateRouteLabel)
+    }
+    document.addEventListener("transitionend", routeLabelAfterTransition, true)
+    let routeLabelLayoutTimer = 0
+    const routeLabelLayoutObserver = new MutationObserver(() => {
+      window.clearTimeout(routeLabelLayoutTimer)
+      routeLabelLayoutTimer = window.setTimeout(() => requestAnimationFrame(updateRouteLabel), 420)
+    })
+    for (const element of document.querySelectorAll<HTMLElement>(".app-shell, #plan-pane, .map-region")) routeLabelLayoutObserver.observe(element, { attributes: true, attributeFilter: ["class", "style", "data-sheet"] })
     map.on("error", (event) => {
       if (onlineBasemap || event.error?.message?.toLowerCase().includes("tile") || event.error?.message?.toLowerCase().includes("fetch")) setStatus("offline")
       else setStatus((current) => current === "ready" ? current : "error")
     })
-    map.on("click", "route-lines", (event) => {
+    const handleRouteClick = (event: MapLayerMouseEvent) => {
       if (coordinatePickingRef.current) return
       const properties = event.features?.[0]?.properties
       if (typeof properties?.legId === "string") onSelectLeg(properties.legId)
       else if (typeof properties?.activityId === "string") onSelectActivity(properties.activityId)
-    })
+    }
+    map.on("click", "route-lines-verified", handleRouteClick)
+    map.on("click", "route-lines-reference", handleRouteClick)
+    map.on("click", "route-lines-schematic", handleRouteClick)
 
     return () => {
       cancelAnimationFrame(resizeFrame)
       window.removeEventListener("resize", resizeMap)
+      document.removeEventListener("transitionend", routeLabelAfterTransition, true)
+      routeLabelOverlayObserver.disconnect()
+      routeLabelLayoutObserver.disconnect()
+      window.clearTimeout(routeLabelLayoutTimer)
       resizeObserver.disconnect()
       markerRefs.current.forEach((marker) => marker.remove())
       markerRefs.current = []
-      routeLabelMarkerRef.current?.remove()
-      routeLabelMarkerRef.current = null
+      routeLabelMarkerRef.current.forEach((marker) => marker.remove())
+      routeLabelMarkerRef.current = []
       map.remove()
       mapRef.current = null
     }
@@ -633,8 +633,8 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    if (map.loaded()) syncRouteLabelMarker(map, routeLabelMarkerRef, shownDays, selectedLegId, selectedActivityId, activePlaces)
-  }, [selectedLegId, selectedActivityId, shownDays, activePlaces])
+    if (map.loaded()) syncRouteLabelMarker(map, routeLabelMarkerRef, shownDays, selectedLegId, selectedActivityId, activePlaces, locale)
+  }, [selectedLegId, selectedActivityId, shownDays, activePlaces, locale])
 
   useEffect(() => {
     const map = mapRef.current
@@ -771,10 +771,11 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       map.setPaintProperty("offline-water-labels", "text-halo-color", dark ? "#25292b" : "#e5e9e8")
     }
     if (map.getLayer("route-casing")) map.setPaintProperty("route-casing", "line-color", dark ? "#f0f1ef" : "#ffffff")
+    if (map.getLayer("route-lines-schematic")) map.setPaintProperty("route-lines-schematic", "line-color", dark ? "#9b9da0" : "#777a7c")
   }, [dark])
 
   return (
-    <section className="map-frame" aria-label="Trip map" data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-has-route-tray={day.activities.length > 0 || day.legs.length > 0} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
+    <section className="map-frame" aria-label="Trip map" data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length} data-has-route-tray={day.activities.length > 0 || day.legs.length > 0} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
       <div ref={container} className="map-canvas" />
       {selectedPlace?.coordinate && selectedPlaceZoom !== null && <button
         type="button"
@@ -803,27 +804,17 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
         <div className="map-tray-title"><span>{day.label}</span><small data-testid="map-route-geometry-status" aria-label={routeGeometrySummary}><span className="map-route-geometry-full">{routeGeometrySummary}</span><span className="map-route-geometry-compact" aria-hidden="true">{compactRouteGeometrySummary}</span></small>{showOfflineMapAction && <button type="button" className="map-tray-offline-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={15} aria-hidden="true" /></button>}{showMapRetryAction && <button type="button" className="map-tray-retry-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={15} aria-hidden="true" /></button>}</div>
         {routeCount ? <>
           {(expandedRouteList ? day.legs : day.legs.slice(0, 3)).map((leg) => {
-          const segment = leg.segments[0]
-          const timing = connectionTiming(day, leg)
-          const time = timing.departure && timing.arrival ? `${timing.timingSource === "planned" ? "Plan " : ""}depart ${timing.departure} · arrive ${timing.arrival}` : "Depart — · arrive —"
-          const duration = timing.durationMinutes == null ? "duration unknown" : `${Math.round(timing.durationMinutes)} min${leg.segments.some((item) => item.durationStatus === "estimate") ? " reference" : ""}`
-          const geometry = segment?.geometryQuality === "reference" ? "Route reference" : segment?.geometryQuality === "schematic" ? "Schematic relation" : "Geometry unknown"
+          const segmentSummary = leg.segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown")
           return <button type="button" className={`route-tray-row${leg.id === selectedLegId ? " active" : ""}`} data-leg-id={leg.id} key={leg.id} onClick={() => onSelectLeg(leg.id)}>
             <span className="route-tray-mark" aria-hidden="true">↗</span>
-            <span className="route-tray-copy"><strong>{leg.label}</strong><small>{time} · {duration} · {geometry}</small></span>
+            <span className="route-tray-copy"><strong>{leg.label}</strong><small>{segmentSummary}</small></span>
           </button>
           })}
           {(expandedRouteList ? transportActivities : transportActivities.slice(0, Math.max(0, 3 - day.legs.length))).map((activity) => {
-            const segment = activity.segments?.find((item) => item.geometry && item.geometry.length > 1)
-            const departure = segment?.departure ?? activity.targetStart
-            const arrival = segment?.arrival ?? activity.targetEnd
-            const time = departure && arrival ? `${!segment?.departure && activity.targetStart ? "Plan " : ""}depart ${departure} · arrive ${arrival}` : "Depart — · arrive —"
-            const duration = segment?.durationMinutes === null || segment?.durationMinutes === undefined ? "duration unknown" : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? " estimate" : ""}`
-            const quality = segment?.geometryQuality ?? activity.transport?.geometryQuality
-            const geometry = quality === "reference" ? "Route reference" : quality === "verified" ? "Verified geometry" : quality === "schematic" ? "Schematic relation" : "Geometry unknown"
+            const segmentSummary = activity.segments?.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown")
             return <button type="button" className={`route-tray-row${activity.id === selectedActivityId ? " active" : ""}`} data-activity-id={activity.id} key={activity.id} onClick={() => onSelectActivity(activity.id)}>
               <span className="route-tray-mark" aria-hidden="true">↗</span>
-              <span className="route-tray-copy"><strong>{activity.title}</strong><small>{time} · {duration} · {geometry}</small></span>
+              <span className="route-tray-copy"><strong>{activity.title}</strong><small>{segmentSummary}</small></span>
             </button>
           })}
         </> : <div className="map-tray-empty">No route references are attached to this date.</div>}

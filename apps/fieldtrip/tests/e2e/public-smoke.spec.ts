@@ -66,3 +66,62 @@ test("synthetic itinerary supports Today directions and an accessible inspection
     expect(everyPinIsUnobstructed).toBe(true)
   }
 })
+
+test("synthetic map preserves every disconnected journey segment and its evidence", async ({ page }) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const day = (scenario.days as Array<Record<string, unknown>>)[0]
+    const leg = (day.legs as Array<Record<string, unknown>>)[0]
+    const first = (leg.segments as Array<Record<string, unknown>>)[0]
+    leg.segments = [first, {
+      ...first,
+      id: "synthetic-segment-reference",
+      mode: "rail",
+      kind: "ride",
+      departure: "10:05",
+      arrival: "10:31",
+      durationMinutes: 26,
+      durationStatus: "estimate",
+      geometryQuality: "reference",
+      geometry: [[-122.658, 45.514], [-122.651, 45.518]],
+      sourceName: "Synthetic test reference",
+      note: "Synthetic browser fixture; not travel guidance.",
+    }]
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "Portland family weekend · test fixture" })).toBeVisible()
+  const frame = page.locator(".map-frame")
+  await expect(frame).toHaveAttribute("data-map-segment-count", "3")
+  const route = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
+  await expect(route).toContainText("schematic relation · not a route")
+  await expect(route).toContainText("route reference")
+  await activate(page, route)
+  await expect(frame).toHaveAttribute("data-selected-route-geometry", "true")
+  const segments = page.locator(".segment-detail")
+  await expect(segments).toHaveCount(2)
+  await expect(segments.nth(0).locator(".evidence-pill")).toHaveText("schematic")
+  await expect(segments.nth(1).locator(".evidence-pill")).toHaveText("reference")
+  await expect(segments.nth(1)).toContainText("10:05")
+  await expect(segments.nth(1)).toContainText("10:31")
+})

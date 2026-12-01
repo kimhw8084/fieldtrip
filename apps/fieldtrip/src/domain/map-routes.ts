@@ -1,0 +1,133 @@
+import type { Feature, FeatureCollection, LineString } from "geojson"
+import type { DayPlan, Segment } from "./model"
+import type { Locale } from "./labels"
+
+export type MapCoordinate = [longitude: number, latitude: number]
+
+export interface MapRouteProperties {
+  routeId: string
+  legId?: string
+  activityId?: string
+  segmentId: string
+  segmentIndex: number
+  segmentCount: number
+  dayId: string
+  mode: string
+  kind: string
+  geometryQuality: Segment["geometryQuality"]
+  color: string
+  weight: number
+  offset: number
+}
+
+const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
+
+export function mapSegmentCoordinates(segment: Segment): MapCoordinate[] | null {
+  if (segment.kind === "wait" || segment.kind === "buffer" || segment.geometryQuality === "unknown") return null
+  if (!segment.geometry || segment.geometry.length < 2) return null
+  if (segment.geometry.some(([longitude, latitude]) =>
+    !Number.isFinite(longitude) || !Number.isFinite(latitude)
+    || longitude < -180 || longitude > 180
+    || latitude < -90 || latitude > 90,
+  )) return null
+  return segment.geometry
+}
+
+export function routeSegmentGeometryLabel(segment: Segment, locale: Locale): string {
+  if (!mapSegmentCoordinates(segment)) return locale === "ko" ? "경로 형태 미확인" : "geometry unknown"
+  if (segment.geometryQuality === "verified") return locale === "ko" ? "확인된 경로" : "verified geometry"
+  if (segment.geometryQuality === "reference") return locale === "ko" ? "경로 참고" : "route reference"
+  return locale === "ko" ? "도식 관계 · 실제 경로 아님" : "schematic relation · not a route"
+}
+
+export function routeSegmentSummary(segment: Segment, locale: Locale): string {
+  const mode = locale === "ko"
+    ? ({ rail: "철도", metro: "지하철", bus: "버스", walk: "도보", car: "차량", ferry: "페리", ropeway: "로프웨이", shuttle: "셔틀", unknown: "수단 미확인", bike: "자전거", drive: "차량", flight: "항공", taxi: "택시", transfer: "환승" } as Record<string, string>)[segment.mode] ?? segment.mode
+    : ({ rail: "Rail", metro: "Metro", bus: "Bus", walk: "Walk", car: "Car", ferry: "Ferry", ropeway: "Ropeway", shuttle: "Shuttle", unknown: "Mode unknown", bike: "Bike", drive: "Drive", flight: "Flight", taxi: "Taxi", transfer: "Transfer" } as Record<string, string>)[segment.mode] ?? segment.mode
+  const kind = locale === "ko"
+    ? ({ ride: "이동", walk: "도보 구간", wait: "대기", transfer: "환승", buffer: "여유 시간", unknown: "구간 미확인" } as const)[segment.kind] ?? segment.kind
+    : ({ ride: "ride", walk: "walk", wait: "wait", transfer: "transfer", buffer: "buffer", unknown: "segment unknown" } as const)[segment.kind] ?? segment.kind
+  const status = routeSegmentGeometryLabel(segment, locale)
+  const duration = segment.durationMinutes === null
+    ? locale === "ko" ? "시간 미확인" : "duration unknown"
+    : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " estimate") : ""}`
+  const time = segment.departure || segment.arrival ? `${segment.departure ?? "—"} → ${segment.arrival ?? "—"}` : ""
+  return [mode, kind, status, time, duration].filter(Boolean).join(" · ")
+}
+
+function segmentsForDay(day: DayPlan) {
+  return [
+    ...day.legs.flatMap((leg) => leg.segments),
+    ...day.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => activity.segments ?? []),
+  ]
+}
+
+export function routeGeometryCoverage(days: DayPlan[]) {
+  const segments = days.flatMap(segmentsForDay).filter((segment) => segment.kind !== "wait" && segment.kind !== "buffer")
+  const count = (quality: Segment["geometryQuality"]) => segments.filter((segment) => segment.geometryQuality === quality && mapSegmentCoordinates(segment)).length
+  const verified = count("verified")
+  const reference = count("reference")
+  const schematic = count("schematic")
+  return { total: segments.length, verified, reference, schematic, mapped: verified + reference + schematic, unknown: segments.length - verified - reference - schematic }
+}
+
+function usableSegments(segments: Segment[]) {
+  return segments.flatMap((segment, segmentIndex) => mapSegmentCoordinates(segment) ? [{ segment, segmentIndex }] : [])
+}
+
+export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null): FeatureCollection<LineString, MapRouteProperties> {
+  const features: Feature<LineString, MapRouteProperties>[] = []
+  for (const [dayIndex, day] of days.entries()) {
+    const dayColor = routePalette[dayIndex % routePalette.length]
+    for (const [legIndex, leg] of day.legs.entries()) {
+      const drawable = usableSegments(leg.segments)
+      for (const { segment, segmentIndex } of drawable) {
+        features.push({
+          type: "Feature",
+          id: `${leg.id}:${segment.id}`,
+          properties: {
+            routeId: leg.id,
+            legId: leg.id,
+            segmentId: segment.id,
+            segmentIndex,
+            segmentCount: leg.segments.length,
+            dayId: day.id,
+            mode: segment.mode,
+            kind: segment.kind,
+            geometryQuality: segment.geometryQuality,
+            color: dayColor,
+            weight: leg.id === selectedLegId ? 6 : 3.5,
+            offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4,
+          },
+          geometry: { type: "LineString", coordinates: segment.geometry! },
+        })
+      }
+    }
+    const transport = day.activities.filter((activity) => activity.status !== "skipped" && activity.transport)
+    for (const [activityIndex, activity] of transport.entries()) {
+      const activitySegments = activity.segments ?? []
+      for (const { segment, segmentIndex } of usableSegments(activitySegments)) {
+        features.push({
+          type: "Feature",
+          id: `activity-route:${activity.id}:${segment.id}`,
+          properties: {
+            routeId: activity.id,
+            activityId: activity.id,
+            segmentId: segment.id,
+            segmentIndex,
+            segmentCount: activitySegments.length,
+            dayId: day.id,
+            mode: segment.mode,
+            kind: segment.kind,
+            geometryQuality: segment.geometryQuality,
+            color: dayColor,
+            weight: activity.id === selectedActivityId ? 6 : 3.5,
+            offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (activityIndex - (transport.length - 1) / 2) * 1.1,
+          },
+          geometry: { type: "LineString", coordinates: segment.geometry! },
+        })
+      }
+    }
+  }
+  return { type: "FeatureCollection", features }
+}

@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { findMlitRailDayRouteCandidates, loadMlitSapporoRailNetwork, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, type MlitRailDayRouteCandidate, type MlitRailNetwork, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
+import { findMlitRailDayRouteCandidates, loadMlitHokkaidoRailNetwork, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, type MlitRailDayRouteCandidate, type MlitRailNetwork, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import type { Locale } from "@/domain/labels"
 import type { DayPlan, Place } from "@/domain/model"
 
@@ -39,7 +39,7 @@ export function MlitRailDayReview({ day, places, locale, immutable, onApply }: P
     setLoading(true)
     setError("")
     try {
-      const loaded = await loadMlitSapporoRailNetwork()
+      const loaded = await loadMlitHokkaidoRailNetwork()
       setNetwork(loaded)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : locale === "ko" ? "철도 자료를 불러오지 못했습니다." : "Rail references could not be loaded.")
@@ -97,7 +97,7 @@ export function MlitRailDayReview({ day, places, locale, immutable, onApply }: P
           </li>
         })}
       </ul>}
-      <p className="mlit-day-review-attribution"><a href={MLIT_RAIL_SOURCE_URL} target="_blank" rel="noopener noreferrer">MLIT Railway data · N02-25</a> · <a href={MLIT_RAIL_LICENSE_URL} target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · {locale === "ko" ? "2025-12-31 기준" : "Through 2025-12-31"}</p>
+      <p className="mlit-day-review-attribution"><a href={MLIT_RAIL_SOURCE_URL} target="_blank" rel="noopener noreferrer">MLIT Railway data · N02-25</a> · <a href={MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL} target="_blank" rel="noopener noreferrer">Hokkaido region · N03-2026</a> · <a href={MLIT_RAIL_LICENSE_URL} target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · {locale === "ko" ? "선로 기준 2025-12-31 · 행정구역 기준 2026-01-01" : "Rail data through 2025-12-31 · administrative areas through 2026-01-01"}</p>
     </div>
   </section>
 }

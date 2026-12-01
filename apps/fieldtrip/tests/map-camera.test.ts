@@ -23,6 +23,20 @@ describe("selected route camera geometry", () => {
     expect(selectedRouteCoordinates([day], null, "destination")).toEqual([[141.2, 43], [141.25, 43.02]])
   })
 
+  it("fits every subsegment without joining gaps between them", () => {
+    const multiSegmentDay = {
+      ...day,
+      legs: [{ id: "multi", segments: [
+        { geometry: [[141.0, 43.0], [141.1, 43.1]], kind: "ride", geometryQuality: "reference" },
+        { geometry: [[141.6, 43.6], [141.7, 43.7]], kind: "walk", geometryQuality: "verified" },
+      ] }],
+    } as unknown as DayPlan
+
+    expect(selectedRouteCoordinates([multiSegmentDay], "multi", null)).toEqual([
+      [141.0, 43.0], [141.1, 43.1], [141.6, 43.6], [141.7, 43.7],
+    ])
+  })
+
   it("ignores invalid coordinates and leaves unknown geometry unfitted", () => {
     const invalidDay = {
       ...day,

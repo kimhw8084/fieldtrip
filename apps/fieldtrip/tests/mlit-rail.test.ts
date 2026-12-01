@@ -81,11 +81,12 @@ describe("official MLIT rail corridor matching", () => {
     expect(findMlitRailDayRouteCandidates(fixture, { ...day, activities: [activity("from", "north", "skipped"), activity("to", "south")] }, places)).toEqual([])
   })
 
-  it("matches the official Sapporo-region archive to the two tested corridor pairs", () => {
-    const network = JSON.parse(readFileSync(new URL("../public/data/mlit-sapporo-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
+  it("matches the official Hokkaido-region archive, including corridors beyond Sapporo", () => {
+    const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
     expect(network.archiveSha256).toBe("aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f")
-    expect(network.sections).toHaveLength(400)
-    expect(network.stations).toHaveLength(176)
+    expect(network.regionBoundary?.archiveSha256).toBe("075eaa5ddd53689a4d2efb647fb85a8aed44d9a364d574402cb9208470254dc9")
+    expect(network.sections).toHaveLength(1090)
+    expect(network.stations).toHaveLength(454)
 
     const airportToShinSapporo = findMlitRailRouteCandidates(network, "新千歳空港駅", "新札幌駅", "rail")
     expect(airportToShinSapporo.status).toBe("matched")
@@ -104,10 +105,17 @@ describe("official MLIT rail corridor matching", () => {
       expect(sapporoToOtaru.candidates[0].distanceKm).toBeGreaterThan(33)
       expect(sapporoToOtaru.candidates[0].distanceKm).toBeLessThan(34)
     }
+
+    const asahikawaToBiei = findMlitRailRouteCandidates(network, "旭川駅", "美瑛駅", "rail")
+    expect(asahikawaToBiei.status).toBe("matched")
+    if (asahikawaToBiei.status === "matched") {
+      expect(asahikawaToBiei.candidates).toHaveLength(1)
+      expect(asahikawaToBiei.candidates[0].routeName).toBe("富良野線")
+    }
   })
 
   it.skipIf(!process.env.FIELDTRIP_HOKKAIDO_V11_PATH)("finds exactly three unique official rail corridors in the private Hokkaido V11 route list", () => {
-    const network = JSON.parse(readFileSync(new URL("../public/data/mlit-sapporo-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
+    const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
     const bytes = readFileSync(process.env.FIELDTRIP_HOKKAIDO_V11_PATH!)
     const archive = unzipSync(new Uint8Array(bytes))
     const places = JSON.parse(strFromU8(archive["places.json"])) as { id: string; name_ja: string }[]

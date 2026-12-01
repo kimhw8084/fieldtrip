@@ -1,8 +1,9 @@
 import type { Activity, DayPlan, Place, RouteLeg, TransportMode } from "./model"
 
 export const MLIT_RAIL_SOURCE_URL = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html"
+export const MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html"
 export const MLIT_RAIL_LICENSE_URL = "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
-export const MLIT_RAIL_ATTRIBUTION = "National Land Numerical Information (Railway data, N02-25), Ministry of Land, Infrastructure, Transport and Tourism, Japan. Filtered and processed by Fieldtrip."
+export const MLIT_RAIL_ATTRIBUTION = "National Land Numerical Information (Railway data, N02-25) and Administrative Areas (N03-2026), Ministry of Land, Infrastructure, Transport and Tourism, Japan. Hokkaido area filtered and processed by Fieldtrip."
 
 type Coordinate = [number, number]
 
@@ -31,6 +32,15 @@ export interface MlitRailNetwork {
   archiveSha256: string
   releaseThrough: string
   accessedAt: string
+  regionBoundary?: {
+    source: string
+    sourceUrl: string
+    archiveSha256: string
+    releaseThrough: string
+    accessedAt: string
+    license: string
+    licenseUrl: string
+  }
   processing: string
   sections: MlitRailSection[]
   stations: MlitRailStation[]
@@ -297,7 +307,7 @@ export function findMlitRailRouteCandidates(network: MlitRailNetwork, originName
       attribution: MLIT_RAIL_ATTRIBUTION,
       releaseThrough: network.releaseThrough,
       archiveSha256: network.archiveSha256,
-      note: `Official ${network.releaseThrough} infrastructure geometry, locally matched by exact station names and line/operator. This is a corridor reference only; travel time, train service, platform, access and live status are unknown.`,
+      note: `Official ${network.releaseThrough} infrastructure geometry, locally matched by exact station names and line/operator. ${network.regionBoundary ? `Hokkaido region filtering uses ${network.regionBoundary.source}.` : "The test fixture does not record a region boundary source."} This is a corridor reference only; travel time, train service, platform, access and live status are unknown.`,
     })
   }
 
@@ -348,12 +358,12 @@ export function findMlitRailDayRouteCandidates(network: MlitRailNetwork, day: Pi
   })
 }
 
-export async function loadMlitSapporoRailNetwork(): Promise<MlitRailNetwork> {
-  const url = new URL(`${import.meta.env.BASE_URL}data/mlit-sapporo-rail.json`, window.location.origin)
+export async function loadMlitHokkaidoRailNetwork(): Promise<MlitRailNetwork> {
+  const url = new URL(`${import.meta.env.BASE_URL}data/mlit-hokkaido-rail.json`, window.location.origin)
   const response = await fetch(url)
-  if (!response.ok) throw new Error("The local MLIT rail reference file could not be loaded.")
+  if (!response.ok) throw new Error("The local Hokkaido MLIT rail reference file could not be loaded.")
   const data = await response.json() as MlitRailNetwork
-  if (data.archiveSha256 !== "aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f" || data.license !== "CC BY 4.0" || data.attribution !== MLIT_RAIL_ATTRIBUTION || !Array.isArray(data.sections) || !Array.isArray(data.stations)) {
+  if (data.archiveSha256 !== "aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f" || data.license !== "CC BY 4.0" || data.attribution !== MLIT_RAIL_ATTRIBUTION || data.regionBoundary?.archiveSha256 !== "075eaa5ddd53689a4d2efb647fb85a8aed44d9a364d574402cb9208470254dc9" || data.regionBoundary.sourceUrl !== "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html" || data.regionBoundary.license !== "CC BY 4.0" || !Array.isArray(data.sections) || !Array.isArray(data.stations)) {
     throw new Error("The MLIT rail reference file failed its source and license checks.")
   }
   return data

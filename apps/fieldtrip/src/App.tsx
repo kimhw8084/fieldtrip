@@ -30,6 +30,7 @@ import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weathe
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
 import { buildOperatorSchedule, operatorScheduleInputFor, type OperatorScheduleInput } from "@/domain/operator-schedule"
 import { buildDirectionsUrl } from "@/domain/directions"
+import { routeSegmentGeometryLabel } from "@/domain/map-routes"
 
 type Section = "map" | "plan" | "today" | "bookings" | "more"
 type Sheet = "compact" | "expanded" | "full"
@@ -1666,8 +1667,9 @@ export default function App() {
               {visibleActivities.map((activity, index) => {
                 const previous = [...selectedDay.activities.slice(0, selectedDay.activities.indexOf(activity))].reverse().find((item) => item.status !== "skipped")
                 const leg = previous ? selectedDay.legs.find((item) => item.fromActivityId === previous.id && item.toActivityId === activity.id) : null
-                const segment = leg?.segments[0]
+                const segment = leg?.segments.find((item) => item.departure || item.arrival) ?? leg?.segments[0]
                 const routeTiming = leg ? connectionTiming(selectedDay, leg) : null
+                const routeEvidence = [...new Set(leg?.segments.map((item) => routeSegmentGeometryLabel(item, activeTrip.locale)) ?? [])].join(" · ")
                 const selected = activity.id === selectedActivityId
                 return <div className="timeline-group" key={activity.id}>
                   {previous && previous.kind !== "transport" && activity.kind !== "transport" && <button className={[
@@ -1677,7 +1679,7 @@ export default function App() {
                   ].filter(Boolean).join(" ")} data-leg-id={leg?.id} type="button" onClick={() => { setSelectedLegId(leg?.id ?? null); setSelectedActivityId(activity.id); setInspectorOpen(true) }}>
                     <span className="route-glyph" aria-hidden="true">{leg?.segments.some((item) => item.kind === "walk") ? <Footprints size={16} strokeWidth={1.8} /> : <ArrowUpRight size={16} strokeWidth={1.8} />}</span>
                     <span><strong>{leg?.segments.map((item) => `${item.mode} · ${item.kind}`).join(" + ") || "unknown · transfer"}</strong><small>{routeTiming?.departure && routeTiming.arrival ? `${routeTiming.timingSource === "planned" ? "Plan " : ""}${routeTiming.departure} → ${routeTiming.arrival}` : `${segment?.departure ?? "—"} → ${segment?.arrival ?? "—"}`} · {routeTiming?.durationMinutes === null || !routeTiming ? t("unknown") : `${Math.round(routeTiming.durationMinutes)} min ${leg?.segments.some((item) => item.durationStatus === "estimate") ? "ref" : ""}`}</small></span>
-                    <span className="route-evidence">{leg?.reconnectRequired ? t("routeUnknown") : segment?.geometryQuality === "reference" ? "Route ref" : t("unsourced")}</span>
+                    <span className="route-evidence">{leg?.reconnectRequired ? t("routeUnknown") : routeEvidence || t("unsourced")}</span>
                   </button>}
                   <article className={["activity-card", selected && "is-selected", activity.status === "skipped" && "is-skipped"].filter(Boolean).join(" ")} data-activity-id={activity.id} data-priority={activity.priority} data-status={activity.status}>
                     <button className="activity-main" type="button" onClick={() => openSelectedActivity(activity)} aria-expanded={selected}>
@@ -2528,11 +2530,12 @@ function TransitFeedImporter({ activity, date, locale, fromCoordinate, toCoordin
 
 function LegInspector({ trip, dayId, leg, locale, routeProviderEndpoint, routeLookup, onRequestRouteReference, onSaveMlitRailReference, onOpenRouteSettings }: { trip: Trip; dayId: string; leg: RouteLeg; locale: Locale; routeProviderEndpoint: string; routeLookup: RouteLookupState; onRequestRouteReference: (target: RouteReferenceTarget, model: ValhallaTravelModel) => void; onSaveMlitRailReference: (dayId: string, target: RouteReferenceTarget, candidate: MlitRailRouteCandidate) => boolean; onOpenRouteSettings: () => void }) {
   const t = (key: LabelKey) => label(locale, key)
-  const segment = leg.segments[0]
+  const firstSegment = leg.segments.find((item) => item.fromPlaceId) ?? leg.segments[0]
+  const lastSegment = [...leg.segments].reverse().find((item) => item.toPlaceId) ?? leg.segments.at(-1)
   const from = trip.scenarios.flatMap((scenario) => scenario.days).flatMap((day) => day.activities).find((activity) => activity.id === leg.fromActivityId)
   const to = trip.scenarios.flatMap((scenario) => scenario.days).flatMap((day) => day.activities).find((activity) => activity.id === leg.toActivityId)
-  const fromPlace = trip.places.find((place) => place.id === segment?.fromPlaceId)
-  const toPlace = trip.places.find((place) => place.id === segment?.toPlaceId)
+  const fromPlace = trip.places.find((place) => place.id === firstSegment?.fromPlaceId)
+  const toPlace = trip.places.find((place) => place.id === lastSegment?.toPlaceId)
   return <div className="inspector-body"><p className="inspector-reason">{fromPlace?.name ?? from?.title ?? t("unknown")} → {toPlace?.name ?? to?.title ?? t("unknown")}</p>
     {leg.segments.map((segment) => <section className="segment-detail" key={segment.id}><div className="segment-title"><span>{segment.mode} · {segment.kind}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{segment.geometryQuality}</span></div>
       <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>

@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { findMlitRailRouteCandidates, loadMlitSapporoRailNetwork, type MlitRailMatch, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
+import { findMlitRailRouteCandidates, loadMlitHokkaidoRailNetwork, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, type MlitRailMatch, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import type { TransportMode } from "@/domain/model"
 import type { Locale } from "@/domain/labels"
 
@@ -32,7 +32,7 @@ export function MlitRailReference({ originName, destinationName, mode, locale, o
     setLoading(true)
     setError("")
     try {
-      const network = await loadMlitSapporoRailNetwork()
+      const network = await loadMlitHokkaidoRailNetwork()
       setMatch(findMlitRailRouteCandidates(network, originName, destinationName, mode))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : locale === "ko" ? "철도 데이터를 불러오지 못했습니다." : "Rail data could not be loaded.")
@@ -51,7 +51,7 @@ export function MlitRailReference({ originName, destinationName, mode, locale, o
       {loading ? (locale === "ko" ? "이 기기에서 확인 중…" : "Checking on this device…") : locale === "ko" ? "공식 철도 지도 대조" : "Match official rail map"}
     </Button>
     {expanded && <div className="mlit-rail-results">
-      <p className="mlit-rail-boundary">{locale === "ko" ? "기기에 포함된 MLIT 2025 선로 자료입니다. 역 이름만 대조하며 좌표는 전송하지 않습니다." : "Local MLIT 2025 rail geometry. Matches station names only; no coordinates are sent."}</p>
+      <p className="mlit-rail-boundary">{locale === "ko" ? "기기 내 MLIT 2025 선로 자료를 Hokkaido N03-2026 행정구역에 맞춰 가공했습니다. 역 이름만 대조하며 좌표는 전송하지 않습니다." : "Local MLIT 2025 rail geometry, filtered to Hokkaido with N03-2026 administrative areas. Matches station names only; no coordinates are sent."}</p>
       {loading && <p role="status">{locale === "ko" ? "역과 노선 확인 중…" : "Matching station names and lines…"}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {match?.status === "none" && <p className="mlit-rail-empty" role="status">{reasonCopy(match.reason, locale)}</p>}
@@ -63,7 +63,7 @@ export function MlitRailReference({ originName, destinationName, mode, locale, o
           ? <p className="mlit-rail-applied" role="status">{locale === "ko" ? "이 시나리오에 선로 참조를 추가했습니다." : "Corridor reference added to this scenario."}</p>
           : <Button type="button" size="sm" onClick={() => applyCandidate(candidate)}>{locale === "ko" ? "이 선로 참조 적용" : "Use this corridor reference"}</Button>}
       </article>)}
-      <p className="mlit-rail-attribution"><a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html" target="_blank" rel="noopener noreferrer">National Land Numerical Information (Railway data, N02-25), Ministry of Land, Infrastructure, Transport and Tourism, Japan</a> · <a href="https://nlftp.mlit.go.jp/ksj/other/agreement.html" target="_blank" rel="noopener noreferrer">CC BY 4.0 ↗</a> · {locale === "ko" ? "2025-12-31 기준 · 2026-11-29 확인 · Fieldtrip 가공" : "Through 2025-12-31 · accessed 2026-11-29 · filtered and processed by Fieldtrip"}</p>
+      <p className="mlit-rail-attribution"><a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html" target="_blank" rel="noopener noreferrer">National Land Numerical Information Railway data · N02-25</a> · <a href={MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL} target="_blank" rel="noopener noreferrer">Administrative areas · N03-2026</a> · <a href="https://nlftp.mlit.go.jp/ksj/other/agreement.html" target="_blank" rel="noopener noreferrer">CC BY 4.0 ↗</a> · {locale === "ko" ? "선로 기준 2025-12-31 · 행정구역 기준 2026-01-01 · Fieldtrip 가공" : "Rail data through 2025-12-31 · administrative areas through 2026-01-01 · filtered and processed by Fieldtrip"}</p>
     </div>}
   </section>
 }
