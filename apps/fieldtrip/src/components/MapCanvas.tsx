@@ -47,6 +47,37 @@ function installProtocol(pack: OfflineMapPack, onCorruption: (message: string) =
 
 const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
 
+function measureRouteLabel(label: string) {
+  const element = document.createElement("div")
+  element.className = "map-route-label"
+  element.textContent = label
+  element.style.position = "fixed"
+  element.style.left = "-10000px"
+  element.style.top = "0"
+  element.style.visibility = "hidden"
+  element.style.pointerEvents = "none"
+  document.body.append(element)
+  const bounds = element.getBoundingClientRect()
+  element.remove()
+  return { halfWidth: bounds.width / 2 + 2, halfHeight: bounds.height / 2 + 2 }
+}
+
+function routeLabelFitsViewport(element: HTMLElement, map: MapLibreMap) {
+  const mapBounds = map.getContainer().getBoundingClientRect()
+  const labelBounds = element.getBoundingClientRect()
+  if (labelBounds.left < mapBounds.left || labelBounds.top < mapBounds.top || labelBounds.right > mapBounds.right || labelBounds.bottom > mapBounds.bottom) return false
+  const obstacles = Array.from(document.querySelectorAll<HTMLElement>(".map-top-controls, .map-provider-note, .map-status, .map-route-tray, .time-scrubber, .map-focus-button, .maplibregl-ctrl, .map-place-hit, #plan-pane, .map-route-label"))
+    .filter((obstacle) => obstacle !== element)
+    .filter((obstacle) => {
+      const style = getComputedStyle(obstacle)
+      return style.display !== "none" && style.visibility !== "hidden" && !obstacle.hasAttribute("hidden")
+    })
+  return obstacles.every((obstacle) => {
+    const bounds = obstacle.getBoundingClientRect()
+    return !bounds.width || !bounds.height || labelBounds.left >= bounds.right || labelBounds.right <= bounds.left || labelBounds.top >= bounds.bottom || labelBounds.bottom <= bounds.top
+  })
+}
+
 function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number, number], before: [number, number], after: [number, number], places: Place[], label: string, occupiedLabels: [number, number][] = []): [number, number] | null {
   if (!map) return anchor
   const mapRect = map.getContainer().getBoundingClientRect()
@@ -58,9 +89,7 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
   const length = Math.hypot(dx, dy) || 1
   const normalX = -dy / length
   const normalY = dx / length
-  const halfWidth = Math.min(122, Math.max(70, Math.max(...label.split("\n").map((line) => line.length)) * 3.2))
-  const estimatedLines = label.split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 40)), 0)
-  const halfHeight = Math.max(18, estimatedLines * 8 + 7)
+  const { halfWidth, halfHeight } = measureRouteLabel(label)
   const placeOffsets = collisionOffsets(map, places)
   const markerPoints = places.map((place, index) => {
     const position = map.project(place.coordinate!)
@@ -181,6 +210,7 @@ function syncRouteLabelMarker(
   locale: Locale,
 ) {
   const features = routeLabelGeoJson(days, map, selectedLegId, selectedActivityId, places, locale).features
+  markerRef.current.forEach((marker) => marker.remove())
   while (markerRef.current.length > features.length) markerRef.current.pop()?.remove()
   features.forEach((feature, index) => {
     if (feature.geometry.type !== "Point" || !feature.properties) return
@@ -197,12 +227,18 @@ function syncRouteLabelMarker(
       marker = new Marker({ element, anchor: "center" })
       markerRef.current[index] = marker
     }
+    element.style.visibility = "hidden"
     element.textContent = label
     element.title = label.replaceAll("\n", " · ")
     element.setAttribute("aria-label", label.replaceAll("\n", " · "))
     element.style.setProperty("--route-label-color", color)
     marker.setLngLat([longitude, latitude])
     if (!element.isConnected) marker.addTo(map)
+    requestAnimationFrame(() => {
+      if (!element?.isConnected) return
+      if (routeLabelFitsViewport(element, map)) element.style.visibility = ""
+      else marker?.remove()
+    })
   })
 }
 
