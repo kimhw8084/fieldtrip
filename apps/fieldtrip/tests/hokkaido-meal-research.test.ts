@@ -34,4 +34,37 @@ describe("Hokkaido meal research dossier", () => {
     expect(parseHokkaidoMealResearch({ slots: [] })).toBeNull()
     expect(parseHokkaidoMealResearch(Array.from({ length: 101 }, () => ({})))).toBeNull()
   })
+
+  it("consolidates duplicate time windows and preserves distinct source notes and options", () => {
+    const dossier = parseHokkaidoMealResearch([
+      {
+        date: "2031-06-01", time: "12:10–12:45", slot: "D1L-a", label: "Lunch", area: "Station", meal_type: "meal",
+        gate: "Keep the bus buffer.", candidates: [{
+          id: "candidate-a", name: "Example café", status: "CONDITIONAL_QUEUE", signature: "Warm seating",
+          hours: "Hours vary.", why: "Near the station.", sources: ["https://operator.example/venue"],
+        }],
+      },
+      {
+        date: "2031-06-01", time: "12:10–12:45", slot: "D1L-b", label: "Lunch", area: " Station ", meal_type: "meal",
+        gate: "Only if the bus is on time.", candidates: [{
+          id: "candidate-b", name: "Example café", status: "CONDITIONAL_QUEUE", signature: "Warm seating",
+          family: "Infant chair unconfirmed.", why: "Near the station.", sources: ["https://family.example/visit"],
+        }, { id: "candidate-c", name: "Example bakery", status: "CANDIDATE_UNKNOWN" }],
+      },
+    ])
+
+    expect(dossier).toMatchObject({ sourceSlotCount: 2, candidateCount: 2, sourceLinkedCandidateCount: 1 })
+    expect(dossier?.slots).toHaveLength(1)
+    expect(dossier?.slots[0]).toMatchObject({
+      sourceRecordCount: 2,
+      gate: "Keep the bus buffer. · Only if the bus is on time.",
+    })
+    expect(dossier?.slots[0].candidates).toHaveLength(2)
+    expect(dossier?.slots[0].candidates[0]).toMatchObject({
+      hours: "Hours vary.",
+      family: "Infant chair unconfirmed.",
+      why: "Near the station.",
+      sourceUrls: ["https://operator.example/venue", "https://family.example/visit"],
+    })
+  })
 })

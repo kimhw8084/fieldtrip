@@ -26,6 +26,7 @@ export interface HokkaidoMealCandidate {
 
 export interface HokkaidoMealSlot {
   id: string
+  sourceRecordCount: number
   date: string | null
   time: string | null
   slot: string | null
@@ -39,6 +40,7 @@ export interface HokkaidoMealSlot {
 
 export interface HokkaidoMealResearch {
   slots: HokkaidoMealSlot[]
+  sourceSlotCount: number
   candidateCount: number
   sourceLinkedCandidateCount: number
 }
@@ -122,11 +124,95 @@ function parseBlocked(value: unknown): HokkaidoMealSlot["blocked"] {
   })
 }
 
+function normalized(value: string | null) {
+  return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase()
+}
+
+function mergeText(...values: Array<string | null>) {
+  const seen = new Set<string>()
+  return values.flatMap((value) => {
+    const key = normalized(value)
+    if (!value || !key || seen.has(key)) return []
+    seen.add(key)
+    return [value]
+  }).join(" · ") || null
+}
+
+function candidateKey(candidate: HokkaidoMealCandidate) {
+  return [candidate.name, candidate.status, candidate.signature, candidate.mapUrl].map(normalized).join("\0")
+}
+
+function mergeCandidate(existing: HokkaidoMealCandidate, incoming: HokkaidoMealCandidate): HokkaidoMealCandidate {
+  const sourceUrls = [...new Set([
+    ...existing.sourceUrls,
+    ...incoming.sourceUrls,
+    existing.reviewUrl,
+    incoming.reviewUrl,
+    existing.mapUrl,
+    incoming.mapUrl,
+  ].filter((url): url is string => url !== null))]
+  const menus = [...new Map([...existing.menuNotes, ...incoming.menuNotes].map((menu) => [
+    `${normalized(menu.item)}\0${menu.yen ?? ""}\0${normalized(menu.condition)}\0${menu.sourceUrl ?? ""}`,
+    menu,
+  ])).values()]
+  return {
+    ...existing,
+    reviewStatus: mergeText(existing.reviewStatus, incoming.reviewStatus),
+    routeStatus: mergeText(existing.routeStatus, incoming.routeStatus),
+    family: mergeText(existing.family, incoming.family),
+    hours: mergeText(existing.hours, incoming.hours),
+    approach: mergeText(existing.approach, incoming.approach),
+    tradeoff: mergeText(existing.tradeoff, incoming.tradeoff),
+    note: mergeText(existing.note, incoming.note),
+    why: mergeText(existing.why, incoming.why),
+    reviewUrl: existing.reviewUrl ?? incoming.reviewUrl,
+    sourceUrls,
+    menuNotes: menus,
+  }
+}
+
+function slotKey(slot: HokkaidoMealSlot) {
+  if (!slot.date || !slot.time) return `unresolved\0${slot.id}`
+  return [slot.date, slot.time, slot.label, slot.area, slot.mealType].map(normalized).join("\0")
+}
+
+function consolidateSlots(slots: HokkaidoMealSlot[]) {
+  const groups = new Map<string, HokkaidoMealSlot>()
+  for (const slot of slots) {
+    const key = slotKey(slot)
+    const existing = groups.get(key)
+    if (!existing) {
+      const candidates = new Map<string, HokkaidoMealCandidate>()
+      for (const candidate of slot.candidates) {
+        const candidateIdentity = candidateKey(candidate)
+        const current = candidates.get(candidateIdentity)
+        candidates.set(candidateIdentity, current ? mergeCandidate(current, candidate) : candidate)
+      }
+      groups.set(key, { ...slot, candidates: [...candidates.values()] })
+      continue
+    }
+    existing.sourceRecordCount += slot.sourceRecordCount
+    existing.gate = mergeText(existing.gate, slot.gate)
+    const blocked = new Map(existing.blocked.map((item) => [`${normalized(item.name)}\0${normalized(item.reason)}`, item]))
+    for (const item of slot.blocked) blocked.set(`${normalized(item.name)}\0${normalized(item.reason)}`, item)
+    existing.blocked = [...blocked.values()]
+    const candidates = new Map(existing.candidates.map((candidate) => [candidateKey(candidate), candidate]))
+    for (const candidate of slot.candidates) {
+      const candidateIdentity = candidateKey(candidate)
+      const current = candidates.get(candidateIdentity)
+      candidates.set(candidateIdentity, current ? mergeCandidate(current, candidate) : candidate)
+    }
+    existing.candidates = [...candidates.values()]
+  }
+  return [...groups.values()].map((slot, index) => ({
+    ...slot,
+    id: `${slot.date ?? "undated"}:${slot.time ?? "unscheduled"}:${index + 1}`,
+  }))
+}
+
 /** Reads an attached meal-research source as reference only; it never promotes entries into the itinerary. */
 export function parseHokkaidoMealResearch(value: unknown): HokkaidoMealResearch | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null
-  let candidateCount = 0
-  let sourceLinkedCandidateCount = 0
   const slots = value.slice(0, 100).flatMap((item, slotIndex): HokkaidoMealSlot[] => {
     const source = row(item)
     if (!source) return []
@@ -134,8 +220,6 @@ export function parseHokkaidoMealResearch(value: unknown): HokkaidoMealResearch 
       ? source.candidates.slice(0, 50).flatMap((candidate, candidateIndex) => {
         const parsed = parseCandidate(candidate, `${slotIndex + 1}:${candidateIndex + 1}`)
         if (!parsed) return []
-        candidateCount += 1
-        if (parsed.sourceUrls.length || parsed.reviewUrl || parsed.menuNotes.some((menu) => menu.sourceUrl)) sourceLinkedCandidateCount += 1
         return [parsed]
       })
       : []
@@ -145,6 +229,7 @@ export function parseHokkaidoMealResearch(value: unknown): HokkaidoMealResearch 
     const slot = text(source.slot, 80)
     return [{
       id: `${date ?? "undated"}:${slot ?? slotIndex + 1}`,
+      sourceRecordCount: 1,
       date,
       time: text(source.time, 100),
       slot,
@@ -156,5 +241,13 @@ export function parseHokkaidoMealResearch(value: unknown): HokkaidoMealResearch 
       candidates,
     }]
   })
-  return slots.length ? { slots, candidateCount, sourceLinkedCandidateCount } : null
+  if (!slots.length) return null
+  const compactSlots = consolidateSlots(slots)
+  const candidates = compactSlots.flatMap((slot) => slot.candidates)
+  return {
+    slots: compactSlots,
+    sourceSlotCount: slots.length,
+    candidateCount: candidates.length,
+    sourceLinkedCandidateCount: candidates.filter((candidate) => candidate.sourceUrls.length || candidate.reviewUrl || candidate.menuNotes.some((menu) => menu.sourceUrl)).length,
+  }
 }
