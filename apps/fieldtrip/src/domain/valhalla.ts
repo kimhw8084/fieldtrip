@@ -28,6 +28,7 @@ export function attachValhallaGeometryReference(
     geometrySourceModel: result.model,
     geometryDistanceKm: result.distanceKm,
     geometryDurationMinutes: result.durationMinutes,
+    geometryEndpointSnapMeters: null,
     note: segment.note,
   }
 }

@@ -43,6 +43,8 @@ Today places a full-width, at least 44px external-directions action beside the n
 
 Official rail matching is a per-day review that opens on demand and uses only the bundled local dataset. List exact station/line/operator matches with source, license and release freshness. A match is corridor infrastructure geometry, not an operated route: keep service, departure, arrival, duration and access unknown. The user applies each choice to a working scenario; never merge it into the immutable baseline or overwrite an existing geometry reference. Keep day numbers neutral and high contrast; use the day accent on the number ring and route mark instead of coloring small text.
 
+Route provenance sits beside the geometry source. Keep routing-model estimates separate from itinerary timing, and show origin/destination offsets when a source reports endpoint snaps. A drawn path is not an exact entrance or access point.
+
 Booking rows keep title, kind, status and provider visible at a glance. Keep private notes and source links behind a native disclosure so they are available without crowding the list; show primary and alternative HTTPS sources as separate actions, and preserve newlines in imported booking instructions. Never promote an imported quote or pre-request candidate to a confirmed reservation.
 
 ## Feedback and motion

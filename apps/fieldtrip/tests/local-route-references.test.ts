@@ -108,6 +108,8 @@ describe("local route reference imports", () => {
 
     expect(result.added).toBe(1)
     expect(result.scenario.edits).toHaveLength(1)
+    expect(result.scenario.edits[0].before).toMatchObject({ geometryEndpointSnapMeters: null })
+    expect(result.scenario.edits[0].after).toMatchObject({ endpointSnapMeters: { from: 18, to: 24 } })
     expect(scenario).toEqual(before)
     expect(saved).toMatchObject({
       departure: "09:12",
@@ -124,6 +126,7 @@ describe("local route reference imports", () => {
       geometrySourceModel: "pedestrian",
       geometryDistanceKm: 1.2,
       geometryDurationMinutes: 16,
+      geometryEndpointSnapMeters: { from: 18, to: 24 },
     })
   })
 

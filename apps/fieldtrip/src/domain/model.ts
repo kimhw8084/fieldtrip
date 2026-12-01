@@ -145,6 +145,7 @@ export interface Segment {
   geometrySourceModel?: GeometryReferenceModel | null
   geometryDistanceKm?: number | null
   geometryDurationMinutes?: number | null
+  geometryEndpointSnapMeters?: { from: number; to: number } | null
   boardAt: string | null
   exitAt: string | null
   operatorPolicy: string | null

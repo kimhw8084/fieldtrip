@@ -95,6 +95,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       geometryQuality: segment.geometryQuality,
       geometrySourceUrl: segment.geometrySourceUrl ?? null,
       geometrySourceModel: segment.geometrySourceModel ?? null,
+      geometryEndpointSnapMeters: segment.geometryEndpointSnapMeters ?? null,
     }
     const updated: Segment = {
       ...segment,
@@ -105,6 +106,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       geometrySourceModel: reference.geometryModel,
       geometryDistanceKm: reference.geometryDistanceKm,
       geometryDurationMinutes: reference.geometryDurationMinutes,
+      geometryEndpointSnapMeters: reference.endpointSnapMeters,
     }
     leg.segments = leg.segments.map((item) => item.id === segment.id ? updated : item)
     if (leg.segments.length === 1) leg.geometryQuality = "reference"
@@ -121,6 +123,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
         geometrySourceModel: reference.geometryModel,
         geometryDistanceKm: reference.geometryDistanceKm,
         geometryDurationMinutes: reference.geometryDurationMinutes,
+        geometryEndpointSnapMeters: reference.endpointSnapMeters,
         pbfSha256: bundle.source.pbfSha256,
         osmReplicationTimestamp: bundle.source.osmReplicationTimestamp,
         endpointSnapMeters: reference.endpointSnapMeters,

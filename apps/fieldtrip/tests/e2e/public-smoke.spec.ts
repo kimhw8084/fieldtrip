@@ -67,7 +67,7 @@ test("synthetic itinerary supports Today directions and an accessible inspection
   }
 })
 
-test("synthetic map preserves every disconnected journey segment and its evidence", async ({ page }) => {
+test("synthetic map preserves every disconnected journey segment and its evidence", async ({ page }, testInfo) => {
   await page.goto("/")
   await seedPortlandFamilyTrip(page)
   await page.evaluate(async () => {
@@ -102,6 +102,7 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
       geometrySourceModel: "pedestrian",
       geometryDistanceKm: 1.7,
       geometryDurationMinutes: 26,
+      geometryEndpointSnapMeters: { from: 18, to: 24 },
       sourceName: "Synthetic test reference",
       note: "Synthetic browser fixture; not travel guidance.",
     }]
@@ -130,6 +131,13 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1)).toContainText("10:05")
   await expect(segments.nth(1)).toContainText("10:31")
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("routing-model estimate 26 min")
+  await expect(segments.nth(1).locator(".geometry-source")).toContainText("path starts 18 m from origin and ends 24 m from destination")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("unknown place ID")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("measured endpoint gap")
+  await segments.nth(1).locator(".geometry-source").scrollIntoViewIfNeeded()
+  if (["chromium", "mobile-webkit"].includes(testInfo.project.name)) {
+    await page.screenshot({ path: testInfo.outputPath("route-reference-snap-evidence.png") })
+  }
+  await activate(page, page.locator(".language-button"))
+  await expect(segments.nth(1).locator(".geometry-source")).toContainText("출발지와 경로 시작점 18 m · 도착지와 경로 끝점 24 m")
 })

@@ -100,6 +100,7 @@ describe("Valhalla route references", () => {
       distanceKm: 24,
       geometry: null,
       geometryQuality: "unknown" as const,
+      geometryEndpointSnapMeters: { from: 7, to: 9 },
       boardAt: "Platform 3",
       exitAt: "North exit",
       operatorPolicy: "Fold stroller before boarding",
@@ -134,6 +135,7 @@ describe("Valhalla route references", () => {
       geometrySourceModel: "pedestrian",
       geometryDistanceKm: 6.2,
       geometryDurationMinutes: 19,
+      geometryEndpointSnapMeters: null,
     })
   })
 

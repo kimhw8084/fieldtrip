@@ -58,6 +58,7 @@ const segment = z.object({
   geometrySourceModel: z.enum(["pedestrian", "auto", "bicycle", "multimodal"]).nullable().optional(),
   geometryDistanceKm: z.number().min(0).max(100000).nullable().optional(),
   geometryDurationMinutes: z.number().min(0).max(2880).nullable().optional(),
+  geometryEndpointSnapMeters: z.object({ from: z.number().min(0).max(120), to: z.number().min(0).max(120) }).nullable().optional(),
   boardAt: z.string().max(1000).nullable(),
   exitAt: z.string().max(1000).nullable(),
   operatorPolicy: z.string().max(3000).nullable(),

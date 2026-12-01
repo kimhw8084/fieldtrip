@@ -136,6 +136,14 @@ function geometrySourceMetrics(segment: Segment, locale: Locale) {
     const value = minutes > 0 && minutes < 1 ? "<1" : String(Math.round(minutes))
     metrics.push(locale === "ko" ? `경로 모델 예상 ${value}분` : `routing-model estimate ${value} min`)
   }
+  const snap = segment.geometryEndpointSnapMeters
+  if (snap && (snap.from > 0 || snap.to > 0)) {
+    const from = Math.ceil(snap.from)
+    const to = Math.ceil(snap.to)
+    metrics.push(locale === "ko"
+      ? `출발지와 경로 시작점 ${from} m · 도착지와 경로 끝점 ${to} m`
+      : `path starts ${from} m from origin and ends ${to} m from destination`)
+  }
   return metrics.length ? ` · ${metrics.join(" · ")}` : ""
 }
 
@@ -770,8 +778,8 @@ export default function App() {
           id: id(),
           action: "evidence",
           activityId: target.kind === "activity" ? target.activity.id : target.leg.toActivityId,
-          before: target.kind === "segment" ? { geometryQuality: target.segment.geometryQuality, geometrySourceUrl: target.segment.geometrySourceUrl ?? null, geometrySourceModel: target.segment.geometrySourceModel ?? null } : null,
-          after: { provider: "Valhalla", geometryQuality: "reference", geometrySourceUrl: result.endpointUrl, geometryModel: result.model, segmentId: target.kind === "segment" ? target.segment.id : null },
+          before: target.kind === "segment" ? { geometryQuality: target.segment.geometryQuality, geometrySourceUrl: target.segment.geometrySourceUrl ?? null, geometrySourceModel: target.segment.geometrySourceModel ?? null, geometryEndpointSnapMeters: target.segment.geometryEndpointSnapMeters ?? null } : null,
+          after: { provider: "Valhalla", geometryQuality: "reference", geometrySourceUrl: result.endpointUrl, geometryModel: result.model, geometryEndpointSnapMeters: null, segmentId: target.kind === "segment" ? target.segment.id : null },
           at: new Date().toISOString(),
           reason: "Added an explicitly requested route geometry reference.",
         })
