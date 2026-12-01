@@ -1,6 +1,6 @@
 # Fieldtrip
 
-Fieldtrip is a local-first family trip planner for arranging a day, understanding how stops connect, and making safe changes while traveling. The public repository contains application source, documented public data, a historical migration regression fixture from the already-public SF baseline, and synthetic test fixtures. It does not contain the future Japan itinerary or its source files, booking details, confirmation codes, private regional map pack, or populated-trip screenshots. A fresh install starts with an empty trip.
+Fieldtrip is a local-first family trip planner for arranging a day, understanding how stops connect, and making safe changes while traveling. The public repository contains application source, documented public data, a historical migration regression fixture from the already-public SF baseline, and synthetic test fixtures. It does not contain a private future itinerary, its source files, booking details, confirmation codes, private regional map packs, or populated-trip screenshots. A fresh install starts with an empty trip.
 
 ## Run the app
 
@@ -26,7 +26,7 @@ Playwright runs five browser projects: Chromium, Firefox, desktop WebKit, tablet
 
 Fieldtrip combines a day timeline, map, selected-stop inspector, and one-handed Today actions. It supports trip import/export, local bookings and costs, evidence records, scenario branches, undo, route references, weather requests, and user-supplied offline map packs. It keeps uncertain hours, access details, transport facts, and geometry explicitly unknown until evidence is entered.
 
-The product is a working candidate, not a family-ready travel authority. Transit schedules, live service, venue hours, venue entrances, family access, and route geometry need current, field-level sources. The included Hokkaido rail data is licensed network context, not a timetable or a route plan. Review [`PUBLICATION_SCOPE.md`](PUBLICATION_SCOPE.md) and the feature inventory before relying on any capability.
+The product is a working candidate, not a family-ready travel authority. Transit schedules, live service, venue hours, venue entrances, family access, and route geometry need current, field-level sources. The included regional rail data is licensed network context, not a timetable or a route plan. Review [`PUBLICATION_SCOPE.md`](PUBLICATION_SCOPE.md) and the feature inventory before relying on any capability.
 
 ## Privacy and external services
 

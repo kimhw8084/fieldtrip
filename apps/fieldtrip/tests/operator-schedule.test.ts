@@ -17,7 +17,7 @@ const input = (values: Partial<OperatorScheduleInput> = {}): OperatorScheduleInp
   fareSourceUrl: "https://transit.example.org/fare-table.pdf",
   fareSourceName: "Synthetic Transit Authority · fixture fare table",
   checkedOn: "2026-11-30",
-  validUntil: "2027-02-10",
+  validUntil: "2031-06-10",
   ...values,
 })
 
@@ -38,7 +38,7 @@ describe("operator timetable facts", () => {
     expect(buildOperatorSchedule(input({ departure: "25:61" })).ok).toBe(false)
     expect(buildOperatorSchedule(input({ sourceUrl: "", checkedOn: "" })).ok).toBe(false)
     expect(buildOperatorSchedule(input({ status: "planned", sourceUrl: "" })).ok).toBe(false)
-    expect(buildOperatorSchedule(input({ checkedOn: "2027-02-10", validUntil: "2027-02-09" })).ok).toBe(false)
+    expect(buildOperatorSchedule(input({ checkedOn: "2031-06-10", validUntil: "2031-06-09" })).ok).toBe(false)
   })
 
   it("round-trips through the application schema without inferring route geometry or live service", () => {
@@ -59,7 +59,7 @@ describe("operator timetable facts", () => {
         scenarios: [{
           id: "baseline", name: "Maximum plan", parentScenarioId: null, createdAt: "2026-11-30T00:00:00.000Z", immutable: true, edits: [],
           days: [{
-            id: "day", date: "2027-02-11", label: "Day 1", startTime: null, endTime: null, protectedWindows: [], lastDeparture: null, legs: [],
+            id: "day", date: "2031-06-11", label: "Day 1", startTime: null, endTime: null, protectedWindows: [], lastDeparture: null, legs: [],
             activities: [{
               id: "bus", placeId: null, title: "Bus", localTitle: null, kind: "transport", priority: "core", status: "planned",
               targetStart: "09:40", targetEnd: "10:10", targetTimeText: null, timeStatus: "planned", durationMinutes: 30, delayMinutes: 0,

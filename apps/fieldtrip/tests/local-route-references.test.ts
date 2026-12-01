@@ -54,13 +54,13 @@ function mutableScenario(overrides: Partial<Scenario> = {}): Scenario {
       lastDeparture: null,
       activities: [],
       legs: [{
-        id: "route-four:2027-02-10:4",
+        id: "route-four:2031-06-10:4",
         fromActivityId: "activity-a",
         toActivityId: "activity-b",
         mode: "walk",
         label: "A → B",
         segments: [{
-          id: "route-four:2027-02-10:4:reference",
+          id: "route-four:2031-06-10:4:reference",
           kind: "walk",
           mode: "walk",
           fromPlaceId: "place-a",

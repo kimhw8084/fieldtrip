@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a small, provenance-preserving source slice from a V16.71 ZIP."""
+"""Create a small, provenance-preserving slice from an attached source ZIP."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def read_entry_limited(archive: ZipFile, info: ZipInfo) -> bytes:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source_zip", type=Path, help="Original owner-supplied V16.71 execution-release ZIP")
+    parser.add_argument("source_zip", type=Path, help="Original owner-supplied execution-release ZIP")
     parser.add_argument("output_zip", type=Path, help="Private output ZIP to attach in Fieldtrip")
     args = parser.parse_args()
 

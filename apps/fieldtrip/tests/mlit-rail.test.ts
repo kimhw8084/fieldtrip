@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs"
-import { unzipSync, strFromU8 } from "fflate"
 import { describe, expect, it } from "vitest"
 import { findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
 import type { Activity, Place, RouteLeg } from "../src/domain/model"
-import { importHokkaidoTripZip } from "../src/domain/fieldtrip-interchange"
 
 const fixture: MlitRailNetwork = {
   source: "fixture", sourceUrl: "https://example.org/source", attribution: "Fixture attribution", license: "CC BY 4.0", licenseUrl: "https://example.org/license",
@@ -81,7 +79,7 @@ describe("official MLIT rail corridor matching", () => {
     expect(findMlitRailDayRouteCandidates(fixture, { ...day, activities: [activity("from", "north", "skipped"), activity("to", "south")] }, places)).toEqual([])
   })
 
-  it("matches the official Hokkaido-region archive, including corridors beyond Sapporo", () => {
+  it("matches official regional rail geometry and verifies source attribution", () => {
     const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
     expect(network.archiveSha256).toBe("aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f")
     expect(network.regionBoundary?.archiveSha256).toBe("075eaa5ddd53689a4d2efb647fb85a8aed44d9a364d574402cb9208470254dc9")
@@ -97,24 +95,6 @@ describe("official MLIT rail corridor matching", () => {
     expect(network.sections).toHaveLength(1090)
     expect(network.stations).toHaveLength(454)
 
-    const airportToShinSapporo = findMlitRailRouteCandidates(network, "新千歳空港駅", "新札幌駅", "rail")
-    expect(airportToShinSapporo.status).toBe("matched")
-    if (airportToShinSapporo.status === "matched") {
-      expect(airportToShinSapporo.candidates).toHaveLength(1)
-      expect(airportToShinSapporo.candidates[0].routeName).toBe("千歳線")
-      expect(airportToShinSapporo.candidates[0].distanceKm).toBeGreaterThan(35)
-      expect(airportToShinSapporo.candidates[0].distanceKm).toBeLessThan(36)
-    }
-
-    const sapporoToOtaru = findMlitRailRouteCandidates(network, "札幌駅", "小樽駅", "rail")
-    expect(sapporoToOtaru.status).toBe("matched")
-    if (sapporoToOtaru.status === "matched") {
-      expect(sapporoToOtaru.candidates).toHaveLength(1)
-      expect(sapporoToOtaru.candidates[0].routeName).toBe("函館線")
-      expect(sapporoToOtaru.candidates[0].distanceKm).toBeGreaterThan(33)
-      expect(sapporoToOtaru.candidates[0].distanceKm).toBeLessThan(34)
-    }
-
     const asahikawaToBiei = findMlitRailRouteCandidates(network, "旭川駅", "美瑛駅", "rail")
     expect(asahikawaToBiei.status).toBe("matched")
     if (asahikawaToBiei.status === "matched") {
@@ -123,43 +103,4 @@ describe("official MLIT rail corridor matching", () => {
     }
   })
 
-  it.skipIf(!process.env.FIELDTRIP_HOKKAIDO_V11_PATH)("finds exactly three unique official rail corridors in the private Hokkaido V11 route list", () => {
-    const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
-    const bytes = readFileSync(process.env.FIELDTRIP_HOKKAIDO_V11_PATH!)
-    const archive = unzipSync(new Uint8Array(bytes))
-    const places = JSON.parse(strFromU8(archive["places.json"])) as { id: string; name_ja: string }[]
-    const routes = JSON.parse(strFromU8(archive["routes.json"])) as { id: string; from: string; to: string; mode: string }[]
-    const privatePlaceLabels = new Map(places.map((place) => [place.id, place.name_ja]))
-    const matched = routes.flatMap((route) => {
-      const mode = route.mode === "jr" ? "rail" : route.mode === "metro" ? "metro" : null
-      if (!mode) return []
-      const result = findMlitRailRouteCandidates(network, privatePlaceLabels.get(route.from), privatePlaceLabels.get(route.to), mode)
-      return result.status === "matched" && result.candidates.length === 1 ? [{ id: route.id, candidate: result.candidates[0] }] : []
-    })
-    expect(matched).toHaveLength(3)
-    expect(new Set(matched.map((item) => item.candidate.routeName))).toEqual(new Set(["千歳線", "函館線"]))
-    const importedTrip = importHokkaidoTripZip(bytes)
-    const baseline = importedTrip.scenarios.find((scenario) => scenario.id === importedTrip.baseScenarioId)!
-    const activities = baseline.days.flatMap((day) => day.activities)
-    const dayMatches = baseline.days.flatMap((day) => findMlitRailDayRouteCandidates(network, day, importedTrip.places))
-    const modeCounts = Object.fromEntries([...new Set(activities.map((activity) => activity.transport?.mode ?? "none"))].map((mode) => [mode, activities.filter((activity) => (activity.transport?.mode ?? "none") === mode).length]))
-    const legCounts = Object.fromEntries([...new Set(baseline.days.flatMap((day) => day.legs.map((leg) => leg.mode)))].map((mode) => [mode, baseline.days.flatMap((day) => day.legs).filter((leg) => leg.mode === mode).length]))
-    const importedRailCandidates = baseline.days.flatMap((day) => day.legs).flatMap((leg) => {
-      if (leg.mode !== "rail" && leg.mode !== "metro") return []
-      const segment = leg.segments[0]
-      const from = importedTrip.places.find((place) => place.id === segment.fromPlaceId)
-      const to = importedTrip.places.find((place) => place.id === segment.toPlaceId)
-      const result = findMlitRailRouteCandidates(network, from?.localName ?? from?.name, to?.localName ?? to?.name, leg.mode)
-      return result.status === "matched" && result.candidates.length === 1 ? [{ candidate: result.candidates[0], segment }] : []
-    })
-    expect(routes).toHaveLength(85)
-    expect(activities).toHaveLength(133)
-    expect(modeCounts).toMatchObject({ none: 50, rail: 7, walk: 63, bus: 6, metro: 3, ropeway: 2, shuttle: 2 })
-    expect(legCounts).toMatchObject({ rail: 7, walk: 73, bus: 6, metro: 3, ropeway: 2, shuttle: 2 })
-    expect(importedRailCandidates).toHaveLength(3)
-    expect(dayMatches).toHaveLength(3)
-    expect(new Set(dayMatches.map((match) => match.candidate.routeName))).toEqual(new Set(["千歳線", "函館線"]))
-    expect(new Set(importedRailCandidates.map((item) => item.candidate.routeName))).toEqual(new Set(["千歳線", "函館線"]))
-    expect(importedRailCandidates.every(({ segment }) => segment.geometry === null && segment.geometryQuality === "unknown" && segment.durationMinutes === null)).toBe(true)
-  })
 })

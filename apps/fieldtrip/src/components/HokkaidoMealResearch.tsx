@@ -124,8 +124,8 @@ export function HokkaidoMealResearch({ files, locale, query }: { files: Research
       <span data-testid="hokkaido-research-count">{research.slots.length} {locale === "ko" ? "개 시간대" : "slots"} · {research.candidateCount} {locale === "ko" ? "개 후보" : "options"}</span>
     </div>
     <p className="hokkaido-research-caveat">{locale === "ko"
-      ? `V16.22 조사 자료 · 출처 연결 ${research.sourceLinkedCandidateCount}/${research.candidateCount}개 · 일정에는 포함되지 않습니다. 방문일 영업시간·좌석·유아 정책·경로·가격은 원문에서 다시 확인하세요.`
-      : `V16.22 research · ${research.sourceLinkedCandidateCount}/${research.candidateCount} options link to sources · not on the itinerary. Recheck visit-date hours, seating, infant policies, routes and prices at the source.`}</p>
+      ? `조사 자료 · 출처 연결 ${research.sourceLinkedCandidateCount}/${research.candidateCount}개 · 일정에는 포함되지 않습니다. 방문일 영업시간·좌석·유아 정책·경로·가격은 원문에서 다시 확인하세요.`
+      : `Research source · ${research.sourceLinkedCandidateCount}/${research.candidateCount} options link to sources · not on the itinerary. Recheck visit-date hours, seating, infant policies, routes and prices at the source.`}</p>
     <div className="hokkaido-meal-slots">
       {visibleSlots.map(({ slot, candidates }) => <details className="hokkaido-meal-slot" key={slot.id}>
         <summary>

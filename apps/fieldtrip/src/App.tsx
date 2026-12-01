@@ -935,7 +935,7 @@ export default function App() {
     const licenseEvidence: Evidence = {
       id: licenseEvidenceId, field: "transport_geometry_license", sourceUrl: candidate.licenseUrl, sourceName: "CC BY 4.0 · National Land Numerical Information",
       observedAt: checkedAt, validUntil: null, status: "unverified",
-      note: `Public railway infrastructure geometry filtered to the Sapporo region and matched locally by exact station name, line and operator. ${candidate.attribution} Source archive SHA-256: ${candidate.archiveSha256}.`,
+      note: `Public railway infrastructure geometry selected for a region and matched locally by exact station name, line and operator. ${candidate.attribution} Source archive SHA-256: ${candidate.archiveSha256}.`,
     }
     const previousGeometryQuality = routeLeg?.geometryQuality ?? activity?.transport?.geometryQuality ?? "unknown"
     const existing = activity?.segments?.find((item) => [referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)) ?? routeLeg?.segments[0]

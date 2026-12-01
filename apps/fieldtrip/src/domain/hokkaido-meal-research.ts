@@ -122,7 +122,7 @@ function parseBlocked(value: unknown): HokkaidoMealSlot["blocked"] {
   })
 }
 
-/** Reads the V16.22 meal dossier as research only; it never promotes entries into the itinerary. */
+/** Reads an attached meal-research source as reference only; it never promotes entries into the itinerary. */
 export function parseHokkaidoMealResearch(value: unknown): HokkaidoMealResearch | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null
   let candidateCount = 0

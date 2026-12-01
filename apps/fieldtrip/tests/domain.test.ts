@@ -35,7 +35,7 @@ function activity(id: string, values: Partial<Activity> = {}): Activity {
 }
 
 function day(activities: Activity[], legs: DayPlan["legs"] = []): DayPlan {
-  return { id: "day-1", date: "2027-02-09", label: "Day 1", startTime: "08:00", endTime: "20:00", protectedWindows: [], lastDeparture: null, activities, legs }
+  return { id: "day-1", date: "2031-06-09", label: "Day 1", startTime: "08:00", endTime: "20:00", protectedWindows: [], lastDeparture: null, activities, legs }
 }
 
 function scenario(days: DayPlan[], immutable = false): Scenario {

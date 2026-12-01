@@ -4,7 +4,7 @@ import { parseHokkaidoMealResearch } from "../src/domain/hokkaido-meal-research"
 describe("Hokkaido meal research dossier", () => {
   it("keeps source options as research and preserves family, hours, route, and price notes", () => {
     const dossier = parseHokkaidoMealResearch([{
-      date: "2027-02-01", time: "12:10–12:45", slot: "D1L", label: "Lunch", area: "Station", meal_type: "meal",
+      date: "2031-06-01", time: "12:10–12:45", slot: "D1L", label: "Lunch", area: "Station", meal_type: "meal",
       gate: "Use only if the bus arrives on time.", blocked: [{ name: "Closed venue", reason: "Calendar conflict" }],
       candidates: [{
         id: "venue-1", name: "Example café", status: "CONDITIONAL_QUEUE", review_status: "Individual review required",
@@ -17,7 +17,7 @@ describe("Hokkaido meal research dossier", () => {
 
     expect(dossier).not.toBeNull()
     expect(dossier).toMatchObject({ candidateCount: 1, sourceLinkedCandidateCount: 1 })
-    expect(dossier?.slots[0]).toMatchObject({ date: "2027-02-01", area: "Station", gate: "Use only if the bus arrives on time.", blocked: [{ name: "Closed venue", reason: "Calendar conflict" }] })
+    expect(dossier?.slots[0]).toMatchObject({ date: "2031-06-01", area: "Station", gate: "Use only if the bus arrives on time.", blocked: [{ name: "Closed venue", reason: "Calendar conflict" }] })
     expect(dossier?.slots[0].candidates[0]).toMatchObject({
       status: "CONDITIONAL_QUEUE", reviewStatus: "Individual review required", routeStatus: "Walking path not measured",
       family: "Confirm infant chair", hours: "Listed hours vary", approach: "Step-free entrance unknown",

@@ -22,7 +22,7 @@ const leg: RouteLeg = {
 }
 
 const day = {
-  id: "day-a", date: "2027-01-01", label: "Day 1", startTime: null, endTime: null, protectedWindows: [], lastDeparture: null,
+  id: "day-a", date: "2031-01-01", label: "Day 1", startTime: null, endTime: null, protectedWindows: [], lastDeparture: null,
   activities: [], legs: [leg],
 } as DayPlan
 
