@@ -11,7 +11,7 @@ import { useTheme } from "@/components/theme-provider"
 import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities, nextTravelCheck } from "@/domain/schedule"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { scheduleIssueMessage, scheduleIssueSeverityLabel } from "@/domain/issue-copy"
-import { attachHokkaidoReferencePackage, attachSourcePdf, importHokkaidoTripZip, MAX_SOURCE_PDF_BYTES, MAX_TRIP_PACKAGE_BYTES } from "@/domain/fieldtrip-interchange"
+import { attachHokkaidoReferencePackage, attachSourcePdf, importHokkaidoTripZip, MAX_REFERENCE_PACKAGE_BYTES, MAX_SOURCE_PDF_BYTES, MAX_TRIP_PACKAGE_BYTES } from "@/domain/fieldtrip-interchange"
 import { findGtfsRouteCandidates, parseGtfsScheduleZip, type GtfsFeed, type GtfsRouteCandidate, type GtfsFeedSummary } from "@/domain/gtfs"
 import { importMarkdownItinerary, inspectMarkdownItinerary, type MarkdownItineraryPreview } from "@/domain/markdown-import"
 import { preparePrivatePhoto } from "@/domain/private-photo"
@@ -1375,8 +1375,8 @@ export default function App() {
     const isPdf = file.name.toLowerCase().endsWith(".pdf")
     const isZip = file.name.toLowerCase().endsWith(".zip")
     if (!isPdf && !isZip) { announce(activeTrip.locale === "ko" ? "PDF 또는 지원되는 여행 자료 ZIP을 선택해 주세요." : "Choose a PDF or supported trip research ZIP."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
-    const maxBytes = isPdf ? MAX_SOURCE_PDF_BYTES : MAX_TRIP_PACKAGE_BYTES
-    if (file.size > maxBytes) { announce(isPdf ? activeTrip.locale === "ko" ? "PDF 원본 자료는 25MB를 초과할 수 없습니다." : "PDF source exceeds the 25 MB attachment limit." : activeTrip.locale === "ko" ? "참고 자료 ZIP은 100MB를 초과할 수 없습니다." : "Reference ZIP exceeds the 100 MB import limit."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
+    const maxBytes = isPdf ? MAX_SOURCE_PDF_BYTES : MAX_REFERENCE_PACKAGE_BYTES
+    if (file.size > maxBytes) { announce(isPdf ? activeTrip.locale === "ko" ? "PDF 원본 자료는 25MB를 초과할 수 없습니다." : "PDF source exceeds the 25 MB attachment limit." : activeTrip.locale === "ko" ? "참고 자료 ZIP은 300MB를 초과할 수 없습니다." : "Reference ZIP exceeds the 300 MB source attachment limit."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
       const attached = isPdf

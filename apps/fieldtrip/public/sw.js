@@ -22,11 +22,11 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request
   const url = new URL(request.url)
-  if (request.method !== "GET" || url.origin !== ROOT || request.headers.has("range")) return
+  if (request.method !== "GET" || url.origin !== ROOT || (request.headers.has("range") && request.mode !== "navigate")) return
   event.respondWith((async () => {
     const cache = await caches.open(CACHE)
     if (request.mode === "navigate") {
-      const cached = (await cache.match(request, { ignoreVary: true })) || (await cache.match(new URL("./", self.registration.scope).href, { ignoreVary: true }))
+      const cached = await cache.match(new URL("./", self.registration.scope).href, { ignoreVary: true })
       if (cached) return cached
       try {
         const response = await fetch(request)

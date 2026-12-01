@@ -4,18 +4,21 @@ import type { Activity, ActivityKind, Booking, ConditionalPlan, CostLine, Eviden
 
 type Row = Record<string, unknown>
 export const MAX_TRIP_PACKAGE_BYTES = 100_000_000
+export const MAX_REFERENCE_PACKAGE_BYTES = 300_000_000
 export const MAX_SOURCE_PDF_BYTES = 25_000_000
 const MAX_EXPANDED_BYTES = 20_000_000
 const MAX_ENTRY_BYTES = 5_000_000
 const MAX_ENTRIES = 100
 
-// Keep the user-authored trip data plus the latest Sapporo field research. The
-// larger research ZIP also contains build scripts, duplicate releases and test
+// Keep user-authored trip data and supported source-only research. Larger
+// reference ZIPs may contain build scripts, duplicate releases, and test
 // artifacts; those are not executable inputs to this app and are not imported.
 const supportedSourceFiles = new Set([
   "trip.json", "itinerary.json", "places.json", "places.geojson", "routes.json", "route_audit.json",
   "transport.json", "evidence.json", "activity_runbook.json", "family.json", "alternatives.json",
   "README_V16_71.md", "V16_71_SOURCE_MANIFEST.json", "booking_action71.csv", "route_query_queue71.csv", "route_endpoints69.csv",
+  "meal_execution71.csv", "meal_field_audit71.csv", "meal_revalidation71.csv", "new_transport_evidence71.csv",
+  "remaining_evidence71.csv", "subway_station_sequence71.csv", "validation71.json", "work_scope71.csv", "SHA256SUMS71.txt",
   "preflight_tasks.json", "open_items.json", "reservations.json", "costs.json", "place_guides.json",
   "hotel_quotes.json", "meal_cards.json", "r4_rail_reference.json", "r7_ticket_options.json",
   "final_model.json", "README.md", "ITINERARY.md", "ITINERARY_FINAL.md",
@@ -128,8 +131,8 @@ function activityKind(item: Row): ActivityKind {
   if (/휴식|수면|낮잠|숙박|체크인|회복|휴게|rest|nap|sleep|hotel/i.test(text)) return "rest"
   return "place"
 }
-function archiveFiles(data: Uint8Array): Record<string, Uint8Array> {
-  if (data.byteLength > MAX_TRIP_PACKAGE_BYTES) throw new Error("Trip package exceeds the 100 MB import limit.")
+function archiveFiles(data: Uint8Array, maxBytes = MAX_TRIP_PACKAGE_BYTES, archiveLabel = "Trip package"): Record<string, Uint8Array> {
+  if (data.byteLength > maxBytes) throw new Error(`${archiveLabel} exceeds the ${Math.round(maxBytes / 1_000_000)} MB import limit.`)
   let expanded = 0
   let count = 0
   const seen = new Set<string>()
@@ -452,18 +455,19 @@ export const importV11TripZip = importHokkaidoTripZip
 
 /** Adds a validated Hokkaido package as searchable source files without merging its trip data. */
 export function attachHokkaidoReferencePackage(trip: Trip, data: Uint8Array, fileName: string, importedAt = new Date().toISOString()) {
-  const packageHash = hash(data)
   const bundles = trip.sourceBundles ?? []
-  if (bundles.some((bundle) => bundle.sha256 === packageHash)) return { trip, addedFiles: 0, skippedFiles: 0, alreadyAttached: true }
   if (bundles.length >= 5) throw new Error("This trip already has five attached reference packages. Remove one in a backup before adding another.")
 
-  const archive = archiveFiles(data)
+  const archive = archiveFiles(data, MAX_REFERENCE_PACKAGE_BYTES, "Reference package")
   const requiredTripFiles = ["trip.json", "itinerary.json", "places.json", "routes.json", "transport.json", "evidence.json", "activity_runbook.json", "family.json"]
   const sourceFiles = archive["trip.json"]
     ? importHokkaidoTripFiles(archive).legacySource?.files ?? []
     : sourceFileRecords(archive)
   if (!sourceFiles.length) throw new Error("Reference package does not contain supported source files.")
   if (archive["trip.json"] && requiredTripFiles.some((file) => !archive[file])) throw new Error("Reference package contains an incomplete trip package.")
+  const packageIdentity = sourceFiles.map(({ file, sha256 }) => `${file}\u0000${sha256}`).sort().join("\n")
+  const packageHash = hash(new TextEncoder().encode(packageIdentity))
+  if (bundles.some((bundle) => bundle.sha256 === packageHash)) return { trip, addedFiles: 0, skippedFiles: 0, alreadyAttached: true }
   const existingFiles = [
     ...(trip.legacySource?.files ?? []),
     ...bundles.flatMap((bundle) => bundle.files),

@@ -17,7 +17,7 @@ function formatMapPackSize(sizeBytes: number) {
   return `${(sizeBytes / 1_048_576).toFixed(1)} MiB`
 }
 
-type ImportedSourceFile = NonNullable<Trip["legacySource"]>["files"][number]
+type ImportedSourceFile = NonNullable<Trip["legacySource"]>["files"][number] & { bundleLabel?: string }
 
 function readableSourceText(file: ImportedSourceFile): string {
   if (file.mimeType === "application/pdf") return "PDF source document. Open the original PDF to review the pages."
@@ -37,7 +37,7 @@ function readableSourceText(file: ImportedSourceFile): string {
 }
 
 function sourceContainsQuery(file: ImportedSourceFile, query: string): boolean {
-  if (file.file.toLocaleLowerCase().includes(query)) return true
+  if (file.file.toLocaleLowerCase().includes(query) || file.bundleLabel?.toLocaleLowerCase().includes(query)) return true
   if (file.mimeType === "application/pdf") return false
   if (typeof file.payload === "string") return file.payload.toLocaleLowerCase().includes(query)
 
@@ -80,7 +80,8 @@ function ImportedSourceLibrary({ files, locale }: { files: ImportedSourceFile[];
     </Suspense>
     <div className="source-file-list">
       {visibleDocuments.map((file) => {
-        const isOpen = openFile === file.file
+        const fileKey = `${file.bundleLabel ?? "trip-source"}:${file.file}`
+        const isOpen = openFile === fileKey
         const kind = file.file.split(".").at(-1)?.toUpperCase() ?? "FILE"
         const isPdf = file.mimeType === "application/pdf" && typeof file.payload === "string"
         const pdfPayload = isPdf ? file.payload as string : null
@@ -89,8 +90,8 @@ function ImportedSourceLibrary({ files, locale }: { files: ImportedSourceFile[];
         const executionReference = isOpen && text !== null && /(?:booking_action71|route_query_queue71|route_endpoints69)\.csv$/i.test(file.file)
         const sizeBytes = text === null ? null : pdfPayload ? Math.floor(pdfPayload.length * 3 / 4) : new TextEncoder().encode(text).length
         return <article className="source-file" key={file.file}>
-          <button type="button" className="source-file-toggle" aria-expanded={isOpen} onClick={() => setOpenFile(isOpen ? null : file.file)}>
-            <span><strong>{file.file}</strong><small>{kind}{sizeBytes === null ? "" : ` · ${Math.ceil(sizeBytes / 1024)} KB`}</small></span><ChevronDown size={15} aria-hidden="true" />
+          <button type="button" className="source-file-toggle" aria-expanded={isOpen} onClick={() => setOpenFile(isOpen ? null : fileKey)}>
+            <span><strong>{file.file}</strong><small title={file.bundleLabel}>{[kind, sizeBytes === null ? "" : `${Math.ceil(sizeBytes / 1024)} KB`, file.bundleLabel].filter(Boolean).join(" · ")}</small></span><ChevronDown size={15} aria-hidden="true" />
           </button>
           {isOpen && text !== null && <div className="source-file-content">{pdfPayload && <a href={`data:application/pdf;base64,${pdfPayload}`} target="_blank" rel="noopener noreferrer">{locale === "ko" ? "원본 PDF 열기 ↗" : "Open original PDF ↗"}</a>}{executionReference ? <HokkaidoExecutionReferencePreview fileName={file.file} rawText={text} locale={locale} query={query} /> : routePreview ? <RouteSourcePreview preview={routePreview} rawText={text} locale={locale} query={query} /> : <pre>{text}</pre>}<small>SHA-256 · {file.sha256}</small></div>}
         </article>
@@ -237,7 +238,7 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
     </section>
     <ImportedSourceLibrary files={[
       ...(trip.legacySource?.files ?? []),
-      ...(trip.sourceBundles ?? []).flatMap((bundle) => bundle.files.map((file) => ({ ...file, file: bundle.label === file.file ? file.file : `${bundle.label} / ${file.file}` }))),
+      ...(trip.sourceBundles ?? []).flatMap((bundle) => bundle.files.map((file) => ({ ...file, bundleLabel: bundle.label }))),
     ]} locale={locale} />
     {trip.familyProfile && <section className="tool-section package-section"><h3>{locale === "ko" ? "여행 인원 및 돌봄" : "Travel party & care"}</h3>
       <p>{trip.familyProfile.adults ?? (locale === "ko" ? "미확인" : "Unknown")} {locale === "ko" ? "명 성인" : "adults"} · {trip.familyProfile.infantAgeMonths === null ? (locale === "ko" ? "영아 나이 미확인" : "infant age unknown") : `${trip.familyProfile.infantAgeMonths} ${locale === "ko" ? "개월 영아" : "month infant"}`}</p>

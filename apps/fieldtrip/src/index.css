@@ -564,7 +564,7 @@ a { color: inherit; }
 .source-file-toggle { width: 100%; min-height: 43px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 2px; border: 0; background: transparent; color: var(--foreground); text-align: left; cursor: pointer; }
 .source-file-toggle > span { min-width: 0; display: grid; gap: 2px; }
 .source-file-toggle strong { overflow: hidden; text-overflow: ellipsis; font-size: var(--ft-type-control); font-weight: 560; }
-.source-file-toggle small { font-variant-numeric: tabular-nums; }
+.source-file-toggle small { overflow: hidden; max-width: 100%; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .source-file-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .source-file-content { margin: 0 0 9px; border-left: 2px solid var(--line-strong); background: var(--panel-muted); }
 .source-file-content > a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 10px; color: var(--foreground); text-decoration-thickness: 1px; text-underline-offset: 3px; }

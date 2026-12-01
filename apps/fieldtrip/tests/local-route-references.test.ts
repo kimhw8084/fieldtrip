@@ -3,13 +3,13 @@ import { applyLocalRouteReferencePackage, localRouteReferencePackageSchema, pars
 import type { Scenario } from "../src/domain/model"
 
 const source = {
-  name: "Hokkaido OSM extract · 2026-11-30T21:26:17Z",
-  url: "https://download.geofabrik.de/asia/japan/hokkaido/index.html",
-  dataUrl: "https://download.geofabrik.de/asia/japan/hokkaido-latest.osm.pbf",
+  name: "Synthetic OSM extract · 2026-01-01T00:00:00Z",
+  url: "https://example.com/maps/source",
+  dataUrl: "https://example.com/maps/data.pbf",
   copyright: "© OpenStreetMap contributors",
   license: "ODbL-1.0",
   licenseUrl: "https://www.openstreetmap.org/copyright",
-  osmReplicationTimestamp: "2026-11-30T21:26:17Z",
+  osmReplicationTimestamp: "2026-01-01T00:00:00Z",
   pbfSha256: "a".repeat(64),
   routingGraphManifestSha256: "b".repeat(64),
   routingEngine: "Valhalla 3.9.3",
@@ -19,7 +19,7 @@ const source = {
 }
 
 const reference = {
-  date: "2027-02-10",
+  date: "2026-05-10",
   sourceRouteIndex: 4,
   sourceRouteId: "route-four",
   fromPlaceId: "place-a",
@@ -27,12 +27,12 @@ const reference = {
   mode: "walk" as const,
   geometryQuality: "reference" as const,
   geometryModel: "pedestrian" as const,
-  coordinates: [[139.7, 43] as [number, number], [139.71, 43.01] as [number, number]],
+  coordinates: [[10, 10] as [number, number], [10.01, 10.01] as [number, number]],
   geometryDistanceKm: 1.2,
   geometryDurationMinutes: 16,
   endpointSnapMeters: { from: 18, to: 24 },
   endpointSources: {
-    from: { kind: "unique_exact_osm_node_name_match_not_entrance" as const, osmNodeId: "101", osmVersion: 1, osmTimestamp: "2026-11-29T00:00:00Z", matchedNameTag: "name:ja" },
+    from: { kind: "unique_exact_osm_node_name_match_not_entrance" as const, osmNodeId: "101", osmVersion: 1, osmTimestamp: "2026-01-01T00:00:00Z", matchedNameTag: "name:en" },
     to: { kind: "package_sourced_point" as const, coordinateStatus: "sourced_representative_point" },
   },
 }
@@ -45,8 +45,8 @@ function mutableScenario(overrides: Partial<Scenario> = {}): Scenario {
     createdAt: "2026-12-01T00:00:00.000Z",
     immutable: false,
     days: [{
-      id: "day:2027-02-10",
-      date: "2027-02-10",
+      id: "day:2026-05-10",
+      date: "2026-05-10",
       label: "Day 2",
       startTime: null,
       endTime: null,
@@ -136,7 +136,7 @@ describe("local route reference imports", () => {
     expect(protectedResult.scenario.days[0].legs[0].segments[0].geometry).toBeNull()
 
     const unmatched = mutableScenario()
-    unmatched.days[0].date = "2027-02-11"
+    unmatched.days[0].date = "2026-05-11"
     const unmatchedResult = applyLocalRouteReferencePackage(unmatched, bundle)
     expect(unmatchedResult.unmatched).toBe(1)
     expect(unmatchedResult.scenario.edits).toHaveLength(0)
