@@ -35,6 +35,8 @@ An empty reason is not content: omit it instead of showing a placeholder sentenc
 
 Unknown is a value, not a badge. When a field has no value and its evidence state is unknown, show “Unknown” once. Keep a status pill when it adds information, such as a sourced value that is stale or estimated.
 
+Keep route-network estimates distinct from itinerary and operator schedule facts. Attribute the route model and label its duration as a model estimate; an estimated shape or network duration never confirms departure, arrival, service or live conditions.
+
 Booking and cost totals use compact rules and inline empty states; reserve bordered cards for information that benefits from grouping or emphasis. Do not leave large placeholder blocks between empty sections. Mobile Bookings opens as a draggable mid-height sheet, dismisses map chrome that the sheet would obscure, and supports keyboard expansion; Today remains full-height for one-handed execution.
 
 Today places a full-width, at least 44px external-directions action beside the next planned stop, ahead of progress controls. Preserve the route or connection warning above it; opening a map provider never changes Fieldtrip geometry, timing, or live-service status. Verify the link target and mobile touch size in browser tests.

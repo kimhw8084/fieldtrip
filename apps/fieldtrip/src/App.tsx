@@ -124,6 +124,21 @@ function durationSummary(activity: Activity, locale: Locale) {
   return activity.durationMinutes === null ? `${label(locale, "dwell")}: ${label(locale, "unknown")}` : `${label(locale, "dwell")}: ${activity.durationMinutes} min`
 }
 
+function geometrySourceMetrics(segment: Segment, locale: Locale) {
+  const metrics: string[] = []
+  const distance = segment.geometryDistanceKm
+  if (distance !== null && distance !== undefined) {
+    const value = distance < 0.1 ? "<0.1" : distance.toFixed(1)
+    metrics.push(locale === "ko" ? `${value} km 경로 형상` : `${value} km route shape`)
+  }
+  const minutes = segment.geometryDurationMinutes
+  if (minutes !== null && minutes !== undefined) {
+    const value = minutes > 0 && minutes < 1 ? "<1" : String(Math.round(minutes))
+    metrics.push(locale === "ko" ? `경로 모델 예상 ${value}분` : `routing-model estimate ${value} min`)
+  }
+  return metrics.length ? ` · ${metrics.join(" · ")}` : ""
+}
+
 function statusLabel(activity: Activity, locale: Locale) {
   if (activity.fixed) return label(locale, "fixed")
   if (activity.priority === "core") return label(locale, "core")
@@ -723,7 +738,7 @@ export default function App() {
         operatorPolicy: null,
         sourceUrl: result.endpointUrl,
         sourceName: "Valhalla route engine",
-        note: "Route shape and any duration are provider estimates. This does not confirm a departure, transit service, fare, operator rule, or live condition.",
+        note: "Route shape and duration are estimates from the selected routing model. They do not confirm a schedule, transit service, fare, operator rule, or live condition.",
       }
       changeScenario((working) => {
         const day = working.days.find((item) => item.id === dayId)
@@ -2605,7 +2620,7 @@ function LegInspector({ trip, dayId, leg, locale, routeProviderEndpoint, routeLo
         <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>
         <p>{segment.note || t("noEvidence")}</p>
         {segment.sourceUrl && <a href={segment.sourceUrl} target="_blank" rel="noopener noreferrer">{segment.sourceName ?? "Route source"} ↗</a>}
-        {segment.geometrySourceUrl && <p className="geometry-source"><a href={segment.geometrySourceUrl} target="_blank" rel="noopener noreferrer">{segment.geometrySourceName ?? "Geometry source"} · {segment.geometrySourceModel ?? "route reference"} ↗</a>{segment.geometryDistanceKm !== null && segment.geometryDistanceKm !== undefined ? ` · ${segment.geometryDistanceKm < 0.1 ? "<0.1" : segment.geometryDistanceKm.toFixed(1)} km shape` : ""}{segment.geometryDurationMinutes !== null && segment.geometryDurationMinutes !== undefined ? ` · ${segment.geometryDurationMinutes > 0 && segment.geometryDurationMinutes < 1 ? "<1" : Math.round(segment.geometryDurationMinutes)} min provider estimate` : ""}</p>}
+        {segment.geometrySourceUrl && <p className="geometry-source"><a href={segment.geometrySourceUrl} target="_blank" rel="noopener noreferrer">{segment.geometrySourceName ?? "Geometry source"} · {segment.geometrySourceModel ?? "route reference"} ↗</a>{geometrySourceMetrics(segment, locale)}</p>}
         {segment.kind !== "wait" && segment.kind !== "buffer" && segment.geometryQuality !== "verified" && ["walk", "drive", "taxi", "bike", "unknown"].includes(segment.mode) && <details className="segment-route-reference" open={segmentLookup?.status === "loading" || segmentLookup?.status === "error"}>
           <summary>{segment.geometryQuality === "reference" ? locale === "ko" ? "경로 참조 다시 요청" : "Refresh route reference" : locale === "ko" ? "구간 경로 형태 추가" : "Add route geometry to this segment"}</summary>
           <RouteReferenceControls target={{ kind: "segment", leg, segment }} locale={locale} routeProviderEndpoint={routeProviderEndpoint} routeLookup={segmentLookup} busy={routeLookup?.status === "loading"} fromCoordinate={segmentFromPlace?.coordinate ?? null} toCoordinate={segmentToPlace?.coordinate ?? null} onRequestRouteReference={onRequestRouteReference} onOpenRouteSettings={onOpenRouteSettings} />

@@ -97,6 +97,11 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
       durationStatus: "estimate",
       geometryQuality: "reference",
       geometry: [[-122.658, 45.514], [-122.651, 45.518]],
+      geometrySourceUrl: "https://www.openstreetmap.org/copyright",
+      geometrySourceName: "Synthetic OpenStreetMap route",
+      geometrySourceModel: "pedestrian",
+      geometryDistanceKm: 1.7,
+      geometryDurationMinutes: 26,
       sourceName: "Synthetic test reference",
       note: "Synthetic browser fixture; not travel guidance.",
     }]
@@ -124,6 +129,7 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1).locator(".evidence-pill")).toHaveText("reference")
   await expect(segments.nth(1)).toContainText("10:05")
   await expect(segments.nth(1)).toContainText("10:31")
+  await expect(segments.nth(1).locator(".geometry-source")).toContainText("routing-model estimate 26 min")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("unknown place ID")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("measured endpoint gap")
 })
