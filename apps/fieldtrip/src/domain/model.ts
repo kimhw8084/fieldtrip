@@ -115,6 +115,7 @@ export interface Activity {
 
 export type SegmentKind = "ride" | "walk" | "wait" | "transfer" | "buffer" | "unknown"
 export type GeometryQuality = "verified" | "reference" | "schematic" | "unknown"
+export type GeometryReferenceModel = "pedestrian" | "auto" | "bicycle" | "multimodal"
 
 export interface OperatorSchedule {
   departure: string | null
@@ -139,6 +140,11 @@ export interface Segment {
   distanceKm: number | null
   geometry: [number, number][] | null
   geometryQuality: GeometryQuality
+  geometrySourceUrl?: string | null
+  geometrySourceName?: string | null
+  geometrySourceModel?: GeometryReferenceModel | null
+  geometryDistanceKm?: number | null
+  geometryDurationMinutes?: number | null
   boardAt: string | null
   exitAt: string | null
   operatorPolicy: string | null

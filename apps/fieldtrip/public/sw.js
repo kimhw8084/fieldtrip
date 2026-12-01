@@ -26,12 +26,14 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE)
     if (request.mode === "navigate") {
+      const cached = (await cache.match(request, { ignoreVary: true })) || (await cache.match(new URL("./", self.registration.scope).href, { ignoreVary: true }))
+      if (cached) return cached
       try {
         const response = await fetch(request)
         if (response.ok) await cache.put(request, response.clone())
         return response
       } catch {
-        return (await cache.match(request, { ignoreVary: true })) || (await cache.match(new URL("./", self.registration.scope).href, { ignoreVary: true })) || Response.error()
+        return Response.error()
       }
     }
     const cached = await cache.match(request, { ignoreVary: true })

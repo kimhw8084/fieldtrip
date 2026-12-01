@@ -417,19 +417,26 @@ a { color: inherit; }
 .address-line { display: flex; align-items: center; gap: 5px; color: var(--soft-text); font-size: var(--ft-type-caption); }
 .directions-button { width: 100%; height: 34px; margin: 14px 0 9px; gap: 7px; font-size: var(--ft-type-control); }
 .inspector-private { display: block; color: var(--soft-text); font-size: var(--ft-type-micro); }
-.segment-detail { margin: 13px 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; }
+.segment-detail { margin: 0; padding: 13px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
 .segment-continuity { margin: 3px 0 14px; color: var(--soft-text); font-size: var(--ft-type-caption); line-height: 1.45; }
 .segment-title { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 9px; font-size: var(--ft-type-control); font-weight: 600; text-transform: capitalize; }
 .segment-detail p, .segment-detail a { display: block; color: var(--soft-text); font-size: var(--ft-type-caption); }
 .evidence-pill { display: inline-flex; align-items: center; width: fit-content; padding: 3px 6px; border: 1px solid var(--line); border-radius: 20px; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .evidence-pill.verified, .evidence-pill.reference { color: var(--foreground); }
 .route-warning { display: flex; gap: 6px; margin: 12px 0; padding: 9px; border: 1px dashed var(--line); color: var(--foreground); font-size: var(--ft-type-caption); }
-.route-provider-controls { display: grid; gap: 7px; margin: 13px 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-muted); }
+.route-provider-controls { display: grid; gap: 7px; margin: 9px 0 2px; padding: 9px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
 .route-provider-controls h3 { margin: 0; font-size: var(--ft-type-control); font-weight: 640; }
 .route-provider-controls label, .route-provider-form label { display: flex; flex-direction: column; gap: 4px; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .route-provider-controls select, .route-provider-form input { width: 100%; min-width: 0; min-height: 31px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--background); color: var(--foreground); font-size: var(--ft-type-control); }
 .route-provider-controls p { margin: 0; color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.5; overflow-wrap: anywhere; }
 .route-provider-controls small { color: var(--soft-text); font-size: var(--ft-type-micro); }
+.local-route-reference-import { display: grid; gap: 8px; margin: 13px 0; padding: 10px 0; border-block: 1px solid var(--line); }
+.local-route-reference-import p { margin: 0; color: var(--soft-text); font-size: var(--ft-type-caption); line-height: 1.5; }
+.segment-route-reference { margin-top: 10px; }
+.segment-route-reference summary { display: inline-flex; min-height: 36px; align-items: center; gap: 6px; color: var(--soft-text); cursor: pointer; font-size: var(--ft-type-caption); font-weight: 570; list-style-position: inside; }
+.segment-route-reference summary:hover { color: var(--foreground); }
+.segment-route-reference summary:focus-visible { border-radius: 3px; outline: 2px solid var(--ring); outline-offset: 3px; }
+.geometry-source { margin: 6px 0; overflow-wrap: anywhere; }
 .route-request-status { font-variant-numeric: tabular-nums; }
 .gtfs-route-importer { margin: 11px 0 3px; padding-top: 9px; border-top: 1px solid var(--line); }
 .gtfs-route-importer > summary { width: fit-content; min-height: 40px; display: flex; align-items: center; cursor: pointer; color: var(--foreground); font-size: var(--ft-type-caption); font-weight: 620; }
@@ -852,7 +859,8 @@ a { color: inherit; }
   .app-shell[data-section="map"][data-sheet="compact"] .map-tray-offline-action:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; }
   .maplibregl-ctrl-top-right { top: 72px; right: 8px; }
   .maplibregl-ctrl-bottom-right { bottom: calc(var(--map-sheet-clearance, calc(var(--sheet-height, 58dvh) + 58px + env(safe-area-inset-bottom))) + 12px)!important; right: 7px!important; }
-  .inspector { position: absolute; inset: 0 0 calc(58px + env(safe-area-inset-bottom)); z-index: 11; display: flex; border: 0; background: var(--panel); box-shadow: 0 0 0 100vmax rgb(15 16 18 / 20%); }
+  .workspace.has-inspector .plan-pane { display: none; }
+  .inspector { position: absolute; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); z-index: 11; display: flex; height: min(68dvh, calc(100dvh - 72px - env(safe-area-inset-top))); max-height: calc(100dvh - 72px - env(safe-area-inset-top)); border: 1px solid var(--line); border-bottom: 0; border-radius: 13px 13px 0 0; background: var(--panel); box-shadow: 0 -5px 18px rgb(15 16 18 / 14%); }
   .inspector-head { min-height: 64px; padding: 12px 14px; }
   .inspector-head h2 { font-size: 16px; }
   .inspector-body { padding: 12px 14px 28px; }

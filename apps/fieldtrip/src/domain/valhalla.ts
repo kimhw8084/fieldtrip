@@ -1,3 +1,5 @@
+import type { Segment } from "./model"
+
 export type ValhallaTravelModel =
   "pedestrian" | "auto" | "bicycle" | "multimodal"
 export type RouteCoordinate = [longitude: number, latitude: number]
@@ -7,6 +9,27 @@ export interface ValhallaRouteReference {
   durationMinutes: number | null
   distanceKm: number | null
   endpointUrl: string
+  model: ValhallaTravelModel
+}
+
+export function attachValhallaGeometryReference(
+  segment: Segment,
+  result: ValhallaRouteReference,
+  endpoints: { fromPlaceId: string; toPlaceId: string }
+): Segment {
+  return {
+    ...segment,
+    fromPlaceId: segment.fromPlaceId ?? endpoints.fromPlaceId,
+    toPlaceId: segment.toPlaceId ?? endpoints.toPlaceId,
+    geometry: result.geometry,
+    geometryQuality: "reference",
+    geometrySourceUrl: result.endpointUrl,
+    geometrySourceName: "Valhalla route engine",
+    geometrySourceModel: result.model,
+    geometryDistanceKm: result.distanceKm,
+    geometryDurationMinutes: result.durationMinutes,
+    note: segment.note,
+  }
 }
 
 export function valhallaRouteUrl(value: string): string {
@@ -169,5 +192,6 @@ export async function requestValhallaRouteReference(
         ? distanceKm
         : null,
     endpointUrl,
+    model,
   }
 }

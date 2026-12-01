@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
+import type { Segment } from "../src/domain/model"
 import {
+  attachValhallaGeometryReference,
   decodeValhallaPolyline6,
   requestValhallaRouteReference,
   valhallaRouteUrl,
@@ -80,6 +82,58 @@ describe("Valhalla route references", () => {
       durationMinutes: 15,
       distanceKm: 1.25,
       endpointUrl: "https://router.example/route",
+      model: "pedestrian",
+    })
+  })
+
+  it("attaches geometry provenance without overwriting the segment's transport or schedule facts", () => {
+    const segment: Segment = {
+      id: "rail-1",
+      kind: "ride" as const,
+      mode: "rail" as const,
+      fromPlaceId: "station-a",
+      toPlaceId: "station-b",
+      departure: "09:10",
+      arrival: "09:42",
+      durationMinutes: 32,
+      durationStatus: "verified" as const,
+      distanceKm: 24,
+      geometry: null,
+      geometryQuality: "unknown" as const,
+      boardAt: "Platform 3",
+      exitAt: "North exit",
+      operatorPolicy: "Fold stroller before boarding",
+      sourceUrl: "https://rail.example/timetable",
+      sourceName: "Rail operator schedule",
+      note: "Keep the current service details.",
+    }
+    const saved = attachValhallaGeometryReference(segment, {
+      geometry: [[139.7, 43.0], [139.8, 43.1]],
+      durationMinutes: 19,
+      distanceKm: 6.2,
+      endpointUrl: "https://router.example/route",
+      model: "pedestrian",
+    }, { fromPlaceId: "station-a", toPlaceId: "station-b" })
+
+    expect(saved).toMatchObject({
+      mode: "rail",
+      kind: "ride",
+      departure: "09:10",
+      arrival: "09:42",
+      durationMinutes: 32,
+      durationStatus: "verified",
+      distanceKm: 24,
+      boardAt: "Platform 3",
+      exitAt: "North exit",
+      operatorPolicy: "Fold stroller before boarding",
+      sourceUrl: "https://rail.example/timetable",
+      sourceName: "Rail operator schedule",
+      geometryQuality: "reference",
+      geometrySourceUrl: "https://router.example/route",
+      geometrySourceName: "Valhalla route engine",
+      geometrySourceModel: "pedestrian",
+      geometryDistanceKm: 6.2,
+      geometryDurationMinutes: 19,
     })
   })
 

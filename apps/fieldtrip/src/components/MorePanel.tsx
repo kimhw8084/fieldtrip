@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState, type FormEvent } from "react"
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import { ChevronDown, Download, Flag, FolderPlus, Moon, Plus, Settings2, Sun, Trash2, Upload } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { HokkaidoExecutionReferencePreview } from "@/components/HokkaidoExecutionReferencePreview"
@@ -100,11 +100,14 @@ function ImportedSourceLibrary({ files, locale }: { files: ImportedSourceFile[];
   </section>
 }
 
-export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onExport, onExportEncrypted, onImport, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
+export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
   useEffect(() => onReady(true), [onReady])
   const t = (key: LabelKey) => label(locale, key)
   const [routeEndpointInput, setRouteEndpointInput] = useState(routeProviderEndpoint)
   const [routeEndpointError, setRouteEndpointError] = useState("")
+  const [localRouteReferenceStatus, setLocalRouteReferenceStatus] = useState("")
+  const [isImportingLocalRouteReferences, setIsImportingLocalRouteReferences] = useState(false)
+  const localRouteReferenceInput = useRef<HTMLInputElement>(null)
   const [backupPassphraseError, setBackupPassphraseError] = useState("")
   const [familySyncEndpoint, setFamilySyncEndpoint] = useState(() => {
     try { return window.localStorage.getItem(familySyncEndpointStorageKey) ?? "" }
@@ -154,6 +157,21 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
       const passphrase = form.elements.namedItem("familyPassphrase")
       if (password instanceof HTMLInputElement) password.value = ""
       if (passphrase instanceof HTMLInputElement) passphrase.value = ""
+    }
+  }
+  const importLocalRouteReferences = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    if (!file) return
+    const input = event.currentTarget
+    setIsImportingLocalRouteReferences(true)
+    setLocalRouteReferenceStatus("")
+    try {
+      setLocalRouteReferenceStatus(await onImportLocalRouteReferences(file))
+    } catch (error) {
+      setLocalRouteReferenceStatus(error instanceof Error ? error.message : "Route references could not be imported.")
+    } finally {
+      input.value = ""
+      setIsImportingLocalRouteReferences(false)
     }
   }
   return <div className="special-panel more-panel"><div className="eyebrow">{t("more").toUpperCase()}</div><h2>{locale === "ko" ? "여행 설정 및 데이터" : "Trip tools & data"}</h2><p>{t("future")}</p>
@@ -233,6 +251,12 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
     {trip.openItems && trip.openItems.length > 0 && <section className="tool-section package-section"><h3>{locale === "ko" ? "미해결 항목" : "Open items"}</h3><details className="package-details"><summary>{locale === "ko" ? `${trip.openItems.length}개 미해결` : `${trip.openItems.length} unresolved`}</summary><ul>{trip.openItems.map((item) => <li key={item.id}><strong>{item.id} · {item.status}</strong><small>{item.detail}</small></li>)}</ul></details></section>}
     <section className="tool-section"><h3>{locale === "ko" ? "경로 참조 제공자" : "Route reference provider"}</h3>
       <p>{locale === "ko" ? "선택 사항입니다. 직접 운영하는 Valhalla 서버를 설정하면 도로·보행·GTFS 대중교통 경로 참조를 요청할 수 있습니다." : "Optional. Configure a Valhalla server you trust to request road, walking, or GTFS-backed public transport route references."}</p>
+      <div className="local-route-reference-import">
+        <p>{locale === "ko" ? "이 기기에서 만든 보행 경로 참고 파일을 적용합니다. 일치하는 구간만 작업 시나리오에 추가하며, 기준 일정·시간표·운행 정보는 바꾸지 않습니다." : "Apply a locally generated walking-route reference file. Only matching segments are added to a working scenario; the baseline, timetable, and service facts stay unchanged."}</p>
+        <input ref={localRouteReferenceInput} className="visually-hidden" type="file" aria-label={locale === "ko" ? "로컬 경로 참조 가져오기" : "Import local route references"} accept="application/json,.json" onChange={(event) => void importLocalRouteReferences(event)} />
+        <Button type="button" size="sm" variant="outline" disabled={isImportingLocalRouteReferences} onClick={() => localRouteReferenceInput.current?.click()}><Upload size={14} /> {isImportingLocalRouteReferences ? (locale === "ko" ? "참조 확인 중…" : "Checking references…") : locale === "ko" ? "로컬 경로 참조 가져오기" : "Import local route references"}</Button>
+        {localRouteReferenceStatus && <p className="form-note" role="status">{localRouteReferenceStatus}</p>}
+      </div>
       <form className="route-provider-form" onSubmit={saveRouteEndpoint}>
         <label>{locale === "ko" ? "Valhalla endpoint URL" : "Valhalla endpoint URL"}<input aria-label="Valhalla endpoint URL" type="url" inputMode="url" autoComplete="off" placeholder="https://your-server.example" value={routeEndpointInput} onChange={(event) => { setRouteEndpointInput(event.target.value); setRouteEndpointError("") }} /></label>
         <p className="form-note">{locale === "ko" ? "HTTPS 또는 이 기기의 로컬 서버만 허용합니다. URL은 이 기기에만 저장됩니다. URL에 API 키나 비밀 정보를 넣지 마세요. 저장만으로는 요청이 전송되지 않습니다. 경로 요청을 누를 때 출발·도착 좌표가 이 서버로 전송됩니다. 서버가 브라우저 CORS 요청을 허용해야 합니다. GTFS 데이터 제공 여부와 최신성은 서버 설정에 따르며 시간표·운행 여부가 확인되는 것은 아닙니다." : "Use HTTPS or this device’s localhost. The endpoint stays in this browser. Do not put API keys or secrets in the URL. Saving it sends no request. Coordinates are sent to this server only when you explicitly request a route. The server must allow browser CORS. Transit coverage and freshness depend on its GTFS data; a route result does not confirm an operator timetable or service."}</p>

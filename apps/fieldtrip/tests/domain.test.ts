@@ -6,7 +6,7 @@ import { createFirstRunStore } from "../src/domain/first-run"
 import { legacyMigrationEvidence, migrateLegacyTrip } from "../src/domain/legacy-import"
 import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities, nextTravelCheck } from "../src/domain/schedule"
 import { appStoreSchema } from "../src/domain/schema"
-import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes } from "../src/domain/offline-map-limit"
+import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers, offlineMapVectorSourceLayers } from "../src/domain/offline-map-limit"
 import { createConditionalScenario, createScenario, diffFromBaseline, moveActivity, setActivityFixed, setActivityStatus } from "../src/domain/scenarios"
 import type { Activity, DayPlan, Evidence, Scenario, Trip } from "../src/domain/model"
 
@@ -17,6 +17,11 @@ describe("offline map pack size limit", () => {
     expect(isOfflineMapPackSizeSupported(maxOfflineMapPackBytes + 1)).toBe(false)
     expect(isOfflineMapPackSizeSupported(0)).toBe(false)
     expect(isOfflineMapPackSizeSupported(Number.POSITIVE_INFINITY)).toBe(false)
+  })
+
+  it("requires every vector source layer used by the Fieldtrip map style", () => {
+    expect(missingOfflineMapVectorLayers(offlineMapVectorSourceLayers)).toEqual([])
+    expect(missingOfflineMapVectorLayers(["earth", "water", "roads"])).toEqual(["landcover", "landuse", "buildings", "boundaries", "places"])
   })
 })
 

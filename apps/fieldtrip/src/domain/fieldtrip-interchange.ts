@@ -209,6 +209,7 @@ function connectSourceRouteRows(routeRows: Row[], activities: Activity[], dayDat
       id: routeIdentity, fromActivityId: fromActivity.id, toActivityId: toActivity.id,
       mode: routeMode, label: `${fromActivity.title} → ${toActivity.title}`, segments: [segment],
       geometryQuality: segment.geometryQuality, branchKind: "main", continuityGroup: null, reconnectRequired: false,
+      legacySource: { sourceRouteId: sourceName, sourceRouteIndex: routeIndex },
     })
   }
   return result

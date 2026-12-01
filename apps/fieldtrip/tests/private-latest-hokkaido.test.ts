@@ -7,9 +7,13 @@ import { appStoreSchema } from "../src/domain/schema"
 import { decryptPrivateBackup, encryptPrivateBackup } from "../src/domain/private-backup"
 import { executionRouteGeometryNote, parseHokkaidoExecutionReference } from "../src/domain/hokkaido-execution-reference"
 import { findMlitRailDayRouteCandidates, type MlitRailNetwork } from "../src/domain/mlit-rail"
+import { createScenario } from "../src/domain/scenarios"
+import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "../src/domain/local-route-references"
+import { routeGeometryCoverage } from "../src/domain/map-routes"
 
 const currentPackagePath = process.env.FIELDTRIP_PRIVATE_HOKKAIDO_CURRENT_PACKAGE
 const executionReferencePath = process.env.FIELDTRIP_PRIVATE_HOKKAIDO_V16_71_REFERENCE
+const localRouteReferencePath = process.env.FIELDTRIP_LOCAL_ROUTE_REFERENCE_PACKAGE
 const preservedFiles = [
   "trip.json", "itinerary.json", "places.json", "routes.json", "transport.json", "evidence.json",
   "activity_runbook.json", "family.json", "alternatives.json", "reservations.json", "costs.json",
@@ -97,5 +101,32 @@ describe.skipIf(!currentPackagePath || !executionReferencePath)("latest private 
     expect(executionRouteGeometryNote(preview?.rows ?? [])).toBe("none")
     expect(attached.trip.scenarios.flatMap((scenario) => scenario.days).flatMap((day) => day.legs.flatMap((leg) => leg.segments)).every((segment) => segment.geometry === null)).toBe(true)
     appStoreSchema.parse({ schemaVersion: 1, activeTripId: attached.trip.id, trips: [attached.trip] })
+  })
+})
+
+describe.skipIf(!currentPackagePath || !localRouteReferencePath)("private Hokkaido local route geometry", () => {
+  it("adds locally generated walking references only to a working scenario and preserves schedule facts", async () => {
+    const trip = importHokkaidoTripZip(new Uint8Array(await readFile(currentPackagePath!)))
+    const baseline = trip.scenarios.find((scenario) => scenario.id === trip.baseScenarioId)!
+    const baselineBefore = JSON.stringify(baseline)
+    const bundle = parseLocalRouteReferencePackage(await readFile(localRouteReferencePath!, "utf8"))
+    const working = createScenario(trip, "Working plan")
+    const workingBefore = structuredClone(working)
+    const result = applyLocalRouteReferencePackage(working, bundle)
+    const baselineSegments = new Map(baseline.days.flatMap((day) => day.legs.flatMap((leg) => leg.segments.map((segment) => [segment.id, segment] as const))))
+    const newReferences = result.scenario.days.flatMap((day) => day.legs.flatMap((leg) => leg.segments)).filter((segment) => segment.geometrySourceUrl === bundle.source.url)
+
+    expect(result.added).toBeGreaterThan(0)
+    expect(result.scenario.immutable).toBe(false)
+    expect(JSON.stringify(baseline)).toBe(baselineBefore)
+    expect(working).toEqual(workingBefore)
+    expect(newReferences.every((segment) => segment.mode === "walk" && segment.geometryQuality === "reference" && (segment.geometry?.length ?? 0) > 1)).toBe(true)
+    expect(newReferences.every((segment) => {
+      const before = baselineSegments.get(segment.id)
+      return before && [segment.kind, segment.mode, segment.departure, segment.arrival, segment.durationMinutes, segment.durationStatus, segment.distanceKm, segment.boardAt, segment.exitAt, segment.operatorPolicy, segment.sourceUrl, segment.sourceName].every((value, index) => value === [before.kind, before.mode, before.departure, before.arrival, before.durationMinutes, before.durationStatus, before.distanceKm, before.boardAt, before.exitAt, before.operatorPolicy, before.sourceUrl, before.sourceName][index])
+    })).toBe(true)
+    expect(routeGeometryCoverage(result.scenario.days).reference).toBeGreaterThan(0)
+    const updated = { ...trip, scenarios: [...trip.scenarios, result.scenario], activeScenarioId: result.scenario.id }
+    appStoreSchema.parse({ schemaVersion: 1, activeTripId: updated.id, trips: [updated] })
   })
 })
