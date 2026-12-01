@@ -209,6 +209,13 @@ export default function App() {
   useEffect(() => {
     loadStore().then(async (initialStore) => {
       undoStack.current = await loadUndoHistory().catch(() => [])
+      const initialTrip = initialStore.trips.find((trip) => trip.id === initialStore.activeTripId)
+      const initialScenario = initialTrip?.scenarios.find((item) => item.id === initialTrip.activeScenarioId)
+      const hasActivities = initialScenario?.days.some((day) => day.activities.length > 0) ?? false
+      if (hasActivities && window.matchMedia("(max-width: 720px)").matches) {
+        setSection("map")
+        setSheet("compact")
+      }
       setStore(initialStore)
     }).catch((error: unknown) => setBootError(error instanceof Error ? error.message : "Unable to load local trip data."))
     loadOfflineMapPack().then((pack) => {

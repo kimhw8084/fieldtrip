@@ -41,4 +41,28 @@ test("synthetic itinerary supports Today directions and an accessible inspection
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze()
   expect(accessibility.violations.map((violation) => violation.id)).toEqual([])
+
+  if ((page.viewportSize()?.width ?? 1440) <= 720) {
+    await page.reload()
+    await expect(page.locator(".app-shell")).toHaveAttribute("data-section", "map")
+    await expect(page.locator(".app-shell")).toHaveAttribute("data-sheet", "compact")
+    await expect(page.locator(".map-region")).toBeVisible()
+    await expect.poll(() => page.locator(".map-place-dot").count()).toBeGreaterThan(0)
+    await expect(page.getByTestId("map-status")).toHaveAttribute("data-map-idle", "true")
+    const everyPinIsUnobstructed = await page.evaluate(() => {
+      const map = document.querySelector(".map-region")?.getBoundingClientRect()
+      const sheet = document.querySelector(".plan-pane")?.getBoundingClientRect()
+      const pins = [...document.querySelectorAll(".map-place-dot")]
+      const obstacles = [".map-top-controls > *", ".map-provider-note", ".map-status", ".map-route-tray", ".time-scrubber", ".maplibregl-ctrl"]
+        .flatMap((selector) => [...document.querySelectorAll(selector)])
+        .map((item) => item.getBoundingClientRect())
+      if (!map || !sheet || pins.length === 0) return false
+      return pins.every((pin) => {
+        const bounds = pin.getBoundingClientRect()
+        if (bounds.left < map.left || bounds.right > map.right || bounds.top < map.top || bounds.bottom > sheet.top) return false
+        return obstacles.every((obstacle) => bounds.right <= obstacle.left || bounds.left >= obstacle.right || bounds.bottom <= obstacle.top || bounds.top >= obstacle.bottom)
+      })
+    })
+    expect(everyPinIsUnobstructed).toBe(true)
+  }
 })
