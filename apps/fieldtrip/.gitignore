@@ -1,0 +1,38 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Playwright scratch output; reviewed PNG evidence is kept in evidence/screenshots.
+evidence/test-results/
+evidence/playwright-report/
+
+# Local and private artifacts
+.env
+.env.*
+!.env.example
+evidence/
+playwright-report/
+test-results/
+*.fieldtrip-backup
+*.pmtiles

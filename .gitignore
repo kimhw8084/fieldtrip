@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+evidence/
+*.fieldtrip-backup
+*.pmtiles
+.DS_Store

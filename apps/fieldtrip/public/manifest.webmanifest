@@ -1,0 +1,15 @@
+{
+  "name": "Fieldtrip",
+  "short_name": "Fieldtrip",
+  "description": "A private, local-first family travel planner.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf8",
+  "theme_color": "#fafaf8",
+  "icons": [
+    { "src": "/fieldtrip.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/fieldtrip-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/fieldtrip-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/fieldtrip-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

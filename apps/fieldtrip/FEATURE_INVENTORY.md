@@ -1,0 +1,23 @@
+# Public feature inventory
+
+This inventory maps the published implementation to its public checks. The legacy production baseline is the SF Trip Visualizer. Fieldtrip replaces that app's page and interaction architecture; its historical public migration fixture remains for regression coverage and is not loaded into a fresh trip. Private owner acceptance files and their results are deliberately absent from this public repository.
+
+| Area | Legacy baseline | Decision | Implementation | Public checks |
+| --- | --- | --- | --- | --- |
+| First run and trip library | Legacy trip-first shell | Replace the shell; keep local storage and start with a neutral empty trip | `src/App.tsx`, `src/domain/first-run.ts`, `src/lib/database.ts` | `tests/domain.test.ts`; `tests/e2e/public-smoke.spec.ts` |
+| Map, timeline, inspector | Legacy planner layout | Replace with linked map, day timeline, selected-stop details, and responsive mobile sheet | `src/App.tsx`, `src/components/MapCanvas.tsx`, `src/domain/map-camera.ts` | `tests/map-camera.test.ts`; `tests/e2e/public-smoke.spec.ts` |
+| Scenarios and undo | Legacy route/day representation | Keep immutable baseline, branch-local changes, and reversible plan editing | `src/domain/model.ts`, `src/domain/scenarios.ts`, `src/domain/schedule.ts`, `src/lib/database.ts` | `tests/domain.test.ts` |
+| Imports and source library | Legacy-specific source model | Keep migration support; add validated trip exchange, Markdown import, and source-only references | `src/domain/legacy-import.ts`, `src/domain/fieldtrip-interchange.ts`, `src/domain/markdown-import.ts`, `src/domain/schema.ts` | `tests/interchange.test.ts`, `tests/markdown-import.test.ts`, `tests/csv-records.test.ts` |
+| Evidence and freshness | Legacy source notes | Improve to field-level source, status, observation, and expiry; preserve unknown values | `src/domain/model.ts`, `src/domain/issue-copy.ts`, `src/domain/operator-schedule.ts` | `tests/operator-schedule.test.ts`, `tests/route-source-preview.test.ts` |
+| Directions and route references | Legacy links and estimates | Keep external navigation; keep reference geometry distinct from schedule and live facts | `src/domain/directions.ts`, `src/domain/valhalla.ts`, `src/domain/gtfs.ts`, `src/components/RouteSourcePreview.tsx` | `tests/directions.test.ts`, `tests/valhalla.test.ts`, `tests/gtfs.test.ts`; synthetic Today smoke |
+| Today mode | Planner-focused surface | Add next-action view with explicit uncertainty and safe destination fallback | `src/App.tsx`, `src/domain/directions.ts`, `src/domain/operator-schedule.ts` | `tests/operator-schedule.test.ts`; `tests/e2e/public-smoke.spec.ts` |
+| Bookings, costs, backups | Legacy trip-bound records | Keep local booking/cost records; add validated encrypted portable backup | `src/App.tsx`, `src/domain/private-backup.ts`, `src/domain/schema.ts` | `tests/private-backup.test.ts`, `tests/private-photo.test.ts` |
+| Family transfer | No family sync contract | Add optional manual encrypted WebDAV sync with conditional writes and conflict checks | `src/domain/family-sync.ts`, `src/lib/hash.ts` | `tests/family-sync.test.ts` |
+| Offline maps | Legacy bundled map assets | Keep user-supplied PMTiles with source terms, validation, quota checks, and removal recovery | `src/lib/offline-pmtiles.ts`, `src/domain/offline-map-limit.ts`, `src/components/MorePanel.tsx` | Browser qualification requires a user-supplied local pack; no pack is published |
+| Sapporo rail context | No licensed rail-context package in the legacy app | Add public official rail geometry as local reference only; never infer a timetable or journey | `public/data/mlit-sapporo-rail.json`, `src/domain/mlit-rail.ts`, `src/components/MlitRailReference.tsx` | `tests/mlit-rail.test.ts`; `tests/hokkaido-execution-reference.test.ts` |
+| Weather | No privacy-limited forecast action | Keep forecasts explicit, date-limited, and separate from route facts | `src/services/open-meteo.ts`, `src/domain/weather.ts` | `tests/weather.test.ts` |
+| Visual system | Legacy DOM/CSS shell | Replace with React, TypeScript, Vite, shadcn/ui Nova, monochrome tokens, keyboard and touch patterns | `components.json`, `src/index.css`, `src/components/ui/`, `src/components/theme-provider.tsx` | `tests/e2e/public-smoke.spec.ts`; broader owner UI evidence is not public |
+
+## Limits of the public checks
+
+The public end-to-end suite uses only a blank trip and a synthetic Portland fixture. It does not qualify a family's itinerary, current venue or operator facts, real family sync provider, physical device storage, or a private regional map pack. A successful build or synthetic test must not be read as travel verification.
