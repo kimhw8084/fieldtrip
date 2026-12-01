@@ -124,4 +124,6 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1).locator(".evidence-pill")).toHaveText("reference")
   await expect(segments.nth(1)).toContainText("10:05")
   await expect(segments.nth(1)).toContainText("10:31")
+  await expect(page.getByTestId("route-continuity-evidence")).toContainText("unknown place ID")
+  await expect(page.getByTestId("route-continuity-evidence")).toContainText("measured endpoint gap")
 })

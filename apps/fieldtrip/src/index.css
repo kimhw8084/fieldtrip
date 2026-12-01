@@ -418,6 +418,7 @@ a { color: inherit; }
 .directions-button { width: 100%; height: 34px; margin: 14px 0 9px; gap: 7px; font-size: var(--ft-type-control); }
 .inspector-private { display: block; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .segment-detail { margin: 13px 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; }
+.segment-continuity { margin: 3px 0 14px; color: var(--soft-text); font-size: var(--ft-type-caption); line-height: 1.45; }
 .segment-title { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 9px; font-size: var(--ft-type-control); font-weight: 600; text-transform: capitalize; }
 .segment-detail p, .segment-detail a { display: block; color: var(--soft-text); font-size: var(--ft-type-caption); }
 .evidence-pill { display: inline-flex; align-items: center; width: fit-content; padding: 3px 6px; border: 1px solid var(--line); border-radius: 20px; color: var(--soft-text); font-size: var(--ft-type-micro); }

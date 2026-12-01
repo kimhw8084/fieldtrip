@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, mapSegmentCoordinates, routeGeometryCoverage, routeSegmentSummary } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, mapSegmentCoordinates, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeSegmentSummary } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -48,6 +48,25 @@ describe("segment-level map geometry", () => {
     expect(routeGeometryCoverage([day])).toEqual({ total: 4, verified: 1, reference: 1, schematic: 1, mapped: 3, unknown: 1 })
     expect(routeSegmentSummary(schematic, "en")).toContain("not a route")
     expect(routeSegmentSummary(missing, "ko")).toContain("경로 형태 미확인")
+  })
+
+  it("measures adjacent segment join evidence without claiming route continuity", () => {
+    const sharedStopNext = segment("ride-b", "ride", "reference", [[141.02, 43.02], [141.03, 43.03]])
+    sharedStopNext.fromPlaceId = first.toPlaceId
+    const differentStopNext = segment("ride-c", "ride", "unknown", null)
+    differentStopNext.fromPlaceId = "unmatched-place"
+    const evidence = routeContinuityEvidence([first, wait, sharedStopNext, differentStopNext])
+    expect(evidence).toEqual({
+      junctionCount: 2,
+      sharedStopIdCount: 1,
+      mismatchedStopIdCount: 1,
+      unknownStopIdCount: 0,
+      measuredEndpointGapCount: 1,
+      unmeasuredEndpointGapCount: 1,
+      largestEndpointGapMeters: expect.any(Number),
+    })
+    expect(routeContinuitySummary([first, sharedStopNext, differentStopNext], "en")).toContain("1 place ID mismatch")
+    expect(routeContinuitySummary([first], "en")).toBeNull()
   })
 
   it("includes every geometry segment attached to a transport activity", () => {

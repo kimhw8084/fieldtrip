@@ -30,7 +30,7 @@ import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weathe
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
 import { buildOperatorSchedule, operatorScheduleInputFor, type OperatorScheduleInput } from "@/domain/operator-schedule"
 import { buildDirectionsUrl } from "@/domain/directions"
-import { routeSegmentGeometryLabel } from "@/domain/map-routes"
+import { routeContinuitySummary, routeSegmentGeometryLabel } from "@/domain/map-routes"
 
 type Section = "map" | "plan" | "today" | "bookings" | "more"
 type Sheet = "compact" | "expanded" | "full"
@@ -2536,11 +2536,13 @@ function LegInspector({ trip, dayId, leg, locale, routeProviderEndpoint, routeLo
   const to = trip.scenarios.flatMap((scenario) => scenario.days).flatMap((day) => day.activities).find((activity) => activity.id === leg.toActivityId)
   const fromPlace = trip.places.find((place) => place.id === firstSegment?.fromPlaceId)
   const toPlace = trip.places.find((place) => place.id === lastSegment?.toPlaceId)
+  const continuity = routeContinuitySummary(leg.segments, locale)
   return <div className="inspector-body"><p className="inspector-reason">{fromPlace?.name ?? from?.title ?? t("unknown")} → {toPlace?.name ?? to?.title ?? t("unknown")}</p>
     {leg.segments.map((segment) => <section className="segment-detail" key={segment.id}><div className="segment-title"><span>{segment.mode} · {segment.kind}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{segment.geometryQuality}</span></div>
       <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>
       <p>{segment.note || t("noEvidence")}</p>{segment.sourceUrl && <a href={segment.sourceUrl} target="_blank" rel="noopener noreferrer">{segment.sourceName ?? "Route source"} ↗</a>}
     </section>)}
+    {continuity && <p className="segment-continuity" data-testid="route-continuity-evidence">{continuity}</p>}
     <RouteReferenceControls key={`${leg.id}:${leg.mode}`} target={{ kind: "leg", leg }} locale={locale} routeProviderEndpoint={routeProviderEndpoint} routeLookup={routeLookup} fromCoordinate={fromPlace?.coordinate ?? null} toCoordinate={toPlace?.coordinate ?? null} onRequestRouteReference={onRequestRouteReference} onOpenRouteSettings={onOpenRouteSettings} />
     {(leg.mode === "rail" || leg.mode === "metro") && leg.segments.length === 1 && <MlitRailReference originName={fromPlace?.localName ?? fromPlace?.name} destinationName={toPlace?.localName ?? toPlace?.name} mode={leg.mode} locale={locale} onApply={(candidate) => onSaveMlitRailReference(dayId, { kind: "leg", leg }, candidate)} />}
     {leg.reconnectRequired && <div className="route-warning"><CircleHelp size={15} /> {t("unknownRoute")}</div>}

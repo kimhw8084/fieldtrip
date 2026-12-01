@@ -71,6 +71,82 @@ export function routeGeometryCoverage(days: DayPlan[]) {
   return { total: segments.length, verified, reference, schematic, mapped: verified + reference + schematic, unknown: segments.length - verified - reference - schematic }
 }
 
+export interface RouteContinuityEvidence {
+  junctionCount: number
+  sharedStopIdCount: number
+  mismatchedStopIdCount: number
+  unknownStopIdCount: number
+  measuredEndpointGapCount: number
+  unmeasuredEndpointGapCount: number
+  largestEndpointGapMeters: number | null
+}
+
+function distanceMeters(from: MapCoordinate, to: MapCoordinate) {
+  const radians = Math.PI / 180
+  const latitudeDelta = (to[1] - from[1]) * radians
+  const longitudeDelta = (to[0] - from[0]) * radians
+  const fromLatitude = from[1] * radians
+  const toLatitude = to[1] * radians
+  const a = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(fromLatitude) * Math.cos(toLatitude) * Math.sin(longitudeDelta / 2) ** 2
+  const normalizedA = Math.min(1, Math.max(0, a))
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(normalizedA), Math.sqrt(1 - normalizedA))
+}
+
+export function routeContinuityEvidence(segments: Segment[]): RouteContinuityEvidence {
+  const pathSegments = segments.filter((segment) => segment.kind !== "wait" && segment.kind !== "buffer")
+  const evidence: RouteContinuityEvidence = {
+    junctionCount: Math.max(0, pathSegments.length - 1),
+    sharedStopIdCount: 0,
+    mismatchedStopIdCount: 0,
+    unknownStopIdCount: 0,
+    measuredEndpointGapCount: 0,
+    unmeasuredEndpointGapCount: 0,
+    largestEndpointGapMeters: null,
+  }
+  for (const [index, segment] of pathSegments.slice(1).entries()) {
+    const previous = pathSegments[index]
+    if (previous.toPlaceId && segment.fromPlaceId) {
+      if (previous.toPlaceId === segment.fromPlaceId) evidence.sharedStopIdCount++
+      else evidence.mismatchedStopIdCount++
+    } else evidence.unknownStopIdCount++
+
+    const previousCoordinates = mapSegmentCoordinates(previous)
+    const nextCoordinates = mapSegmentCoordinates(segment)
+    if (!previousCoordinates || !nextCoordinates) {
+      evidence.unmeasuredEndpointGapCount++
+      continue
+    }
+    const gap = distanceMeters(previousCoordinates.at(-1)!, nextCoordinates[0]!)
+    evidence.measuredEndpointGapCount++
+    evidence.largestEndpointGapMeters = Math.max(evidence.largestEndpointGapMeters ?? 0, gap)
+  }
+  return evidence
+}
+
+export function routeContinuitySummary(segments: Segment[], locale: Locale): string | null {
+  const evidence = routeContinuityEvidence(segments)
+  if (evidence.junctionCount === 0) return null
+  if (locale === "ko") {
+    const details = [
+      evidence.sharedStopIdCount ? `같은 장소 ID ${evidence.sharedStopIdCount}개` : "",
+      evidence.mismatchedStopIdCount ? `장소 ID 불일치 ${evidence.mismatchedStopIdCount}개` : "",
+      evidence.unknownStopIdCount ? `장소 ID 미확인 ${evidence.unknownStopIdCount}개` : "",
+      evidence.measuredEndpointGapCount ? `측정된 끝점 간격 최대 ${Math.round(evidence.largestEndpointGapMeters ?? 0)}m` : "",
+      evidence.unmeasuredEndpointGapCount ? `끝점 간격 미측정 ${evidence.unmeasuredEndpointGapCount}개` : "",
+    ].filter(Boolean)
+    return `연결 근거 · 인접 구간 ${evidence.junctionCount}개 · ${details.join(" · ")}`
+  }
+  const details = [
+    evidence.sharedStopIdCount ? `${evidence.sharedStopIdCount} shared place ID${evidence.sharedStopIdCount === 1 ? "" : "s"}` : "",
+    evidence.mismatchedStopIdCount ? `${evidence.mismatchedStopIdCount} place ID mismatch${evidence.mismatchedStopIdCount === 1 ? "" : "es"}` : "",
+    evidence.unknownStopIdCount ? `${evidence.unknownStopIdCount} unknown place ID${evidence.unknownStopIdCount === 1 ? "" : "s"}` : "",
+    evidence.measuredEndpointGapCount ? `largest measured endpoint gap ${Math.round(evidence.largestEndpointGapMeters ?? 0)} m` : "",
+    evidence.unmeasuredEndpointGapCount ? `${evidence.unmeasuredEndpointGapCount} unmeasured endpoint gap${evidence.unmeasuredEndpointGapCount === 1 ? "" : "s"}` : "",
+  ].filter(Boolean)
+  return `Join evidence · ${evidence.junctionCount} adjacent segment${evidence.junctionCount === 1 ? "" : "s"} · ${details.join(" · ")}`
+}
+
 function usableSegments(segments: Segment[]) {
   return segments.flatMap((segment, segmentIndex) => mapSegmentCoordinates(segment) ? [{ segment, segmentIndex }] : [])
 }
