@@ -1,8 +1,8 @@
-import { Suspense, lazy, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type CSSProperties } from "react"
+import { Component, Suspense, lazy, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type CSSProperties } from "react"
 import {
   ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, CloudSun, Footprints,
   Compass, Flag, Heart, MapPin, Moon, MoreHorizontal, Plus, RotateCcw,
-  Search, Settings2, Sun, Trash2, Undo2, WalletCards, X,
+  RefreshCw, Search, Settings2, Sun, Trash2, Undo2, WalletCards, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { MlitRailReference } from "@/components/MlitRailReference"
@@ -49,6 +49,26 @@ const routeProviderStorageKey = "fieldtrip.valhalla-endpoint"
 
 const MapCanvas = lazy(() => import("@/components/MapCanvas").then((module) => ({ default: module.MapCanvas })))
 const MorePanel = lazy(() => import("@/components/MorePanel").then((module) => ({ default: module.MorePanel })))
+
+class LazyPanelErrorBoundary extends Component<{ locale: Locale; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (this.state.failed) {
+      const isKorean = this.props.locale === "ko"
+      return <section className="panel-load-error" role="alert">
+        <h2>{isKorean ? "여행 도구를 불러오지 못했습니다" : "Trip tools couldn't load"}</h2>
+        <p>{isKorean ? "다시 불러오면 저장된 일정은 그대로 유지됩니다." : "Reload Fieldtrip to restore trip tools. Your saved trip stays on this device."}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => window.location.reload()}>{isKorean ? "Fieldtrip 다시 불러오기" : "Reload Fieldtrip"}</Button>
+      </section>
+    }
+    return this.props.children
+  }
+}
 
 const id = () => crypto.randomUUID()
 const clockValue = (total: number) => `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
@@ -216,6 +236,7 @@ export default function App() {
   const [isFamilySyncing, setIsFamilySyncing] = useState(false)
   const [search, setSearch] = useState("")
   const [toast, setToast] = useState("")
+  const [appUpdateReady, setAppUpdateReady] = useState(false)
   const [routeProviderEndpoint, setRouteProviderEndpoint] = useState(() => {
     try { return window.localStorage.getItem(routeProviderStorageKey) ?? "" }
     catch { return "" }
@@ -230,6 +251,12 @@ export default function App() {
   const importRef = useRef<HTMLInputElement>(null)
   const sourceFileRef = useRef<HTMLInputElement>(null)
   const toastTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    const handleAppUpdate = () => setAppUpdateReady(true)
+    window.addEventListener("fieldtrip:app-update-ready", handleAppUpdate)
+    return () => window.removeEventListener("fieldtrip:app-update-ready", handleAppUpdate)
+  }, [])
 
   useEffect(() => {
     loadStore().then(async (initialStore) => {
@@ -1659,6 +1686,7 @@ export default function App() {
           {theme === "dark" ? <Moon size={16} /> : theme === "light" ? <Sun size={16} /> : <Settings2 size={16} />}
         </button>
         <button type="button" className="language-button" aria-label={`${t("language")} · ${activeTrip.locale === "en" ? "KO" : "EN"}`} onClick={() => updateTrip((trip) => { trip.locale = trip.locale === "en" ? "ko" : "en" }, false)}>{activeTrip.locale === "en" ? "KO" : "EN"}</button>
+        {appUpdateReady && <Button className="update-action" size="sm" variant="outline" aria-label={activeTrip.locale === "ko" ? "Fieldtrip 업데이트 적용" : "Reload to update"} title={activeTrip.locale === "ko" ? "Fieldtrip 업데이트 적용" : "Reload to update"} onClick={() => window.location.reload()}><RefreshCw size={13} /><span>{activeTrip.locale === "ko" ? "업데이트" : "Update"}</span></Button>}
         <span className="save-status" data-state={!isOnline ? "offline" : isSaving ? "saving" : "saved"}>{!isOnline ? <span className="offline-label">{t("offline")}</span> : isSaving ? "Saving…" : t("private")}</span>
       </div>
     </header>
@@ -1793,7 +1821,7 @@ export default function App() {
           </div>
         </> : section === "today" ? <TodayPanel day={selectedDay} activity={nextActivity} directionsHref={nextDirectionsUrl} locale={activeTrip.locale} onSelect={openSelectedActivity} onDone={(activity) => handleActivityStatus(activity, "done")} onDelay={handleDelay} onSkip={(activity) => handleActivityStatus(activity, "skipped")} />
           : section === "bookings" ? <BookingsPanel trip={activeTrip} locale={activeTrip.locale} onAddBooking={() => setModal("booking")} onAddCost={() => setModal("cost")} totals={knownTotals} unknownCount={unknownCostCount} />
-            : <Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel trip={activeTrip} store={store} locale={activeTrip.locale} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense>}
+            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel trip={activeTrip} store={store} locale={activeTrip.locale} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
         {!hasSelection && toast && <div className="toast-message" role="status">{toast}</div>}
       </aside>
 

@@ -249,3 +249,31 @@ test("local route references are applied to a working plan without changing the 
   expect(saved.baseline).toEqual({ immutable: true, quality: "unknown", geometry: null })
   expect(saved.working).toMatchObject({ immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
 })
+
+test.describe("lazy panel recovery", () => {
+  test.use({ serviceWorkers: "block" })
+
+  test("an app update offers a deliberate reload without hiding the trip", async ({ page }) => {
+    await page.goto("/")
+    await seedPortlandFamilyTrip(page)
+    await page.evaluate(() => window.dispatchEvent(new Event("fieldtrip:app-update-ready")))
+
+    await expect(page.getByRole("button", { name: "Reload to update" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Portland family weekend · test fixture" })).toBeVisible()
+  })
+
+  test("a missing tools chunk leaves the trip usable with a clear reload action", async ({ page }) => {
+    await page.route(/\/assets\/MorePanel-[^/]+\.js$/, (route) => route.fulfill({
+      status: 503,
+      contentType: "text/javascript",
+      body: "throw new Error('Synthetic missing chunk')",
+    }))
+    await page.goto("/")
+    await seedPortlandFamilyTrip(page)
+    await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+
+    await expect(page.getByRole("heading", { name: "Trip tools couldn't load" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Reload Fieldtrip" })).toBeVisible()
+    await expect(page.locator(".app-shell")).toBeVisible()
+  })
+})

@@ -487,6 +487,10 @@ a { color: inherit; }
 .sheet-grip { display: none; }
 .special-panel { min-height: 0; flex: 1; overflow: auto; padding: 20px 18px 30px; }
 .panel-loading { display: grid; min-height: 12rem; place-items: center; color: var(--soft-text); font-size: var(--ft-type-control); }
+.panel-load-error { display: grid; align-content: start; justify-items: start; gap: 8px; padding: 20px 18px; border-top: 1px solid var(--line); }
+.panel-load-error h2 { margin: 0; font-size: 16px; font-weight: 620; letter-spacing: -0.035em; }
+.panel-load-error p { max-width: 32rem; margin: 0; color: var(--soft-text); font-size: var(--ft-type-control); line-height: 1.5; }
+.update-action { flex: 0 0 auto; gap: 5px; white-space: nowrap; }
 .special-panel h2 { margin: 5px 0 5px; font-size: 20px; font-weight: 630; letter-spacing: -0.045em; line-height: 1.2; }
 .special-panel > p { color: var(--soft-text); font-size: var(--ft-type-control); }
 .reference-attach-button { min-height: 40px; height: auto; margin: 2px 0 4px; }
@@ -728,6 +732,8 @@ a { color: inherit; }
   .trip-select-wrap select { height: 31px; padding-left: 8px; font-size: var(--ft-type-control); }
   .topbar-actions { gap: 2px; }
   .topbar-actions .icon-button { min-width: 29px; height: 29px; }
+  .update-action { width: 30px; min-width: 30px; height: 29px; padding: 0; }
+  .update-action span { display: none; }
   .language-button { min-width: 28px; height: 28px; }
   .save-status { max-width: 76px; overflow: hidden; text-overflow: ellipsis; font-size: var(--ft-type-micro); }
   .hide-mobile { display: none; }
