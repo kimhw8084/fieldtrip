@@ -98,6 +98,25 @@ describe("interchange trip package import", () => {
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [trip] }).success).toBe(true)
   })
 
+  it("draws provenance-backed reference geometry without promoting its evidence to verified", () => {
+    const geometry: [number, number][] = [[139, 36], [139.01, 36.01], [139.02, 36.01]]
+    const trip = importV11TripZip(packageBytes({
+      "itinerary.json": { "2027-02-01": { date: "2027-02-01", activities: [
+        { id: "stop-a", mode: "stay", from_place: "station-a", to_place: "station-a", start: "09:00", duration_min: 20, priority: "P1", timing_status: "planned_target", title_ko: "Origin" },
+        { id: "stop-b", mode: "stay", from_place: "station-b", to_place: "station-b", start: "10:00", duration_min: 20, priority: "P1", timing_status: "planned_target", title_ko: "Destination" },
+      ] } },
+      "routes.json": [{ id: "reference-route", from_place: "station-a", to_place: "station-b", mode: "walk", geometry_status: "reference", geometry, distance_km: 2.4, source_ids: ["route-source"] }],
+      "evidence.json": [{ id: "route-source", scope: "OpenStreetMap route reference", url: "https://www.openstreetmap.org/copyright", status: "reference" }],
+    }))
+    const [leg] = trip.scenarios[0].days[0].legs
+    const [segment] = leg.segments
+
+    expect(leg.geometryQuality).toBe("reference")
+    expect(segment).toMatchObject({ geometry, geometryQuality: "reference", distanceKm: 2.4, durationMinutes: null, sourceUrl: "https://www.openstreetmap.org/copyright" })
+    expect(trip.evidence.find((item) => item.id === "route-source")?.status).toBe("unverified")
+    expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [trip] }).success).toBe(true)
+  })
+
   it("imports only explicitly sourced object coordinates and excludes candidate or legacy centroids", () => {
     const trip = importV11TripZip(packageBytes({
       "places.json": [

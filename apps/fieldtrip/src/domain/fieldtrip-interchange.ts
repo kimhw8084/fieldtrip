@@ -154,10 +154,10 @@ function decode(files: Record<string, Uint8Array>): Map<string, unknown> {
     return [name, /\.(json|geojson)$/i.test(name) ? JSON.parse(source) as unknown : source]
   }))
 }
-function sourceUrlFor(ids: unknown, evidenceById: Map<string, Evidence>): string | null {
+function sourceUrlFor(ids: unknown, evidenceById: Map<string, Evidence>, allowUnverifiedReference = false): string | null {
   for (const id of list(ids)) {
     const evidence = evidenceById.get(id)
-    if (evidence?.sourceUrl && evidence.status === "verified") return evidence.sourceUrl
+    if (evidence?.sourceUrl && (evidence.status === "verified" || allowUnverifiedReference)) return evidence.sourceUrl
   }
   return null
 }
@@ -181,11 +181,16 @@ function connectSourceRouteRows(routeRows: Row[], activities: Activity[], dayDat
     const sourceEvidence = list(route.source_ids).map((sourceId) => evidenceById.get(sourceId)).filter((item): item is Evidence => item !== undefined)
     const points = Array.isArray(route.geometry) ? route.geometry.map(coordinate).filter((point): point is [number, number] => point !== null).slice(0, 20_000) : []
     const geometryStatus = str(route.geometry_status).toLowerCase()
-    const geometryAvailable = points.length > 1 && sourceEvidence.some((item) => item.status === "verified") && ["verified", "reference"].includes(geometryStatus)
+    const hasVerifiedRouteEvidence = sourceEvidence.some((item) => item.status === "verified")
+    const hasLinkedRouteReference = sourceEvidence.some((item) => item.sourceUrl !== null)
+    const geometryAvailable = points.length > 1 && (
+      (geometryStatus === "verified" && hasVerifiedRouteEvidence)
+      || (geometryStatus === "reference" && hasLinkedRouteReference)
+    )
     const duration = geometryAvailable ? num(route.duration_min_reference) : null
     const sourceName = limit(route.id, 240) || `source route ${routeIndex + 1}`
     const routeIdentity = `${sourceName}:${dayDate}:${routeIndex}`
-    const sourceUrl = sourceUrlFor(route.source_ids, evidenceById)
+    const sourceUrl = sourceUrlFor(route.source_ids, evidenceById, geometryStatus === "reference")
     const segment: Segment = {
       id: `${routeIdentity}:reference`, kind: routeMode === "walk" ? "walk" : routeMode === "unknown" ? "unknown" : "ride", mode: routeMode,
       fromPlaceId, toPlaceId, departure: null, arrival: null,
@@ -366,7 +371,7 @@ function importHokkaidoTripFiles(files: Record<string, Uint8Array>): Trip {
         ...(sublegs.length ? { segments: sublegs } : {}), branchKind: "main", reason: limit(item.notes, 1500), notes, legacySource: item,
       }
       if (kind === "transport") {
-        const sourceUrl = sourceUrlFor(sourceIds, evidenceById) ?? sourceUrlFor(route?.source_ids, evidenceById)
+        const sourceUrl = sourceUrlFor(sourceIds, evidenceById) ?? sourceUrlFor(route?.source_ids, evidenceById, str(route?.geometry_status).toLowerCase() === "reference")
         const operatorPolicy = [
           transportInfo ? str(transportInfo.advance_booking) : "",
           transportInfo ? str(transportInfo.notes) : "",

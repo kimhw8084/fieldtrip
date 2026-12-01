@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises"
+import { readFileSync } from "node:fs"
 import { strFromU8, unzipSync } from "fflate"
 import { describe, expect, it } from "vitest"
 import { attachHokkaidoReferencePackage, importHokkaidoTripZip } from "../src/domain/fieldtrip-interchange"
 import { appStoreSchema } from "../src/domain/schema"
 import { decryptPrivateBackup, encryptPrivateBackup } from "../src/domain/private-backup"
 import { executionRouteGeometryNote, parseHokkaidoExecutionReference } from "../src/domain/hokkaido-execution-reference"
+import { findMlitRailDayRouteCandidates, type MlitRailNetwork } from "../src/domain/mlit-rail"
 
 const currentPackagePath = process.env.FIELDTRIP_PRIVATE_HOKKAIDO_CURRENT_PACKAGE
 const executionReferencePath = process.env.FIELDTRIP_PRIVATE_HOKKAIDO_V16_71_REFERENCE
@@ -66,6 +68,15 @@ describe.skipIf(!currentPackagePath)("latest private Hokkaido trip qualification
     expect(restored).toBe(plaintext)
     expect(new TextEncoder().encode(envelope).byteLength).toBeLessThan(15_000_000)
     expect(JSON.parse(restored).trips[0].legacySource.files).toEqual(trip.legacySource?.files)
+  })
+
+  it("identifies exact MLIT rail-corridor candidates for the latest private trip", async () => {
+    const trip = importHokkaidoTripZip(new Uint8Array(await readFile(currentPackagePath!)))
+    const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
+    const baseline = trip.scenarios.find((scenario) => scenario.id === trip.baseScenarioId)!
+    const matches = baseline.days.flatMap((day) => findMlitRailDayRouteCandidates(network, day, trip.places))
+    expect(matches.length).toBeGreaterThan(0)
+    expect(matches.every(({ candidate }) => candidate.geometry.length > 1 && candidate.sourceUrl === network.sourceUrl && candidate.archiveSha256 === network.archiveSha256)).toBe(true)
   })
 })
 

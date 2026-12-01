@@ -3,7 +3,7 @@ import type { Activity, DayPlan, Place, RouteLeg, TransportMode } from "./model"
 export const MLIT_RAIL_SOURCE_URL = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html"
 export const MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html"
 export const MLIT_RAIL_LICENSE_URL = "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
-export const MLIT_RAIL_ATTRIBUTION = "National Land Numerical Information (Railway data, N02-25) and Administrative Areas (N03-2026), Ministry of Land, Infrastructure, Transport and Tourism, Japan. Hokkaido area filtered and processed by Fieldtrip."
+export const MLIT_RAIL_ATTRIBUTION = "National Land Numerical Information (Railway data, N02-25), Ministry of Land, Infrastructure, Transport and Tourism, Japan. Hokkaido region selected using National Land Numerical Information (Administrative Areas, N03-2026). Filtered and processed by Fieldtrip."
 
 type Coordinate = [number, number]
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { unzipSync, strFromU8 } from "fflate"
 import { describe, expect, it } from "vitest"
-import { findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
+import { findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
 import type { Activity, Place, RouteLeg } from "../src/domain/model"
 import { importHokkaidoTripZip } from "../src/domain/fieldtrip-interchange"
 
@@ -85,6 +85,15 @@ describe("official MLIT rail corridor matching", () => {
     const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
     expect(network.archiveSha256).toBe("aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f")
     expect(network.regionBoundary?.archiveSha256).toBe("075eaa5ddd53689a4d2efb647fb85a8aed44d9a364d574402cb9208470254dc9")
+    expect({ sourceUrl: network.sourceUrl, attribution: network.attribution, license: network.license, licenseUrl: network.licenseUrl, boundarySourceUrl: network.regionBoundary?.sourceUrl, boundaryLicense: network.regionBoundary?.license, boundaryLicenseUrl: network.regionBoundary?.licenseUrl }).toEqual({
+      sourceUrl: MLIT_RAIL_SOURCE_URL,
+      attribution: MLIT_RAIL_ATTRIBUTION,
+      license: "CC BY 4.0",
+      licenseUrl: MLIT_RAIL_LICENSE_URL,
+      boundarySourceUrl: MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL,
+      boundaryLicense: "CC BY 4.0",
+      boundaryLicenseUrl: MLIT_RAIL_LICENSE_URL,
+    })
     expect(network.sections).toHaveLength(1090)
     expect(network.stations).toHaveLength(454)
 
