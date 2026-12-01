@@ -1668,7 +1668,7 @@ export default function App() {
         <div className="sheet-grip" onPointerDown={onSheetPointerDown} onPointerMove={onSheetPointerMove} onPointerUp={onSheetPointerUp} onPointerCancel={onSheetPointerCancel} role="separator" aria-orientation="horizontal" aria-valuemin={0} aria-valuemax={2} aria-valuenow={sheet === "compact" ? 0 : sheet === "expanded" ? 1 : 2} aria-controls="plan-pane" aria-label="Drag to resize itinerary sheet" tabIndex={0} onKeyDown={(event) => { if (event.key === "ArrowUp") setSheet((value) => value === "compact" ? "expanded" : "full"); if (event.key === "ArrowDown") setSheet((value) => value === "full" ? "expanded" : "compact") }}><span /></div>
         {section === "plan" || section === "map" ? <>
           <div className="plan-heading">
-            <div className="plan-title-row"><h1>{activeTrip.name}</h1><button type="button" className="icon-button quiet" aria-label="Trip library actions" onClick={() => navigateToSection("more")}><MoreHorizontal size={18} /></button></div>
+            <div className="plan-title-row"><h1>{activeTrip.name}</h1><button type="button" className="icon-button quiet" aria-label={activeTrip.locale === "ko" ? "여행 도구 및 보관함" : "Trip tools and library"} title={activeTrip.locale === "ko" ? "여행 도구 및 보관함" : "Trip tools and library"} onClick={() => navigateToSection("more")}><MoreHorizontal size={18} /></button></div>
             <p>{activeTrip.locale === "ko" ? `${days.length}일` : `${days.length} ${days.length === 1 ? "day" : "days"}`} · {activeTrip.timezone} · <span className="local-pill">{t("private")}</span></p>
           </div>
           <nav className="date-strip" aria-label={t("days")}>

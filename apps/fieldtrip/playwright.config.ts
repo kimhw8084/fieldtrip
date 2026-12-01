@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test"
 
-const baseURL = "http://127.0.0.1:4173"
+const port = process.env.FIELDTRIP_E2E_PORT ?? "4173"
+const baseURL = process.env.FIELDTRIP_E2E_BASE_URL ?? `http://127.0.0.1:${port}`
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -27,7 +28,7 @@ export default defineConfig({
     { name: "mobile-webkit", use: { ...devices["iPhone 13"], viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
-    command: "npm run preview -- --host 127.0.0.1 --port 4173 --strictPort",
+    command: `npm run preview -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,

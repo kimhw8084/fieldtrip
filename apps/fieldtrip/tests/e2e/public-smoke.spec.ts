@@ -141,3 +141,111 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await activate(page, page.locator(".language-button"))
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("출발지와 경로 시작점 18 m · 도착지와 경로 끝점 24 m")
 })
+
+test("local route references are applied to a working plan without changing the baseline", async ({ page }) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const leg = ((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
+    const segment = (leg.segments as Array<Record<string, unknown>>)[0]
+    leg.legacySource = { sourceRouteId: "synthetic-route-1", sourceRouteIndex: 0 }
+    leg.geometryQuality = "unknown"
+    segment.fromPlaceId = "pdx-a"
+    segment.toPlaceId = "pdx-b"
+    segment.geometry = null
+    segment.geometryQuality = "unknown"
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+
+  const routePackage = {
+    schema: "fieldtrip-local-route-references/v1",
+    source: {
+      name: "Synthetic walking network",
+      url: "https://example.com/synthetic-map",
+      dataUrl: "https://example.com/synthetic-map.pbf",
+      copyright: "© OpenStreetMap contributors",
+      license: "ODbL-1.0",
+      licenseUrl: "https://www.openstreetmap.org/copyright",
+      osmReplicationTimestamp: "2026-01-01T00:00:00Z",
+      pbfSha256: "a".repeat(64),
+      routingGraphManifestSha256: "b".repeat(64),
+      routingEngine: "Synthetic routing fixture",
+      profile: "pedestrian",
+      method: "Synthetic test data only.",
+      limits: "Not travel guidance.",
+    },
+    references: [{
+      date: "2027-03-11",
+      sourceRouteIndex: 0,
+      sourceRouteId: "synthetic-route-1",
+      fromPlaceId: "pdx-a",
+      toPlaceId: "pdx-b",
+      mode: "walk",
+      geometryQuality: "reference",
+      geometryModel: "pedestrian",
+      coordinates: [[-122.681, 45.520], [-122.685, 45.524]],
+      geometryDistanceKm: 1.2,
+      geometryDurationMinutes: 16,
+      endpointSnapMeters: { from: 18, to: 24 },
+      endpointSources: {
+        from: { kind: "package_sourced_point", coordinateStatus: "sourced_representative_point" },
+        to: { kind: "package_sourced_point", coordinateStatus: "sourced_representative_point" },
+      },
+    }],
+  }
+  await page.getByLabel("Import local route references").setInputFiles({
+    name: "synthetic-route-references.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(routePackage)),
+  })
+  await expect(page.locator(".local-route-reference-import [role=status]")).toContainText("Local OSM references · 1 added")
+
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const working = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const baselineLeg = ((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
+    const workingLeg = ((working.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
+    const baselineSegment = (baselineLeg.segments as Array<Record<string, unknown>>)[0]
+    const workingSegment = (workingLeg.segments as Array<Record<string, unknown>>)[0]
+    return {
+      baseline: { immutable: baseline.immutable, quality: baselineSegment.geometryQuality, geometry: baselineSegment.geometry },
+      working: { immutable: working.immutable, quality: workingSegment.geometryQuality, geometry: workingSegment.geometry, source: workingSegment.geometrySourceUrl, duration: workingSegment.durationMinutes },
+    }
+  })
+  expect(saved.baseline).toEqual({ immutable: true, quality: "unknown", geometry: null })
+  expect(saved.working).toMatchObject({ immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
+})
