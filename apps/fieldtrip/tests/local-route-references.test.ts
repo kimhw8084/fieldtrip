@@ -124,6 +124,7 @@ describe("local route reference imports", () => {
       geometrySourceUrl: source.url,
       geometrySourceName: source.name,
       geometrySourceModel: "pedestrian",
+      geometrySourceRevision: [source.pbfSha256, source.routingGraphManifestSha256, source.routingEngine, source.profile].join(":"),
       geometryDistanceKm: 1.2,
       geometryDurationMinutes: 16,
       geometryEndpointSnapMeters: { from: 18, to: 24 },
@@ -152,5 +153,28 @@ describe("local route reference imports", () => {
     expect(second.alreadyApplied).toBe(1)
     expect(second.scenario.edits).toHaveLength(1)
     expect(() => applyLocalRouteReferencePackage(mutableScenario({ immutable: true }), bundle)).toThrow("working scenario")
+  })
+
+  it("refreshes the same source when its routing graph changes while preserving confirmed routes", () => {
+    const initial = applyLocalRouteReferencePackage(mutableScenario(), bundle)
+    const revisedBundle = localRouteReferencePackageSchema.parse({
+      ...bundle,
+      source: { ...bundle.source, pbfSha256: "c".repeat(64), routingGraphManifestSha256: "d".repeat(64) },
+      references: [{ ...reference, coordinates: [[10, 10], [10.02, 10.02]], geometryDistanceKm: 1.8 }],
+    })
+    const refreshed = applyLocalRouteReferencePackage(initial.scenario, revisedBundle)
+    const saved = refreshed.scenario.days[0].legs[0].segments[0]
+
+    expect(refreshed).toMatchObject({ added: 0, updated: 1, alreadyApplied: 0 })
+    expect(saved.geometry).toEqual([[10, 10], [10.02, 10.02]])
+    expect(saved.geometryDistanceKm).toBe(1.8)
+    expect(saved.geometrySourceRevision).not.toBe(initial.scenario.days[0].legs[0].segments[0].geometrySourceRevision)
+    expect(refreshed.scenario.edits.map((edit) => edit.id)).toHaveLength(2)
+
+    const confirmed = structuredClone(refreshed.scenario)
+    confirmed.days[0].legs[0].segments[0].geometryQuality = "verified"
+    const protectedRefresh = applyLocalRouteReferencePackage(confirmed, bundle)
+    expect(protectedRefresh).toMatchObject({ added: 0, updated: 0, protected: 1 })
+    expect(protectedRefresh.scenario.days[0].legs[0].segments[0].geometry).toEqual(saved.geometry)
   })
 })

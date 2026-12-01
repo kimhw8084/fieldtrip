@@ -51,6 +51,7 @@ export type LocalRouteReferencePackage = z.infer<typeof localRouteReferencePacka
 export interface AppliedLocalRouteReferences {
   scenario: Scenario
   added: number
+  updated: number
   alreadyApplied: number
   unmatched: number
   protected: number
@@ -67,10 +68,16 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
   if (scenario.immutable) throw new Error("Local route references can only be applied to a working scenario.")
 
   const next = structuredClone(scenario)
-  const result: AppliedLocalRouteReferences = { scenario: next, added: 0, alreadyApplied: 0, unmatched: 0, protected: 0 }
+  const result: AppliedLocalRouteReferences = { scenario: next, added: 0, updated: 0, alreadyApplied: 0, unmatched: 0, protected: 0 }
   const appliedAt = new Date().toISOString()
 
   for (const reference of bundle.references) {
+    const sourceRevision = [
+      bundle.source.pbfSha256,
+      bundle.source.routingGraphManifestSha256,
+      bundle.source.routingEngine,
+      bundle.source.profile,
+    ].join(":")
     const day = next.days.find((item) => item.date === reference.date)
     const leg = day?.legs.find((item) => {
       const identity = sourceRouteIdentity(item.legacySource)
@@ -86,15 +93,18 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       result.protected++
       continue
     }
-    if (segment.geometryQuality === "reference" && segment.geometrySourceUrl === bundle.source.url && segment.geometrySourceModel === reference.geometryModel) {
+    const sameSourceReference = segment.geometryQuality === "reference" && segment.geometrySourceUrl === bundle.source.url
+    if (sameSourceReference && segment.geometrySourceModel === reference.geometryModel && segment.geometrySourceRevision === sourceRevision) {
       result.alreadyApplied++
       continue
     }
+    const isRefresh = sameSourceReference
 
     const before = {
       geometryQuality: segment.geometryQuality,
       geometrySourceUrl: segment.geometrySourceUrl ?? null,
       geometrySourceModel: segment.geometrySourceModel ?? null,
+      geometrySourceRevision: segment.geometrySourceRevision ?? null,
       geometryEndpointSnapMeters: segment.geometryEndpointSnapMeters ?? null,
     }
     const updated: Segment = {
@@ -104,6 +114,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       geometrySourceUrl: bundle.source.url,
       geometrySourceName: bundle.source.name,
       geometrySourceModel: reference.geometryModel,
+      geometrySourceRevision: sourceRevision,
       geometryDistanceKm: reference.geometryDistanceKm,
       geometryDurationMinutes: reference.geometryDurationMinutes,
       geometryEndpointSnapMeters: reference.endpointSnapMeters,
@@ -111,7 +122,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
     leg.segments = leg.segments.map((item) => item.id === segment.id ? updated : item)
     if (leg.segments.length === 1) leg.geometryQuality = "reference"
     next.edits.push({
-      id: `local-route-reference:${reference.sourceRouteIndex}:${reference.date}`,
+      id: `local-route-reference:${reference.sourceRouteIndex}:${reference.date}:${bundle.source.pbfSha256.slice(0, 12)}-${bundle.source.routingGraphManifestSha256.slice(0, 12)}`,
       action: "evidence",
       activityId: leg.toActivityId,
       before,
@@ -121,17 +132,24 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
         dataUrl: bundle.source.dataUrl,
         geometrySourceName: bundle.source.name,
         geometrySourceModel: reference.geometryModel,
+        geometrySourceRevision: sourceRevision,
         geometryDistanceKm: reference.geometryDistanceKm,
         geometryDurationMinutes: reference.geometryDurationMinutes,
         geometryEndpointSnapMeters: reference.endpointSnapMeters,
         pbfSha256: bundle.source.pbfSha256,
+        routingGraphManifestSha256: bundle.source.routingGraphManifestSha256,
+        routingEngine: bundle.source.routingEngine,
+        profile: bundle.source.profile,
         osmReplicationTimestamp: bundle.source.osmReplicationTimestamp,
         endpointSnapMeters: reference.endpointSnapMeters,
       },
       at: appliedAt,
-      reason: "Added a local OpenStreetMap walking-network shape reference. It does not change travel time, departure, service, or entrance facts.",
+      reason: isRefresh
+        ? "Refreshed a local OpenStreetMap walking-network shape reference from a newer routing graph. It does not change travel time, departure, service, or entrance facts."
+        : "Added a local OpenStreetMap walking-network shape reference. It does not change travel time, departure, service, or entrance facts.",
     })
-    result.added++
+    if (isRefresh) result.updated++
+    else result.added++
   }
 
   return result

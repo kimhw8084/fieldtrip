@@ -683,7 +683,7 @@ export default function App() {
     const activeScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId)
     if (!activeScenario) throw new Error("The active scenario could not be found.")
     const preview = applyLocalRouteReferencePackage({ ...structuredClone(activeScenario), immutable: false }, bundle)
-    if (preview.added === 0) {
+    if (preview.added + preview.updated === 0) {
       const outcomes = [
         preview.alreadyApplied ? `${preview.alreadyApplied} already applied` : "",
         preview.protected ? `${preview.protected} existing routes protected` : "",
@@ -697,9 +697,10 @@ export default function App() {
       applied = applyLocalRouteReferencePackage(working, bundle)
       return applied.scenario
     }, "")
-    announce(`${applied.added} local walking route reference${applied.added === 1 ? "" : "s"} added to a working scenario. Baseline, schedule and transit facts are unchanged.`)
+    announce(`${applied.added + applied.updated} local walking route reference${applied.added + applied.updated === 1 ? "" : "s"} applied to a working scenario. Baseline, schedule and transit facts are unchanged.`)
     const outcomes = [
       `${applied.added} added`,
+      applied.updated ? `${applied.updated} refreshed` : "",
       applied.alreadyApplied ? `${applied.alreadyApplied} already applied` : "",
       applied.protected ? `${applied.protected} existing routes protected` : "",
       applied.unmatched ? `${applied.unmatched} unmatched` : "",

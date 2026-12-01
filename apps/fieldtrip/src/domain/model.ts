@@ -143,6 +143,7 @@ export interface Segment {
   geometrySourceUrl?: string | null
   geometrySourceName?: string | null
   geometrySourceModel?: GeometryReferenceModel | null
+  geometrySourceRevision?: string | null
   geometryDistanceKm?: number | null
   geometryDurationMinutes?: number | null
   geometryEndpointSnapMeters?: { from: number; to: number } | null
