@@ -713,7 +713,7 @@ a { color: inherit; }
   .workspace.has-inspector { grid-template-columns: minmax(0, 1fr); }
   .workspace.has-inspector .plan-pane { display: none; }
   .workspace.has-inspector .map-region { grid-column: 1; }
-  .inspector { position: absolute; top: 8px; right: 8px; bottom: 8px; width: min(360px, 44vw); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px rgb(0 0 0 / 11%); }
+  .inspector { position: absolute; top: 8px; right: 8px; bottom: auto; width: min(360px, 44vw); height: fit-content; max-height: calc(100% - 16px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px rgb(0 0 0 / 11%); }
 }
 
 @media (max-width: 720px) {

@@ -66,7 +66,7 @@ function routeLabelFitsViewport(element: HTMLElement, map: MapLibreMap) {
   const mapBounds = map.getContainer().getBoundingClientRect()
   const labelBounds = element.getBoundingClientRect()
   if (labelBounds.left < mapBounds.left || labelBounds.top < mapBounds.top || labelBounds.right > mapBounds.right || labelBounds.bottom > mapBounds.bottom) return false
-  const obstacles = Array.from(document.querySelectorAll<HTMLElement>(".map-top-controls, .map-provider-note, .map-status, .map-route-tray, .time-scrubber, .map-focus-button, .maplibregl-ctrl, .map-place-hit, #plan-pane, .map-route-label"))
+  const obstacles = Array.from(document.querySelectorAll<HTMLElement>(".map-top-controls, .map-provider-note, .map-status, .map-route-tray, .time-scrubber, .map-focus-button, .maplibregl-ctrl, .map-place-hit, #plan-pane, .inspector, .map-route-label"))
     .filter((obstacle) => obstacle !== element)
     .filter((obstacle) => {
       const style = getComputedStyle(obstacle)
@@ -100,7 +100,7 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
     return { left: bounds.left - mapRect.left, right: bounds.right - mapRect.left, top: bounds.top - mapRect.top, bottom: bounds.bottom - mapRect.top }
   })
   const occupiedPoints = occupiedLabels.map((coordinate) => map.project(coordinate))
-  const overlayBoxes = [".map-top-controls", ".map-provider-note", ".map-status", ".map-route-tray", ".time-scrubber", ".map-focus-button", ".maplibregl-ctrl-top-right", ".maplibregl-ctrl-bottom-right", "#plan-pane"]
+  const overlayBoxes = [".map-top-controls", ".map-provider-note", ".map-status", ".map-route-tray", ".time-scrubber", ".map-focus-button", ".maplibregl-ctrl-top-right", ".maplibregl-ctrl-bottom-right", "#plan-pane", ".inspector"]
     .flatMap((selector) => {
       const element = document.querySelector<HTMLElement>(selector)
       if (!element || getComputedStyle(element).display === "none" || getComputedStyle(element).visibility === "hidden") return []
@@ -265,16 +265,24 @@ function fitMapCoordinates(
   const mapRect = map.getContainer().getBoundingClientRect()
   const sheetRect = mobile ? document.getElementById("plan-pane")?.getBoundingClientRect() : undefined
   const providerNoteRect = document.querySelector(".map-provider-note")?.getBoundingClientRect()
+  const inspectorRect = document.querySelector(".inspector")?.getBoundingClientRect()
   const scrubberRect = mobile && layoutKey === "map" ? document.querySelector(".time-scrubber")?.getBoundingClientRect() : undefined
   const routeTrayRect = mobile && layoutKey === "map" ? document.querySelector(".map-route-tray")?.getBoundingClientRect() : undefined
-  const visibleBottom = Math.min(sheetRect?.top ?? mapRect.bottom, scrubberRect?.top ?? mapRect.bottom, routeTrayRect?.top ?? mapRect.bottom)
+  const visibleOverlays = (mobile && inspectorRect?.width && inspectorRect.height
+    ? [inspectorRect]
+    : [sheetRect, scrubberRect, routeTrayRect, inspectorRect]
+  ).filter((rect): rect is DOMRect => Boolean(rect && rect.width > 0 && rect.height > 0))
+  const visibleBottom = Math.min(mapRect.bottom, ...visibleOverlays.map((rect) => rect.top))
   const visibleHeight = Math.max(0, Math.min(mapRect.height, visibleBottom - mapRect.top))
+  const inspectorRightInset = inspectorRect && inspectorRect.left < mapRect.right && inspectorRect.right > mapRect.left
+    ? mapRect.right - Math.max(mapRect.left, inspectorRect.left) + 24
+    : 100
   const topPadding = providerNoteRect && providerNoteRect.height > 0
     ? Math.max(mobile ? 24 : 100, providerNoteRect.bottom - mapRect.top + 40)
     : mobile ? 24 : 100
   const padding = mobile
     ? { top: topPadding, right: 24, bottom: mapRect.height - visibleHeight + 34, left: 24 }
-    : { top: topPadding, right: 100, bottom: 180, left: 100 }
+    : { top: topPadding, right: inspectorRightInset, bottom: 180, left: 100 }
   if (frame) {
     frame.dataset.cameraTarget = target
     frame.dataset.cameraPadding = JSON.stringify(padding)
@@ -425,7 +433,8 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   const selectedCoordinateEvidence = selectedPlace?.evidence.find((item) => item.field === "coordinate")
   const selectedCoordinateIsStale = selectedCoordinateEvidence?.status === "stale" || Boolean(selectedCoordinateEvidence?.validUntil && day.date > selectedCoordinateEvidence.validUntil.slice(0, 10))
   const selectedCoordinateIsVerified = selectedCoordinateEvidence?.status === "verified" && !selectedCoordinateIsStale
-  const selectedPlaceZoom = selectedPlace?.coordinate ? Math.min(selectedCoordinateIsVerified ? selectedPlace.coordinateKind === "venue_entrance" ? 17 : 15.5 : 13.5, offlineMapPack?.maxZoom ?? 19) : null
+  const offlineDisplayZoomCap = offlineMapPack?.maxZoom ?? 19
+  const selectedPlaceZoom = selectedPlace?.coordinate ? Math.min(selectedCoordinateIsVerified ? selectedPlace.coordinateKind === "venue_entrance" ? 17 : 15.5 : 13.5, offlineDisplayZoomCap) : null
   const selectedRoute = useMemo(() => selectedRouteCoordinates(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
   const geojson = useMemo(() => buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
   const geojsonRef = useRef(geojson)
@@ -527,6 +536,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       container: mapContainer,
       center: lastView?.center ?? initialCenter(day, places, offlineMapPack),
       zoom: lastView?.zoom ?? (offlineMapPack ? Math.max(offlineMapPack.minZoom, Math.min(offlineMapPack.maxZoom, activePlaces.length > 2 ? 12 : 13)) : activePlaces.length > 0 ? activePlaces.length > 2 ? 12 : 13 : 1.5),
+      maxZoom: offlineDisplayZoomCap,
       attributionControl: false,
       style: {
         version: 8,
@@ -584,9 +594,9 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     map.on("moveend", () => { updateRouteLabel(); updateViewport() })
     map.on("resize", updateRouteLabel)
     const routeLabelOverlayObserver = new ResizeObserver(() => requestAnimationFrame(updateRouteLabel))
-    for (const element of document.querySelectorAll<HTMLElement>(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, .maplibregl-ctrl, #plan-pane")) routeLabelOverlayObserver.observe(element)
+    for (const element of document.querySelectorAll<HTMLElement>(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, .maplibregl-ctrl, #plan-pane, .inspector")) routeLabelOverlayObserver.observe(element)
     const routeLabelAfterTransition = (event: Event) => {
-      if (event.target instanceof Element && event.target.matches(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, #plan-pane, .map-region")) requestAnimationFrame(updateRouteLabel)
+      if (event.target instanceof Element && event.target.matches(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, #plan-pane, .inspector, .map-region")) requestAnimationFrame(updateRouteLabel)
     }
     document.addEventListener("transitionend", routeLabelAfterTransition, true)
     let routeLabelLayoutTimer = 0
@@ -722,13 +732,13 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   useEffect(() => {
     const map = mapRef.current
     if (!map || !selectedRoute) return
-    const fitSelectedRoute = () => fitMapCoordinates(map, selectedRoute, layoutKey, Math.min(14, offlineMapPack?.maxZoom ?? 14), "route", false)
+    const fitSelectedRoute = () => fitMapCoordinates(map, selectedRoute, layoutKey, Math.min(18, offlineDisplayZoomCap), "route", false)
     if (window.matchMedia("(max-width: 720px)").matches && layoutKey === "map") {
       const timer = window.setTimeout(fitSelectedRoute, 280)
       return () => window.clearTimeout(timer)
     }
     fitSelectedRoute()
-  }, [layoutKey, offlineMapPack?.maxZoom, selectedActivityId, selectedLegId, selectedRoute])
+  }, [layoutKey, offlineDisplayZoomCap, selectedActivityId, selectedLegId, selectedRoute])
 
   useEffect(() => {
     const map = mapRef.current
