@@ -79,6 +79,7 @@ describe("Valhalla route references", () => {
         [-122.4, 37.7],
         [-122.39, 37.71],
       ],
+      endpointSnapMeters: { from: 0, to: 0 },
       durationMinutes: 15,
       distanceKm: 1.25,
       endpointUrl: "https://router.example/route",
@@ -112,6 +113,7 @@ describe("Valhalla route references", () => {
       geometry: [[139.7, 43.0], [139.8, 43.1]],
       durationMinutes: 19,
       distanceKm: 6.2,
+      endpointSnapMeters: { from: 7, to: 9 },
       endpointUrl: "https://router.example/route",
       model: "pedestrian",
     }, { fromPlaceId: "station-a", toPlaceId: "station-b" })
@@ -135,8 +137,37 @@ describe("Valhalla route references", () => {
       geometrySourceModel: "pedestrian",
       geometryDistanceKm: 6.2,
       geometryDurationMinutes: 19,
-      geometryEndpointSnapMeters: null,
+      geometryEndpointSnapMeters: { from: 7, to: 9 },
     })
+  })
+
+  it("rejects a route whose snapped geometry starts more than 120 m from either place", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(
+      new Response(
+        JSON.stringify({ trip: { legs: [{ shape: testShape, summary: { time: 900, length: 1.25 } }] } }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    ))
+
+    await expect(
+      requestValhallaRouteReference(
+        "https://router.example",
+        [-122.4, 37.7],
+        [-122.39, 37.71],
+        "pedestrian",
+        fetcher
+      )
+    ).resolves.toMatchObject({ endpointSnapMeters: { from: 0, to: 0 } })
+
+    await expect(
+      requestValhallaRouteReference(
+        "https://router.example",
+        [-122.3, 37.8],
+        [-122.39, 37.71],
+        "pedestrian",
+        fetcher
+      )
+    ).rejects.toThrow("more than 120 m")
   })
 
   it("rejects failed or shape-less responses without making up a fallback route", async () => {

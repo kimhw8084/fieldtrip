@@ -64,6 +64,12 @@ function sourceRouteIdentity(value: unknown): { sourceRouteId: string; sourceRou
   return { sourceRouteId: source.sourceRouteId, sourceRouteIndex: source.sourceRouteIndex }
 }
 
+function sourceRouteId(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null
+  const source = value as Record<string, unknown>
+  return typeof source.sourceRouteId === "string" ? source.sourceRouteId : null
+}
+
 export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: LocalRouteReferencePackage): AppliedLocalRouteReferences {
   if (scenario.immutable) throw new Error("Local route references can only be applied to a working scenario.")
 
@@ -79,11 +85,18 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       bundle.source.profile,
     ].join(":")
     const day = next.days.find((item) => item.date === reference.date)
-    const leg = day?.legs.find((item) => {
+    const matchingRouteLegs = day?.legs.filter((item) => {
+      return sourceRouteId(item.legacySource) === reference.sourceRouteId
+        && item.segments.some((segment) => segment.fromPlaceId === reference.fromPlaceId
+          && segment.toPlaceId === reference.toPlaceId
+          && segment.mode === "walk")
+    }) ?? []
+    const exactLeg = matchingRouteLegs.find((item) => {
       const identity = sourceRouteIdentity(item.legacySource)
-      return identity?.sourceRouteId === reference.sourceRouteId && identity.sourceRouteIndex === reference.sourceRouteIndex
+      return identity?.sourceRouteIndex === reference.sourceRouteIndex
     })
-    const segment = leg?.segments.find((item) => item.fromPlaceId === reference.fromPlaceId && item.toPlaceId === reference.toPlaceId)
+    const leg = exactLeg ?? (matchingRouteLegs.length === 1 ? matchingRouteLegs[0] : undefined)
+    const segment = leg?.segments.find((item) => item.fromPlaceId === reference.fromPlaceId && item.toPlaceId === reference.toPlaceId && item.mode === "walk")
 
     if (!leg || !segment || segment.mode !== "walk" || reference.mode !== "walk") {
       result.unmatched++

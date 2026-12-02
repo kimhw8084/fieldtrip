@@ -131,6 +131,16 @@ describe("local route reference imports", () => {
     })
   })
 
+  it("matches a stable source route and exact walk endpoints when a prior import used a different route index", () => {
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].legacySource = { sourceRouteId: "route-four", sourceRouteIndex: 19 }
+
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+
+    expect(result).toMatchObject({ added: 1, unmatched: 0 })
+    expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
   it("leaves a verified route protected and reports a nonmatching route without changing the scenario", () => {
     const scenario = mutableScenario()
     scenario.days[0].legs[0].segments[0].geometryQuality = "verified"

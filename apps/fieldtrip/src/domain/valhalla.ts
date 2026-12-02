@@ -3,11 +3,13 @@ import type { Segment } from "./model"
 export type ValhallaTravelModel =
   "pedestrian" | "auto" | "bicycle" | "multimodal"
 export type RouteCoordinate = [longitude: number, latitude: number]
+export const MAX_ROUTE_ENDPOINT_SNAP_METERS = 120
 
 export interface ValhallaRouteReference {
   geometry: RouteCoordinate[]
   durationMinutes: number | null
   distanceKm: number | null
+  endpointSnapMeters: { from: number; to: number }
   endpointUrl: string
   model: ValhallaTravelModel
 }
@@ -28,7 +30,7 @@ export function attachValhallaGeometryReference(
     geometrySourceModel: result.model,
     geometryDistanceKm: result.distanceKm,
     geometryDurationMinutes: result.durationMinutes,
-    geometryEndpointSnapMeters: null,
+    geometryEndpointSnapMeters: result.endpointSnapMeters,
     note: segment.note,
   }
 }
@@ -124,6 +126,18 @@ function validCoordinate([longitude, latitude]: RouteCoordinate) {
   )
 }
 
+function distanceMeters([longitude1, latitude1]: RouteCoordinate, [longitude2, latitude2]: RouteCoordinate) {
+  const radians = Math.PI / 180
+  const latitudeDelta = (latitude2 - latitude1) * radians
+  const longitudeDelta = (longitude2 - longitude1) * radians
+  const latitude1Radians = latitude1 * radians
+  const latitude2Radians = latitude2 * radians
+  const a = Math.min(1, Math.max(0, Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(latitude1Radians) * Math.cos(latitude2Radians) * Math.sin(longitudeDelta / 2) ** 2
+  ))
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
 export async function requestValhallaRouteReference(
   endpoint: string,
   from: RouteCoordinate,
@@ -178,8 +192,17 @@ export async function requestValhallaRouteReference(
     summary && typeof summary === "object" && "length" in summary
       ? summary.length
       : null
+  const geometry = decodeValhallaPolyline6(shape)
+  const endpointSnapMeters = {
+    from: distanceMeters(from, geometry[0]),
+    to: distanceMeters(to, geometry.at(-1)!),
+  }
+  if (Object.values(endpointSnapMeters).some((meters) => meters > MAX_ROUTE_ENDPOINT_SNAP_METERS)) {
+    throw new Error("Valhalla route endpoint is more than 120 m from the requested place; no geometry was saved.")
+  }
+
   return {
-    geometry: decodeValhallaPolyline6(shape),
+    geometry,
     durationMinutes:
       typeof durationSeconds === "number" &&
       Number.isFinite(durationSeconds) &&
@@ -192,6 +215,7 @@ export async function requestValhallaRouteReference(
       distanceKm >= 0
         ? distanceKm
         : null,
+    endpointSnapMeters,
     endpointUrl,
     model,
   }
