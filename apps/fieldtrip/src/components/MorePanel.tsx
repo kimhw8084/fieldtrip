@@ -5,6 +5,7 @@ import { HokkaidoExecutionReferencePreview } from "@/components/HokkaidoExecutio
 import { RouteSourcePreview } from "@/components/RouteSourcePreview"
 import { parseRouteSourcePreview } from "@/domain/route-source-preview"
 import { validateFamilySyncEndpoint, type FamilySyncCredentials } from "@/domain/family-sync"
+import { offlineMapVectorSourceLayers } from "@/domain/offline-map-limit"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import type { AppStore, ConditionalPlan, Trip } from "@/domain/model"
 import type { OfflineMapPack } from "@/lib/database"
@@ -225,7 +226,7 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
           <label>{locale === "ko" ? "지도 출처 표시 (일반 텍스트)" : "Map attribution (plain text)"}<input name="attribution" required maxLength={500} placeholder="© OpenStreetMap contributors" /></label>
           <label>{locale === "ko" ? "라이선스 또는 제공자 약관" : "License or provider terms"}<input name="licenseUrl" type="url" required placeholder="https://…" /></label>
           <label className="check-field"><input type="checkbox" name="licensed" required />{locale === "ko" ? "오프라인 저장 및 사용 권한이 있는 팩임을 확인합니다." : "I have permission to store and use this pack offline."}</label>
-          <p className="form-note">{locale === "ko" ? "PMTiles 파일은 IndexedDB에 저장되며 SHA-256·중심 타일을 확인합니다. 벡터 팩은 Protomaps earth/water/roads 레이어가 필요합니다." : "The file is saved in IndexedDB and checked by SHA-256 and a readable center tile. Vector packs need Protomaps earth/water/roads layers."}</p>
+          <p className="form-note">{locale === "ko" ? "PMTiles 파일은 IndexedDB에 저장되며 SHA-256·중심 타일을 확인합니다. 벡터 팩은 " + offlineMapVectorSourceLayers.join(", ") + " 레이어를 모두 포함해야 합니다." : "The file is saved in IndexedDB and checked by SHA-256 and a readable center tile. Vector packs must include every rendered source layer: " + offlineMapVectorSourceLayers.join(", ") + "."}</p>
           <Button type="submit" variant="outline" disabled={isInstallingMapPack}>{isInstallingMapPack ? (locale === "ko" ? "확인 중…" : "Verifying…") : locale === "ko" ? "오프라인 팩 설치" : "Install offline map"}</Button>
         </form>
         {mapPackStatus && !damagedOfflineMapPack && <p className="form-note map-pack-status" role="status">{mapPackStatus}</p>}
