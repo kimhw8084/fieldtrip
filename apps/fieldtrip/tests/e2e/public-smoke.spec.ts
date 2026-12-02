@@ -157,7 +157,8 @@ test("local route references are applied to a working plan without changing the 
       request.onerror = () => rejectStore(request.error)
     })
     const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
-    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.activeScenarioId)!
     const leg = ((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
     const segment = (leg.segments as Array<Record<string, unknown>>)[0]
     leg.legacySource = { sourceRouteId: "synthetic-route-1", sourceRouteIndex: 0 }
@@ -166,6 +167,11 @@ test("local route references are applied to a working plan without changing the 
     segment.toPlaceId = "pdx-b"
     segment.geometry = null
     segment.geometryQuality = "unknown"
+    const preservedWorking = structuredClone(baseline) as Record<string, unknown>
+    preservedWorking.id = "existing-working-plan"
+    preservedWorking.name = "Working plan"
+    preservedWorking.immutable = false
+    scenarios.push(preservedWorking)
     await new Promise<void>((resolveWrite, rejectWrite) => {
       const transaction = db.transaction("stores", "readwrite")
       transaction.objectStore("stores").put({ ...store, id: "root" })
@@ -237,17 +243,22 @@ test("local route references are applied to a working plan without changing the 
     const scenarios = trip.scenarios as Array<Record<string, unknown>>
     const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
     const working = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const preservedWorking = scenarios.find((item) => item.id === "existing-working-plan")!
     const baselineLeg = ((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
     const workingLeg = ((working.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
+    const preservedLeg = ((preservedWorking.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
     const baselineSegment = (baselineLeg.segments as Array<Record<string, unknown>>)[0]
     const workingSegment = (workingLeg.segments as Array<Record<string, unknown>>)[0]
+    const preservedSegment = (preservedLeg.segments as Array<Record<string, unknown>>)[0]
     return {
       baseline: { immutable: baseline.immutable, quality: baselineSegment.geometryQuality, geometry: baselineSegment.geometry },
-      working: { immutable: working.immutable, quality: workingSegment.geometryQuality, geometry: workingSegment.geometry, source: workingSegment.geometrySourceUrl, duration: workingSegment.durationMinutes },
+      working: { name: working.name, immutable: working.immutable, quality: workingSegment.geometryQuality, geometry: workingSegment.geometry, source: workingSegment.geometrySourceUrl, duration: workingSegment.durationMinutes },
+      preserved: { name: preservedWorking.name, quality: preservedSegment.geometryQuality, geometry: preservedSegment.geometry },
     }
   })
   expect(saved.baseline).toEqual({ immutable: true, quality: "unknown", geometry: null })
-  expect(saved.working).toMatchObject({ immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
+  expect(saved.working).toMatchObject({ name: "Working plan · walking routes", immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
+  expect(saved.preserved).toEqual({ name: "Working plan", quality: "unknown", geometry: null })
 })
 
 test.describe("lazy panel recovery", () => {

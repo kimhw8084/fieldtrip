@@ -442,7 +442,7 @@ export default function App() {
     return true
   }
 
-  const changeScenario = (edit: (scenario: Scenario) => Scenario | void, reason: string, editTrip?: (trip: Trip) => void) => {
+  const changeScenario = (edit: (scenario: Scenario) => Scenario | void, reason: string, editTrip?: (trip: Trip) => void, newScenarioName = "Working plan") => {
     if (!store || !activeTrip) return
     const next = cloneStore(store)
     const trip = next.trips.find((item) => item.id === activeTrip.id)
@@ -450,7 +450,14 @@ export default function App() {
     let working = trip.scenarios.find((item) => item.id === trip.activeScenarioId)
     if (!working) return
     if (working.immutable) {
-      working = createScenario(trip, "Working plan")
+      const baseName = newScenarioName.trim() || "Working plan"
+      let name = baseName
+      let suffix = 2
+      while (trip.scenarios.some((item) => item.name === name)) {
+        name = `${baseName} ${suffix}`
+        suffix += 1
+      }
+      working = createScenario(trip, name)
       trip.scenarios.push(working)
       trip.activeScenarioId = working.id
     }
@@ -696,7 +703,9 @@ export default function App() {
     changeScenario((working) => {
       applied = applyLocalRouteReferencePackage(working, bundle)
       return applied.scenario
-    }, "")
+    }, "", undefined, activeScenario.immutable
+      ? activeTrip.locale === "ko" ? "작업 일정 · 보행 경로" : "Working plan · walking routes"
+      : undefined)
     announce(`${applied.added + applied.updated} local walking route reference${applied.added + applied.updated === 1 ? "" : "s"} applied to a working scenario. Baseline, schedule and transit facts are unchanged.`)
     const outcomes = [
       `${applied.added} added`,
