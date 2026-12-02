@@ -33,9 +33,29 @@ type Props = {
   onOpenOfflineMaps: () => void
 }
 
-const OSM_ATTRIBUTION = "© OpenStreetMap contributors"
+const ONLINE_MAP_STYLE = "https://tiles.openfreemap.org/styles/positron"
+const DARK_ONLINE_MAP_STYLE = "https://tiles.openfreemap.org/styles/dark"
 let offlineProtocol: Protocol | null = null
 setWorkerUrl(mapWorkerUrl)
+
+function routeLayers(dark: boolean): NonNullable<StyleSpecification["layers"]> {
+  return [
+    { id: "route-casing", type: "line", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], paint: { "line-color": dark ? "#f0f1ef" : "#ffffff", "line-width": ["+", ["get", "weight"], 3], "line-offset": ["get", "offset"], "line-opacity": 0.9 } },
+    { id: "route-lines-verified", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "verified"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-opacity": 1 } },
+    { id: "route-lines-reference", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "reference"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [2, 1.4], "line-opacity": 0.88 } },
+    { id: "route-lines-schematic", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "schematic"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": dark ? "#9b9da0" : "#777a7c", "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [0.7, 2.2], "line-opacity": 0.76 } },
+    { id: "route-arrows", type: "symbol", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], layout: { "symbol-placement": "line", "symbol-spacing": 160, "icon-image": "fieldtrip-arrow", "icon-size": 0.72, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } },
+  ]
+}
+
+function addOnlineRouteOverlay(map: MapLibreMap, data: FeatureCollection, dark: boolean) {
+  if (!map.getSource("routes")) map.addSource("routes", { type: "geojson", data })
+  if (!map.hasImage("fieldtrip-arrow")) map.addImage("fieldtrip-arrow", makeArrowImage(), { pixelRatio: 2 })
+  const firstSymbolLayer = map.getStyle().layers?.find((layer) => layer.type === "symbol")?.id
+  for (const layer of routeLayers(dark)) {
+    if (!map.getLayer(layer.id)) map.addLayer(layer, firstSymbolLayer)
+  }
+}
 
 function installProtocol(pack: OfflineMapPack, onCorruption: (message: string) => void) {
   if (!offlineProtocol) {
@@ -458,13 +478,13 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     : status === "offline" ? label(locale, "mapOffline")
       : status === "error" ? (locale === "ko" ? "지도를 사용할 수 없습니다 · 일정은 계속 이용 가능" : "Map unavailable · itinerary remains available")
         : offlineMapPack ? (locale === "ko" ? "오프라인 지역 지도 · 경로 참조" : "Offline regional map · route references")
-          : onlineBasemap ? "OpenStreetMap · route references"
+          : onlineBasemap ? "OpenFreeMap · route references"
             : label(locale, "mapNoBasemap")
   const compactMapStatus = status === "loading" ? (locale === "ko" ? "지도 불러오는 중" : "Loading map")
     : status === "offline" ? (locale === "ko" ? "오프라인" : "Offline")
       : status === "error" ? (locale === "ko" ? "지도 사용 불가" : "Map unavailable")
         : offlineMapPack ? (locale === "ko" ? "오프라인 지도" : "Offline map")
-          : onlineBasemap ? "OpenStreetMap"
+          : onlineBasemap ? "OpenFreeMap"
             : (locale === "ko" ? "배경 지도 없음" : "No basemap")
 
   useEffect(() => { shownDaysRef.current = shownDays }, [shownDays])
@@ -514,9 +534,10 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       packErrorReported = true
       onOfflinePackError(offlineMapPack, message)
     })
+    const usesOnlineBasemap = !offlineMapPack && onlineBasemap
     const baseSource: StyleSpecification["sources"][string] | null = offlineMapPack
       ? { type: offlineMapPack.tileType, url: `pmtiles://${offlineMapPack.fileName}`, bounds: offlineMapPack.bounds, attribution: offlineMapPack.attribution, minzoom: offlineMapPack.minZoom, maxzoom: offlineMapPack.maxZoom }
-      : onlineBasemap ? { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, attribution: OSM_ATTRIBUTION, maxzoom: 19 } : null
+      : null
     const baseLayers: NonNullable<StyleSpecification["layers"]> = offlineMapPack?.tileType === "vector"
       ? [
           { id: "offline-earth", type: "fill", source: "base", "source-layer": "earth", paint: { "fill-color": dark ? "#2a2c2e" : "#e8e7e1" } },
@@ -530,7 +551,20 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
           { id: "offline-place-labels", type: "symbol", source: "base", "source-layer": "places", minzoom: 6, maxzoom: 12, layout: { "text-field": ["coalesce", ["get", "name"], ["get", "name:en"], ["get", "name:ja"], ["get", "name:ko"]], "text-font": ["Noto Sans Regular"], "text-size": ["interpolate", ["linear"], ["zoom"], 6, 9, 11, 10], "text-padding": 8, "text-optional": true }, paint: { "text-color": dark ? "#e2e2de" : "#3b3d3f", "text-halo-color": dark ? "#1c1e20" : "#f6f5f0", "text-halo-width": 1.7 } },
           { id: "offline-water-labels", type: "symbol", source: "base", "source-layer": "water", minzoom: 8, layout: { "text-field": ["coalesce", ["get", "name"], ["get", "name:en"], ["get", "name:ja"], ["get", "name:ko"]], "text-font": ["Noto Sans Regular"], "text-size": 10, "text-padding": 5, "text-optional": true }, paint: { "text-color": dark ? "#aeb9bf" : "#667880", "text-halo-color": dark ? "#25292b" : "#e5e9e8", "text-halo-width": 1.4 } },
         ]
-      : offlineMapPack?.tileType === "raster" || onlineBasemap ? [{ id: "base-raster", type: "raster", source: "base", paint: { "raster-opacity": dark ? 0.82 : 1, "raster-saturation": dark ? -0.75 : -0.05, "raster-brightness-min": 0, "raster-brightness-max": dark ? 0.55 : 1 } }] : []
+      : offlineMapPack?.tileType === "raster" ? [{ id: "base-raster", type: "raster", source: "base", paint: { "raster-opacity": dark ? 0.82 : 1, "raster-saturation": dark ? -0.75 : -0.05, "raster-brightness-min": 0, "raster-brightness-max": dark ? 0.55 : 1 } }] : []
+    const inlineStyle: StyleSpecification = {
+      version: 8,
+      glyphs: `${import.meta.env.BASE_URL}glyphs/{fontstack}/{range}.pbf`,
+      sources: {
+        ...(baseSource ? { base: baseSource } : {}),
+        routes: { type: "geojson", data: geojson },
+      },
+      layers: [
+        { id: "background", type: "background", paint: { "background-color": dark ? "#17191b" : "#e9e8e3" } },
+        ...baseLayers,
+        ...routeLayers(dark),
+      ],
+    }
     const lastView = lastViewRef.current
     const map = new MapLibreMap({
       container: mapContainer,
@@ -538,23 +572,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       zoom: lastView?.zoom ?? (offlineMapPack ? Math.max(offlineMapPack.minZoom, Math.min(offlineMapPack.maxZoom, activePlaces.length > 2 ? 12 : 13)) : activePlaces.length > 0 ? activePlaces.length > 2 ? 12 : 13 : 1.5),
       maxZoom: offlineDisplayZoomCap,
       attributionControl: false,
-      style: {
-        version: 8,
-        glyphs: `${import.meta.env.BASE_URL}glyphs/{fontstack}/{range}.pbf`,
-        sources: {
-          ...(baseSource ? { base: baseSource } : {}),
-          routes: { type: "geojson", data: geojson },
-        },
-        layers: [
-          { id: "background", type: "background", paint: { "background-color": dark ? "#17191b" : "#e9e8e3" } },
-          ...baseLayers,
-          { id: "route-casing", type: "line", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], paint: { "line-color": dark ? "#f0f1ef" : "#ffffff", "line-width": ["+", ["get", "weight"], 3], "line-offset": ["get", "offset"], "line-opacity": 0.9 } },
-          { id: "route-lines-verified", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "verified"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-opacity": 1 } },
-          { id: "route-lines-reference", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "reference"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [2, 1.4], "line-opacity": 0.88 } },
-          { id: "route-lines-schematic", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "schematic"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": dark ? "#9b9da0" : "#777a7c", "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [0.7, 2.2], "line-opacity": 0.76 } },
-          { id: "route-arrows", type: "symbol", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], layout: { "symbol-placement": "line", "symbol-spacing": 160, "icon-image": "fieldtrip-arrow", "icon-size": 0.72, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } },
-        ],
-      },
+      style: usesOnlineBasemap ? (dark ? DARK_ONLINE_MAP_STYLE : ONLINE_MAP_STYLE) : inlineStyle,
     })
     mapRef.current = map
     let resizeFrame = 0
@@ -582,12 +600,22 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       onMapCenterChange([center.lng, center.lat])
     }
     map.on("load", () => {
-      map.addImage("fieldtrip-arrow", makeArrowImage(), { pixelRatio: 2 })
+      if (usesOnlineBasemap) addOnlineRouteOverlay(map, geojsonRef.current, dark)
+      else if (!map.hasImage("fieldtrip-arrow")) map.addImage("fieldtrip-arrow", makeArrowImage(), { pixelRatio: 2 })
       const routes = map.getSource("routes") as GeoJSONSource | undefined
       routes?.setData(geojsonRef.current)
       setStatus("ready")
       updateRouteLabel()
       updateViewport()
+      const handleRouteClick = (event: MapLayerMouseEvent) => {
+        if (coordinatePickingRef.current) return
+        const properties = event.features?.[0]?.properties
+        if (typeof properties?.legId === "string") onSelectLeg(properties.legId)
+        else if (typeof properties?.activityId === "string") onSelectActivity(properties.activityId)
+      }
+      map.on("click", "route-lines-verified", handleRouteClick)
+      map.on("click", "route-lines-reference", handleRouteClick)
+      map.on("click", "route-lines-schematic", handleRouteClick)
     })
     map.on("movestart", () => setMapIdle(false))
     map.on("idle", () => setMapIdle(true))
@@ -606,18 +634,9 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     })
     for (const element of document.querySelectorAll<HTMLElement>(".app-shell, #plan-pane, .map-region")) routeLabelLayoutObserver.observe(element, { attributes: true, attributeFilter: ["class", "style", "data-sheet"] })
     map.on("error", (event) => {
-      if (onlineBasemap || event.error?.message?.toLowerCase().includes("tile") || event.error?.message?.toLowerCase().includes("fetch")) setStatus("offline")
+      if (usesOnlineBasemap || event.error?.message?.toLowerCase().includes("tile") || event.error?.message?.toLowerCase().includes("fetch")) setStatus("offline")
       else setStatus((current) => current === "ready" ? current : "error")
     })
-    const handleRouteClick = (event: MapLayerMouseEvent) => {
-      if (coordinatePickingRef.current) return
-      const properties = event.features?.[0]?.properties
-      if (typeof properties?.legId === "string") onSelectLeg(properties.legId)
-      else if (typeof properties?.activityId === "string") onSelectActivity(properties.activityId)
-    }
-    map.on("click", "route-lines-verified", handleRouteClick)
-    map.on("click", "route-lines-reference", handleRouteClick)
-    map.on("click", "route-lines-schematic", handleRouteClick)
 
     return () => {
       cancelAnimationFrame(resizeFrame)
@@ -636,7 +655,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     }
     // Map creation owns a stable instance. Data and callbacks update in separate effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [retryVersion])
+  }, [dark, offlineMapPack?.fileName, onlineBasemap, retryVersion])
 
   useEffect(() => {
     const map = mapRef.current

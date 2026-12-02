@@ -42,7 +42,7 @@ The enduring density, hierarchy, touch, focus, motion and screenshot rules are d
 
 ## Maps and offline use
 
-The default map is local-only, with no external basemap requests. A user can explicitly load OpenStreetMap raster tiles with visible attribution; the current opt-in development source is `tile.openstreetmap.org`, which is for light, interactive viewing only. Do not use it to download or cache a region. Before any hosted/public deployment, select an online tile provider whose terms fit the deployment. See the current [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+The default map is local-only, with no external basemap requests. A user can explicitly load OpenFreeMap's MapLibre vector style; it requires no API key and its public instance currently permits free use, but has no SLA guarantee. The viewport area is sent to the map provider; trip records remain on the device. Regional offline maps are separate PMTiles packs. Fieldtrip does not download or package tiles from `tile.openstreetmap.org`, whose policy prohibits offline/prefetch use. See [OpenFreeMap terms and privacy](https://openfreemap.org/privacy/) and the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
 
 Selecting an activity with a sourced coordinate centers the map, and a focus button remains available after the mobile inspector closes. The action is labeled as a point and warns when that point is only representative; it never implies a confirmed venue entrance. Zoom is capped by the installed offline pack. Dedicated venue entrance insets and coordinate correction are still pending.
 
