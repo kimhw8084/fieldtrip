@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import AxeBuilder from "@axe-core/playwright"
+import { strToU8, zipSync } from "fflate"
 import { seedPortlandFamilyTrip } from "./portland-family-fixture"
 
 async function activate(page: Page, locator: Locator) {
@@ -10,6 +11,20 @@ async function activate(page: Page, locator: Locator) {
     await locator.press("Enter")
   } else if (mobileSafari) await locator.tap()
   else await locator.click()
+}
+
+function syntheticGtfsScheduleZip() {
+  const tables: Record<string, string> = {
+    "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\na1,Transit fixture,https://transit.example,America/Los_Angeles\n",
+    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon,platform_code\norigin,Fixture origin,0.001,0.001,1\ndestination,Fixture destination,0.008,0.009,2\n",
+    "routes.txt": "route_id,route_short_name,route_long_name,route_type\nr1,Fixture Line,Fixture Line,2\n",
+    "trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\nr1,weekday,t1,Fixture destination,0\n",
+    "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt1,09:10:00,09:10:00,origin,1\nt1,09:45:00,09:45:00,destination,2\n",
+    "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nweekday,1,1,1,1,1,1,1,20310101,20311231\n",
+    "feed_info.txt": "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\nTransit fixture,https://transit.example,en,20310101,20311231,1.0\n",
+    "licenses.txt": "license_id,license_url\nCC BY 4.0,https://creativecommons.org/licenses/by/4.0/\n",
+  }
+  return new Uint8Array(zipSync(Object.fromEntries(Object.entries(tables).map(([name, contents]) => [name, strToU8(contents)]))))
 }
 
 test("fresh install opens a blank local trip", async ({ page }) => {
@@ -160,6 +175,215 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   }
   await activate(page, page.locator(".language-button"))
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("출발지와 경로 시작점 18 m · 도착지와 경로 끝점 24 m")
+})
+
+test("a shape-less local GTFS feed can add a static timetable to a route without drawing geometry", async ({ page }, testInfo) => {
+  const mobile = testInfo.project.name === "mobile-webkit"
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    const day = (baseline.days as Array<Record<string, unknown>>)[0]
+    day.date = "2031-06-09"
+    const places = trip.places as Array<Record<string, unknown>>
+    places.find((place) => place.id === "pdx-a")!.coordinate = [0.001, 0.001]
+    places.find((place) => place.id === "pdx-b")!.coordinate = [0.009, 0.008]
+    const leg = (day.legs as Array<Record<string, unknown>>)[0]
+    leg.mode = "rail"
+    leg.geometryQuality = "unknown"
+    const segment = (leg.segments as Array<Record<string, unknown>>)[0]
+    segment.kind = "ride"
+    segment.mode = "rail"
+    segment.geometry = null
+    segment.geometryQuality = "unknown"
+    segment.distanceKm = null
+    segment.departure = null
+    segment.arrival = null
+    segment.durationMinutes = null
+    segment.durationStatus = "unknown"
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  if (mobile) await activate(page, page.getByRole("button", { name: "Plan", exact: true }))
+  const route = mobile
+    ? page.locator('.timeline .route-row[data-leg-id="pdx-walk-1-a-b"]')
+    : page.locator('.map-route-tray .route-tray-row[data-leg-id="pdx-walk-1-a-b"]')
+  await activate(page, route)
+  const inspector = page.getByRole("complementary", { name: "Selected" })
+  await activate(page, inspector.getByText("Match a local GTFS feed", { exact: true }))
+  const externalRequests: string[] = []
+  const pageOrigin = new URL(page.url()).origin
+  page.on("request", (request) => {
+    if (/^https?:/i.test(request.url()) && new URL(request.url()).origin !== pageOrigin) externalRequests.push(request.url())
+  })
+  const feed = syntheticGtfsScheduleZip()
+  await inspector.getByLabel("GTFS ZIP").setInputFiles({ name: "synthetic-feed-without-shapes.zip", mimeType: "application/zip", buffer: Buffer.from(feed) })
+  await inspector.getByLabel("I have permission to retain this feed and use its timetable and any supplied route shapes.").check()
+  await activate(page, inspector.getByRole("button", { name: "Find services" }))
+  const saveSchedule = inspector.getByRole("button", { name: "Save schedule reference: Fixture Line from Fixture origin to Fixture destination" })
+  await expect(saveSchedule).toBeVisible()
+  await expect(inspector.getByText("shape not supplied · map geometry unknown")).toBeVisible()
+  await activate(page, saveSchedule)
+  await expect(page.locator(".toast-message")).toContainText("Published schedule saved. This feed does not supply route geometry; live status is unknown.")
+  await expect(inspector.locator(".segment-detail")).toContainText("geometry, which remains unknown")
+  await expect(inspector.locator(".segment-detail")).toContainText("09:10")
+  expect(await page.locator(".map-frame").getAttribute("data-selected-route-geometry")).toBe("false")
+  const accessibility = await new AxeBuilder({ page }).include(".inspector").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
+  expect(accessibility.violations.map((violation) => violation.id), JSON.stringify(accessibility.violations, null, 2)).toEqual([])
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("gtfs-schedule-route-desktop.png"), fullPage: false })
+  if (mobile) await page.screenshot({ path: testInfo.outputPath("gtfs-schedule-route-mobile.png"), fullPage: false })
+
+  const persisted = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const working = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const readSegment = (scenario: Record<string, unknown>) => ((scenario.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0].segments as Array<Record<string, unknown>>
+    const baselineSegment = readSegment(baseline)[0]
+    const workingSegment = readSegment(working)[0]
+    db.close()
+    return { baseline: { departure: baselineSegment.departure, arrival: baselineSegment.arrival, geometry: baselineSegment.geometry }, working: { departure: workingSegment.departure, arrival: workingSegment.arrival, geometry: workingSegment.geometry, durationMinutes: workingSegment.durationMinutes }, workingIsMutable: working.immutable === false }
+  })
+  expect(persisted.baseline).toEqual({ departure: null, arrival: null, geometry: null })
+  expect(persisted.working).toEqual({ departure: "09:10", arrival: "09:45", geometry: null, durationMinutes: 35 })
+  expect(persisted.workingIsMutable).toBe(true)
+  expect(externalRequests).toEqual([])
+})
+
+test("a shape-less local GTFS feed adds timetable facts to a transport activity without implying a route", async ({ page }, testInfo) => {
+  const mobile = testInfo.project.name === "mobile-webkit"
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    const day = (baseline.days as Array<Record<string, unknown>>)[0]
+    day.date = "2031-06-09"
+    const places = trip.places as Array<Record<string, unknown>>
+    places.find((place) => place.id === "pdx-a")!.coordinate = [0.001, 0.001]
+    places.find((place) => place.id === "pdx-b")!.coordinate = [0.009, 0.008]
+    const activity = (day.activities as Array<Record<string, unknown>>).find((item) => item.id === "pdx-1-first")!
+    activity.transport = {
+      mode: "rail", fromPlaceId: "pdx-a", toPlaceId: "pdx-b", geometryQuality: "unknown",
+      boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: null, navigationUrl: null,
+    }
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  if (mobile) await activate(page, page.getByRole("button", { name: "Plan", exact: true }))
+  await activate(page, page.locator('.activity-card[data-activity-id="pdx-1-first"] .activity-main'))
+  const inspector = page.getByRole("complementary", { name: "Selected" })
+  await activate(page, inspector.getByText("Match a local GTFS feed", { exact: true }))
+  const externalRequests: string[] = []
+  const pageOrigin = new URL(page.url()).origin
+  page.on("request", (request) => {
+    if (/^https?:/i.test(request.url()) && new URL(request.url()).origin !== pageOrigin) externalRequests.push(request.url())
+  })
+  const feed = syntheticGtfsScheduleZip()
+  await inspector.getByLabel("GTFS ZIP").setInputFiles({ name: "synthetic-feed-without-shapes.zip", mimeType: "application/zip", buffer: Buffer.from(feed) })
+  await inspector.getByLabel("I have permission to retain this feed and use its timetable and any supplied route shapes.").check()
+  await activate(page, inspector.getByRole("button", { name: "Find services" }))
+  const saveSchedule = inspector.getByRole("button", { name: "Save schedule reference: Fixture Line from Fixture origin to Fixture destination" })
+  await expect(saveSchedule).toBeVisible()
+  await activate(page, saveSchedule)
+  await expect(page.locator(".toast-message")).toContainText("Published schedule saved. This feed does not supply route geometry; live status is unknown.")
+  await activate(page, inspector.locator(".operator-schedule-editor > summary"))
+  await expect(inspector.locator(".operator-schedule-editor > summary")).toContainText("Static · verified")
+  await expect(inspector.locator(".operator-schedule-saved")).toContainText("09:10")
+  await expect(inspector.locator(".operator-schedule-saved")).toContainText("09:45")
+  const accessibility = await new AxeBuilder({ page }).include(".inspector").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
+  expect(accessibility.violations.map((violation) => violation.id), JSON.stringify(accessibility.violations, null, 2)).toEqual([])
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("gtfs-activity-schedule-desktop.png"), fullPage: false })
+  if (mobile) await page.screenshot({ path: testInfo.outputPath("gtfs-activity-schedule-mobile.png"), fullPage: false })
+
+  const persisted = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const working = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const findActivity = (scenario: Record<string, unknown>) => (scenario.days as Array<{ activities: Array<Record<string, unknown>> }>).flatMap((day) => day.activities).find((item) => item.id === "pdx-1-first")!
+    const original = findActivity(baseline)
+    const current = findActivity(working)
+    const transport = current.transport as Record<string, unknown>
+    const evidence = trip.evidence as Array<Record<string, unknown>>
+    const attachedEvidence = (current.evidenceIds as string[]).map((id) => evidence.find((item) => item.id === id)).filter(Boolean)
+    const segments = (current.segments as Array<Record<string, unknown>> | undefined) ?? []
+    db.close()
+    return {
+      geometryQuality: transport.geometryQuality,
+      schedule: transport.operatorSchedule,
+      geometrySegmentCount: segments.filter((segment) => Array.isArray(segment.geometry) && segment.geometry.length > 1).length,
+      scheduleEvidenceStatus: attachedEvidence.find((item) => item?.field === "transport_schedule")?.status,
+      geometryEvidenceCount: attachedEvidence.filter((item) => item?.field === "transport_geometry").length,
+      immutableBaseline: baseline.id !== working.id && baseline.immutable === true && JSON.stringify(original) !== JSON.stringify(findActivity(working)),
+    }
+  })
+  expect(persisted).toMatchObject({
+    geometryQuality: "unknown",
+    schedule: { departure: "09:10", arrival: "09:45", durationMinutes: 35, boardAt: "Fixture origin · 1", exitAt: "Fixture destination · 2" },
+    geometrySegmentCount: 0,
+    scheduleEvidenceStatus: "verified",
+    geometryEvidenceCount: 0,
+    immutableBaseline: true,
+  })
+  expect(externalRequests).toEqual([])
 })
 
 test("local route references are applied to a working plan without changing the baseline", async ({ page }) => {

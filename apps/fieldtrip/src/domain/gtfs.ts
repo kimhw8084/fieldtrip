@@ -52,7 +52,7 @@ interface GtfsPattern {
   serviceId: string
   headsign: string
   frequencyBased: boolean
-  shape: GtfsCoordinate[]
+  shape: GtfsCoordinate[] | null
   stops: GtfsTripStop[]
 }
 
@@ -81,8 +81,8 @@ export interface GtfsRouteCandidate {
   frequencyBased: boolean
   serviceState: GtfsServiceState
   feedCoverage: GtfsFeedCoverage
-  geometry: GtfsCoordinate[]
-  distanceKm: number
+  geometry: GtfsCoordinate[] | null
+  distanceKm: number | null
 }
 
 type CsvRow = Record<string, string>
@@ -315,9 +315,9 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
   const agencyRows = csvRows(files["agency.txt"], "agency.txt", ["agency_name", "agency_url", "agency_timezone"])
   const stopRows = csvRows(files["stops.txt"], "stops.txt", ["stop_id", "stop_name"])
   const routeRows = csvRows(files["routes.txt"], "routes.txt", ["route_id", "route_type"])
-  const tripRows = csvRows(files["trips.txt"], "trips.txt", ["route_id", "service_id", "trip_id", "shape_id"])
+  const tripRows = csvRows(files["trips.txt"], "trips.txt", ["route_id", "service_id", "trip_id"])
   const stopTimeRows = csvRows(files["stop_times.txt"], "stop_times.txt", ["trip_id", "stop_id", "stop_sequence"])
-  const shapeRows = csvRows(files["shapes.txt"], "shapes.txt", ["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"])
+  const shapeRows = csvRows(files["shapes.txt"], "shapes.txt", files["shapes.txt"] ? ["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"] : [])
   const frequencyRows = csvRows(files["frequencies.txt"], "frequencies.txt", files["frequencies.txt"] ? ["trip_id", "start_time", "end_time", "headway_secs"] : [])
   const feedInfo = csvRows(files["feed_info.txt"], "feed_info.txt")[0] ?? {}
   const licenseRows = csvRows(files["licenses.txt"], "licenses.txt")
@@ -348,8 +348,8 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
 
   const trips = new Map<string, { routeId: string; serviceId: string; shapeId: string; headsign: string }>()
   for (const row of tripRows) {
-    if (!row.trip_id || !row.route_id || !row.service_id || !row.shape_id || trips.has(row.trip_id)) continue
-    trips.set(row.trip_id, { routeId: row.route_id, serviceId: row.service_id, shapeId: row.shape_id, headsign: row.trip_headsign || "" })
+    if (!row.trip_id || !row.route_id || !row.service_id || trips.has(row.trip_id)) continue
+    trips.set(row.trip_id, { routeId: row.route_id, serviceId: row.service_id, shapeId: row.shape_id || "", headsign: row.trip_headsign || "" })
   }
   const frequencyTripIds = new Set(frequencyRows.map((row) => row.trip_id).filter((tripId) => trips.has(tripId)))
 
@@ -369,11 +369,12 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
     const route = routes.get(trip.routeId)
     const shapePoints = shapes.get(trip.shapeId)
     const tripStops = stopsByTrip.get(tripId)
-    if (!route || !shapePoints || !tripStops || tripStops.length < 2 || shapePoints.length < 2) continue
+    if (!route || !tripStops || tripStops.length < 2) continue
     tripStops.sort((left, right) => left.sequence - right.sequence)
-    patterns.push({ id: tripId, route, serviceId: trip.serviceId, headsign: trip.headsign, frequencyBased: frequencyTripIds.has(tripId), shape: shapePoints.map((point) => point.coordinate), stops: tripStops })
+    const shape = shapePoints && shapePoints.length >= 2 ? shapePoints.map((point) => point.coordinate) : null
+    patterns.push({ id: tripId, route, serviceId: trip.serviceId, headsign: trip.headsign, frequencyBased: frequencyTripIds.has(tripId), shape, stops: tripStops })
   }
-  if (!patterns.length) throw new Error("The GTFS feed has no trips with stop times and route shapes.")
+  if (!patterns.length) throw new Error("The GTFS feed has no trips with ordered stop times and mapped stops.")
 
   const calendars = new Map<string, GtfsCalendar>()
   const calendarRows = csvRows(files["calendar.txt"], "calendar.txt")
@@ -433,8 +434,8 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
     const destinations = nearestStops(pattern.stops, input.to!)
     for (const origin of origins) for (const destination of destinations) {
       if (origin.index >= destination.index) continue
-      const geometry = cutShape(pattern.shape, origin.stop.stop.coordinate!, destination.stop.stop.coordinate!)
-      if (!geometry) continue
+      const geometry = pattern.shape ? cutShape(pattern.shape, origin.stop.stop.coordinate!, destination.stop.stop.coordinate!) : null
+      if (pattern.shape && !geometry) continue
       const departureRaw = pattern.frequencyBased ? null : origin.stop.departure ?? origin.stop.arrival
       const arrivalRaw = pattern.frequencyBased ? null : destination.stop.arrival ?? destination.stop.departure
       const departureMinutes = minutes(departureRaw)
@@ -462,7 +463,7 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
         serviceState: serviceState(feed, pattern.serviceId, input.date),
         feedCoverage: feedCoverage(feed, input.date),
         geometry,
-        distanceKm: Math.round(cumulativeDistances(geometry).at(-1)! / 10) / 100,
+        distanceKm: geometry ? Math.round(cumulativeDistances(geometry).at(-1)! / 10) / 100 : null,
       }, targetGap })
     }
   }

@@ -4,7 +4,7 @@ import { findGtfsRouteCandidates, parseGtfsScheduleZip } from "../src/domain/gtf
 
 const feedFile = (contents: Record<string, string>) => new Uint8Array(zipSync(Object.fromEntries(Object.entries(contents).map(([name, text]) => [name, strToU8(text)]))))
 
-function sampleFeed(routeType = "2", frequencyBased = false, nested = false) {
+function sampleFeed(routeType = "2", frequencyBased = false, nested = false, includeShape = true) {
   const contents: Record<string, string> = {
     "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\na1,Regional Transit Example,https://transit.example,America/Los_Angeles\n",
     "stops.txt": [
@@ -36,6 +36,10 @@ function sampleFeed(routeType = "2", frequencyBased = false, nested = false) {
     "licenses.txt": "license_id,license_url\nCC BY 4.0,https://creativecommons.org/licenses/by/4.0/\n",
   }
   if (frequencyBased) contents["frequencies.txt"] = "trip_id,start_time,end_time,headway_secs\nt2,24:10:00,25:00:00,600\n"
+  if (!includeShape) {
+    delete contents["shapes.txt"]
+    contents["trips.txt"] = "route_id,service_id,trip_id,trip_headsign,direction_id\nr1,weekday,t1,Riverside Market,0\nr1,weekday,t2,Riverside Market,0\n"
+  }
   return feedFile(nested ? Object.fromEntries(Object.entries(contents).map(([name, text]) => [`gtfs/${name}`, text])) : contents)
 }
 
@@ -83,6 +87,30 @@ describe("local GTFS schedule and geometry references", () => {
       geometry: [[-122.3321, 47.6062], [-122.3221, 47.616], [-122.3, 47.635]],
     })
     expect(candidates[1]).toMatchObject({ departure: "00:10 (+1d)", arrival: "00:45 (+1d)", durationMinutes: 35 })
+  })
+
+  it("keeps ordered timetable matches from feeds that do not provide shapes without inventing geometry", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed("2", false, false, false))
+    expect(feed.summary.shapeCount).toBe(0)
+    const candidates = findGtfsRouteCandidates(feed, {
+      mode: "rail",
+      from: [-122.3321, 47.6062],
+      to: [-122.3, 47.635],
+      date: "2031-06-09",
+      targetTime: "09:08",
+    })
+    expect(candidates[0]).toMatchObject({
+      routeName: "Rapid",
+      originName: "North Harbor, West",
+      destinationName: "Riverside Market",
+      departure: "09:10",
+      arrival: "09:45",
+      durationMinutes: 35,
+      serviceState: "active",
+      feedCoverage: "covered",
+      geometry: null,
+      distanceKm: null,
+    })
   })
 
   it("honors service exceptions, feed validity, and travel direction", () => {
