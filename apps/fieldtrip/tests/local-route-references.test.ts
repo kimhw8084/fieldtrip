@@ -141,6 +141,30 @@ describe("local route reference imports", () => {
     expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
   })
 
+  it("matches a uniquely identified walk when a later import changed its route ID", () => {
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].legacySource = { sourceRouteId: "revised-route-id", sourceRouteIndex: 19 }
+
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+
+    expect(result).toMatchObject({ added: 1, unmatched: 0 })
+    expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
+  it("does not guess when changed route IDs leave duplicate endpoint matches", () => {
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].legacySource = { sourceRouteId: "changed-route-a", sourceRouteIndex: 19 }
+    const duplicate = structuredClone(scenario.days[0].legs[0])
+    duplicate.id = "duplicate-route"
+    duplicate.legacySource = { sourceRouteId: "changed-route-b", sourceRouteIndex: 20 }
+    scenario.days[0].legs.push(duplicate)
+
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+
+    expect(result).toMatchObject({ added: 0, unmatched: 1 })
+    expect(result.scenario.edits).toHaveLength(0)
+  })
+
   it("leaves a verified route protected and reports a nonmatching route without changing the scenario", () => {
     const scenario = mutableScenario()
     scenario.days[0].legs[0].segments[0].geometryQuality = "verified"

@@ -85,12 +85,12 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       bundle.source.profile,
     ].join(":")
     const day = next.days.find((item) => item.date === reference.date)
-    const matchingRouteLegs = day?.legs.filter((item) => {
-      return sourceRouteId(item.legacySource) === reference.sourceRouteId
-        && item.segments.some((segment) => segment.fromPlaceId === reference.fromPlaceId
-          && segment.toPlaceId === reference.toPlaceId
-          && segment.mode === "walk")
-    }) ?? []
+    const endpointMatches = day?.legs.filter((item) => item.segments.some((segment) =>
+      segment.fromPlaceId === reference.fromPlaceId
+        && segment.toPlaceId === reference.toPlaceId
+        && segment.mode === "walk")) ?? []
+    const exactSourceMatches = endpointMatches.filter((item) => sourceRouteId(item.legacySource) === reference.sourceRouteId)
+    const matchingRouteLegs = exactSourceMatches.length ? exactSourceMatches : endpointMatches
     const exactLeg = matchingRouteLegs.find((item) => {
       const identity = sourceRouteIdentity(item.legacySource)
       return identity?.sourceRouteIndex === reference.sourceRouteIndex
