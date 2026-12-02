@@ -255,6 +255,10 @@ a { color: inherit; }
 .scenario-context span, .scenario-context small { color: var(--soft-text); }
 .diff-row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: var(--ft-type-caption); }
 .diff-row strong { font-weight: 600; }
+.diff-row span { display: grid; gap: 2px; min-width: 0; }
+.diff-row span small { color: var(--soft-text); font-size: var(--ft-type-micro); }
+.diff-more-routes { margin-top: 7px; }
+.diff-more-routes summary { min-height: 36px; display: flex; align-items: center; color: var(--soft-text); cursor: pointer; font-size: var(--ft-type-caption); }
 .timeline-toolbar { display: flex; align-items: center; gap: 6px; margin: 3px 0 7px; }
 .search-field { min-width: 0; height: 31px; flex: 1; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--soft-text); background: var(--panel); }
 .search-field input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--foreground); font-size: var(--ft-type-control); }

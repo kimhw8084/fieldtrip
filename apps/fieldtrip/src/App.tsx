@@ -189,6 +189,16 @@ function activityChangeSummary(before: Activity, after: Activity, locale: Locale
   return changes.join(" · ") || (locale === "ko" ? "세부 정보 변경" : "Details updated")
 }
 
+function routeChangeSummary(before: RouteLeg, after: RouteLeg, locale: Locale) {
+  const hadGeometry = before.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1))
+  const hasGeometry = after.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1))
+  if (after.reconnectRequired) return locale === "ko" ? "새 연결 경로 확인 필요" : "New connection needs routing"
+  if (!hadGeometry && hasGeometry) return locale === "ko" ? "경로 형상 추가" : "Route geometry added"
+  if (hadGeometry && !hasGeometry) return locale === "ko" ? "경로 형상 제거" : "Route geometry removed"
+  if (before.segments.length !== after.segments.length) return locale === "ko" ? "구간 구성 변경" : "Segments changed"
+  return locale === "ko" ? "경로 변경" : "Route updated"
+}
+
 function tileCoordinate(longitude: number, latitude: number, zoom: number): [number, number] {
   const scale = 2 ** zoom
   const x = Math.max(0, Math.min(scale - 1, Math.floor(((longitude + 180) / 360) * scale)))
@@ -338,7 +348,29 @@ export default function App() {
     unknown: schedule.issues.filter((issue) => issue.severity === "unknown").length,
     warning: schedule.issues.filter((issue) => issue.severity === "warning").length,
   }
-  const diff = activeTrip && scenario ? diffFromBaseline(activeTrip, scenario) : { added: [], removed: [], changed: [] }
+  const diff = activeTrip && scenario ? diffFromBaseline(activeTrip, scenario) : { added: [], removed: [], changed: [], routes: { added: [], removed: [], changed: [] } }
+  const stopChangeCount = diff.added.length + diff.removed.length + diff.changed.length
+  const routeChangeRows = [
+    ...diff.routes.changed.map(({ baseline, current }) => ({
+      key: `changed:${current.dayId}:${current.leg.id}`,
+      day: current.dayLabel,
+      label: current.leg.label,
+      summary: routeChangeSummary(baseline.leg, current.leg, activeTrip?.locale ?? "en"),
+    })),
+    ...diff.routes.added.map((route) => ({
+      key: `added:${route.dayId}:${route.leg.id}`,
+      day: route.dayLabel,
+      label: route.leg.label,
+      summary: route.leg.reconnectRequired ? (activeTrip?.locale === "ko" ? "새 연결 경로 확인 필요" : "New connection needs routing") : (activeTrip?.locale === "ko" ? "경로 추가" : "Route added"),
+    })),
+    ...diff.routes.removed.map((route) => ({
+      key: `removed:${route.dayId}:${route.leg.id}`,
+      day: route.dayLabel,
+      label: route.leg.label,
+      summary: activeTrip?.locale === "ko" ? "경로 제거" : "Route removed",
+    })),
+  ]
+  const routeChangeCount = routeChangeRows.length
   const visibleActivities = selectedDay?.activities.filter((activity) => !search || `${activity.title} ${activity.reason} ${activity.notes}`.toLowerCase().includes(search.toLowerCase())) ?? []
   const dropCandidates = selectedDay ? dropFirstActivities(selectedDay) : []
   const nextActivity = selectedDay?.activities.find((activity) => activity.status === "planned") ?? null
@@ -1762,7 +1794,10 @@ export default function App() {
             </>}
             {diffOpen && <section className="diff-panel" aria-label={t("reviewChanges")}>
               <div className="section-head"><h3>{t("reviewChanges")}</h3><button className="text-button" onClick={() => setDiffOpen(false)}>{t("close")}</button></div>
-              <p>{scenario.immutable ? t("baseline") : `${scenario.name} · ${scenario.edits.length} ${activeTrip.locale === "ko" ? "변경" : "edits"}`}</p>
+              <p>{scenario.immutable ? t("baseline") : `${scenario.name} · ${[
+                stopChangeCount > 0 ? (activeTrip.locale === "ko" ? `일정 ${stopChangeCount}개` : `${stopChangeCount} stop changes`) : "",
+                routeChangeCount > 0 ? (activeTrip.locale === "ko" ? `경로 ${routeChangeCount}개` : `${routeChangeCount} route changes`) : "",
+              ].filter(Boolean).join(" · ") || (activeTrip.locale === "ko" ? "기준 일정과 동일" : "No changes from baseline")}`}</p>
               {scenario.conditionalPlanId && activeTrip.conditionalPlans?.find((item) => item.id === scenario.conditionalPlanId) && <div className="scenario-context">
                 {(() => {
                   const conditional = activeTrip.conditionalPlans!.find((item) => item.id === scenario.conditionalPlanId)!
@@ -1773,7 +1808,11 @@ export default function App() {
                 {diff.changed.slice(0, 4).map(({ baseline, current }) => <div className="diff-row" key={baseline.id}><span>{activityName(baseline, activeTrip.locale)}</span><strong>{activityChangeSummary(baseline, current, activeTrip.locale)}</strong></div>)}
                 {diff.added.map((activity) => <div className="diff-row" key={activity.id}><span>{activityName(activity, activeTrip.locale)}</span><strong>Added</strong></div>)}
                 {diff.removed.map((activity) => <div className="diff-row" key={activity.id}><span>{activityName(activity, activeTrip.locale)}</span><strong>Removed</strong></div>)}
-                {!diff.changed.length && !diff.added.length && !diff.removed.length && <small>{activeTrip.locale === "ko" ? "기준 일정과 차이가 없습니다." : "No changes from the baseline."}</small>}
+                {routeChangeRows.slice(0, 4).map((route) => <div className="diff-row" key={route.key}><span><small>{route.day}</small>{route.label}</span><strong>{route.summary}</strong></div>)}
+                {routeChangeRows.length > 4 && <details className="diff-more-routes"><summary>{activeTrip.locale === "ko" ? `경로 변경 ${routeChangeRows.length - 4}개 더 보기` : `Show ${routeChangeRows.length - 4} more route changes`}</summary>
+                  {routeChangeRows.slice(4).map((route) => <div className="diff-row" key={route.key}><span><small>{route.day}</small>{route.label}</span><strong>{route.summary}</strong></div>)}
+                </details>}
+                {!stopChangeCount && !routeChangeCount && <small>{activeTrip.locale === "ko" ? "기준 일정과 차이가 없습니다." : "No changes from the baseline."}</small>}
                 <button className="text-button" onClick={() => { chooseScenario(activeTrip.baseScenarioId); setDiffOpen(false) }}><RotateCcw size={13} /> {t("restoreBaseline")}</button>
               </>}
             </section>}
