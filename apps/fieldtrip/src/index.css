@@ -877,7 +877,7 @@ a { color: inherit; }
   .maplibregl-ctrl-top-right { top: 72px; right: 8px; }
   .maplibregl-ctrl-bottom-right { bottom: calc(var(--map-sheet-clearance, calc(var(--sheet-height, 58dvh) + 58px + env(safe-area-inset-bottom))) + 12px)!important; right: 7px!important; }
   .workspace.has-inspector .plan-pane { display: none; }
-  .inspector { position: absolute; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); z-index: 11; display: flex; height: min(68dvh, calc(100dvh - 72px - env(safe-area-inset-top))); max-height: calc(100dvh - 72px - env(safe-area-inset-top)); border: 1px solid var(--line); border-bottom: 0; border-radius: 13px 13px 0 0; background: var(--panel); box-shadow: 0 -5px 18px rgb(15 16 18 / 14%); }
+  .inspector { position: absolute; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); z-index: 11; display: flex; height: min(54dvh, calc(100dvh - 190px - env(safe-area-inset-top))); max-height: calc(100dvh - 190px - env(safe-area-inset-top)); border: 1px solid var(--line); border-bottom: 0; border-radius: 13px 13px 0 0; background: var(--panel); box-shadow: 0 -5px 18px rgb(15 16 18 / 14%); }
   .inspector-head { min-height: 64px; padding: 12px 14px; }
   .inspector-head h2 { font-size: 16px; }
   .inspector-body { padding: 12px 14px 28px; }
