@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react"
-import { ChevronDown, Download, Flag, FolderPlus, Moon, Plus, Settings2, Sun, Trash2, Upload } from "lucide-react"
+import { Check, ChevronDown, Download, Flag, FolderPlus, Moon, Pencil, Plus, Settings2, Sun, Trash2, Upload, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { HokkaidoExecutionReferencePreview } from "@/components/HokkaidoExecutionReferencePreview"
 import { RouteSourcePreview } from "@/components/RouteSourcePreview"
@@ -102,7 +102,7 @@ function ImportedSourceLibrary({ files, locale }: { files: ImportedSourceFile[];
   </section>
 }
 
-export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
+export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onRenameTrip, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onRenameTrip: (name: string) => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
   useEffect(() => onReady(true), [onReady])
   const t = (key: LabelKey) => label(locale, key)
   const [routeEndpointInput, setRouteEndpointInput] = useState(routeProviderEndpoint)
@@ -111,6 +111,9 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
   const [isImportingLocalRouteReferences, setIsImportingLocalRouteReferences] = useState(false)
   const localRouteReferenceInput = useRef<HTMLInputElement>(null)
   const [backupPassphraseError, setBackupPassphraseError] = useState("")
+  const [isRenamingTrip, setIsRenamingTrip] = useState(false)
+  const [tripNameDraft, setTripNameDraft] = useState(trip.name)
+  const [tripRenameError, setTripRenameError] = useState("")
   const [familySyncEndpoint, setFamilySyncEndpoint] = useState(() => {
     try { return window.localStorage.getItem(familySyncEndpointStorageKey) ?? "" }
     catch { return "" }
@@ -132,6 +135,18 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
     setBackupPassphraseError("")
     onExportEncrypted(passphrase)
     event.currentTarget.reset()
+  }
+  const submitTripRename = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const name = tripNameDraft.trim()
+    if (!name || name.length > 240) {
+      setTripRenameError(locale === "ko" ? "여행 이름은 1~240자여야 합니다." : "Use a trip name between 1 and 240 characters.")
+      return
+    }
+    onRenameTrip(name)
+    setTripNameDraft(name)
+    setTripRenameError("")
+    setIsRenamingTrip(false)
   }
   const submitFamilySync = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -233,7 +248,9 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
         <span className="evidence-pill">{locale === "ko" ? "오프라인 일정 · 지역 지도 팩 없음" : "Offline itinerary · no regional map pack"}</span>
       </>}
     </section>
-    <section className="tool-section"><h3>{locale === "ko" ? "현재 여행" : "Current trip"}</h3><p>{trip.name} · {trip.timezone}</p><p>{trip.legacySource || trip.sourceBundles?.length ? locale === "ko" ? `가져온 원본 파일 · ${(trip.legacySource?.files.length ?? 0) + (trip.sourceBundles ?? []).reduce((total, bundle) => total + bundle.files.length, 0)}` : `Imported source files · ${(trip.legacySource?.files.length ?? 0) + (trip.sourceBundles ?? []).reduce((total, bundle) => total + bundle.files.length, 0)}` : locale === "ko" ? "개인 여행" : "Personal trip"}</p>
+    <section className="tool-section"><h3>{locale === "ko" ? "현재 여행" : "Current trip"}</h3><div className="current-trip-heading"><p><strong>{trip.name}</strong><span> · {trip.timezone}</span></p><Button type="button" size="sm" variant="ghost" aria-label={locale === "ko" ? "여행 이름 바꾸기" : "Rename trip"} title={locale === "ko" ? "여행 이름 바꾸기" : "Rename trip"} onClick={() => { setTripNameDraft(trip.name); setTripRenameError(""); setIsRenamingTrip((value) => !value) }}><Pencil size={14} aria-hidden="true" /></Button></div>
+      {isRenamingTrip && <form className="trip-rename-form" aria-label={locale === "ko" ? "여행 이름 바꾸기" : "Rename trip"} onSubmit={submitTripRename}><label className="visually-hidden" htmlFor="trip-name-draft">{locale === "ko" ? "여행 이름" : "Trip name"}</label><input id="trip-name-draft" name="tripName" value={tripNameDraft} onChange={(event) => { setTripNameDraft(event.target.value); setTripRenameError("") }} maxLength={240} autoFocus required />{tripRenameError && <p className="form-error" role="alert">{tripRenameError}</p>}<div className="tool-actions"><Button type="button" size="sm" variant="outline" onClick={() => { setTripNameDraft(trip.name); setTripRenameError(""); setIsRenamingTrip(false) }}><X size={14} aria-hidden="true" /> {locale === "ko" ? "취소" : "Cancel"}</Button><Button type="submit" size="sm"><Check size={14} aria-hidden="true" /> {locale === "ko" ? "저장" : "Save name"}</Button></div></form>}
+      <p>{trip.legacySource || trip.sourceBundles?.length ? locale === "ko" ? `가져온 원본 파일 · ${(trip.legacySource?.files.length ?? 0) + (trip.sourceBundles ?? []).reduce((total, bundle) => total + bundle.files.length, 0)}` : `Imported source files · ${(trip.legacySource?.files.length ?? 0) + (trip.sourceBundles ?? []).reduce((total, bundle) => total + bundle.files.length, 0)}` : locale === "ko" ? "개인 여행" : "Personal trip"}</p>
       <Button className="reference-attach-button" variant="outline" onClick={onAddSourceFile}><FolderPlus size={14} /> {locale === "ko" ? "원본 파일 추가" : "Add source file"}</Button>
       <p className="form-note">{locale === "ko" ? "PDF 또는 지원되는 조사 ZIP을 이 기기에 저장합니다. 첨부 파일은 일정, 장소, 지도 점, 예약을 변경하지 않습니다." : "Stores a PDF or supported research ZIP on this device. Source files do not change activities, places, map points, or bookings."}</p>
     </section>

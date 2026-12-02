@@ -20,6 +20,26 @@ test("fresh install opens a blank local trip", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Add first stop" })).toBeVisible()
 })
 
+test("the current trip can be renamed and the name survives reload", async ({ page }, testInfo) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await activate(page, page.getByRole("button", { name: "Rename trip" }))
+  const nameField = page.getByRole("textbox", { name: "Trip name" })
+  await nameField.fill("  Sample family weekend · test fixture  ")
+  await activate(page, page.getByRole("button", { name: "Save name" }))
+  await expect(page.locator(".current-trip-heading strong")).toHaveText("Sample family weekend · test fixture")
+  await page.reload()
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await expect(page.locator(".current-trip-heading strong")).toHaveText("Sample family weekend · test fixture")
+  if ((page.viewportSize()?.width ?? 1440) <= 720) {
+    await expect(page.locator(".time-scrubber")).toBeHidden()
+    await expect(page.locator(".map-top-controls")).toBeHidden()
+    await expect(page.locator(".map-route-tray")).toBeHidden()
+  }
+  await page.screenshot({ path: testInfo.outputPath("renamed-trip-panel.png"), fullPage: true })
+})
+
 test("synthetic itinerary supports Today directions and an accessible inspection", async ({ page }) => {
   await page.goto("/")
   await seedPortlandFamilyTrip(page)

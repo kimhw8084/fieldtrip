@@ -547,6 +547,11 @@ a { color: inherit; }
 .cost-list strong { font-variant-numeric: tabular-nums; }
 .form-note { margin: 7px 0; color: var(--soft-text); font-size: var(--ft-type-caption)!important; }
 .tool-section { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.current-trip-heading { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.current-trip-heading p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.current-trip-heading strong { color: var(--foreground); font-weight: 620; }
+.trip-rename-form { display: grid; gap: 8px; margin: 8px 0 10px; }
+.trip-rename-form .tool-actions { justify-content: flex-end; }
 .tool-section[data-testid="offline-map-section"] { scroll-margin-top: 12px; }
 .tool-section p { margin: 6px 0; color: var(--soft-text); font-size: var(--ft-type-caption); overflow-wrap: anywhere; }
 .map-pack-warning { display: grid; gap: 5px; margin: 8px 0 10px; padding: 10px; border: 1px solid var(--line); border-left: 3px solid var(--foreground); background: var(--panel-muted); }
@@ -753,6 +758,8 @@ a { color: inherit; }
   .app-shell[data-section="bookings"] .plan-pane { height: min(var(--sheet-height, 44dvh), calc(100dvh - 51px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); bottom: calc(58px + env(safe-area-inset-bottom)); border-radius: 13px 13px 0 0; }
   .app-shell[data-section="bookings"] .map-top-controls, .app-shell[data-section="bookings"] .map-provider-note, .app-shell[data-section="bookings"] .map-route-tray, .app-shell[data-section="bookings"] .time-scrubber { display: none; }
   .app-shell[data-section="bookings"] .map-focus-button, .app-shell[data-section="bookings"] .map-status, .app-shell[data-section="bookings"] .maplibregl-ctrl { display: none!important; }
+  .app-shell[data-section="more"] .map-top-controls, .app-shell[data-section="more"] .map-provider-note, .app-shell[data-section="more"] .map-route-tray, .app-shell[data-section="more"] .time-scrubber { display: none; }
+  .app-shell[data-section="more"] .map-focus-button, .app-shell[data-section="more"] .map-status, .app-shell[data-section="more"] .maplibregl-ctrl { display: none!important; }
   .sheet-grip { height: 24px; flex: 0 0 24px; display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
   .sheet-grip span { width: 34px; height: 3px; border-radius: 2px; background: var(--soft-text); opacity: 0.48; }
   .plan-heading { padding: 4px 14px 9px; }
