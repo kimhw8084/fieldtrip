@@ -109,7 +109,12 @@ describe("local route reference imports", () => {
     expect(result.added).toBe(1)
     expect(result.scenario.edits).toHaveLength(1)
     expect(result.scenario.edits[0].before).toMatchObject({ geometryEndpointSnapMeters: null })
-    expect(result.scenario.edits[0].after).toMatchObject({ endpointSnapMeters: { from: 18, to: 24 } })
+    expect(result.scenario.edits[0].after).toMatchObject({
+      sourceRouteId: "route-four",
+      sourceRouteIndex: 4,
+      endpointSnapMeters: { from: 18, to: 24 },
+      endpointSources: reference.endpointSources,
+    })
     expect(scenario).toEqual(before)
     expect(saved).toMatchObject({
       departure: "09:12",

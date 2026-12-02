@@ -141,6 +141,8 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       before,
       after: {
         geometryQuality: "reference",
+        sourceRouteId: reference.sourceRouteId,
+        sourceRouteIndex: reference.sourceRouteIndex,
         geometrySourceUrl: bundle.source.url,
         dataUrl: bundle.source.dataUrl,
         geometrySourceName: bundle.source.name,
@@ -155,6 +157,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
         profile: bundle.source.profile,
         osmReplicationTimestamp: bundle.source.osmReplicationTimestamp,
         endpointSnapMeters: reference.endpointSnapMeters,
+        endpointSources: reference.endpointSources,
       },
       at: appliedAt,
       reason: isRefresh
