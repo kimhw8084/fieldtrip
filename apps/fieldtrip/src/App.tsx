@@ -25,7 +25,7 @@ import { addTrip, loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, Offline
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestValhallaRouteReference, valhallaRouteUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
-import { MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
+import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import { MlitRailDayReview } from "@/components/MlitRailDayReview"
 import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weatherCondition, weatherUnavailableCopy, weatherUnavailableReason, type WeatherLookup } from "@/domain/weather"
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
@@ -1101,12 +1101,10 @@ export default function App() {
     if ((mode === "rail" && !["11", "12"].includes(candidate.category)) || (mode === "metro" && candidate.category !== "16")) return false
 
     const checkedAt = new Date().toISOString()
-    const referenceId = `mlit-rail-reference:${targetId}`
     const pathEvidenceId = `mlit-rail-path:${id()}`
     const licenseEvidenceId = `mlit-rail-license:${id()}`
     const sourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
     const evidenceNote = `${candidate.note} Source archive SHA-256: ${candidate.archiveSha256}. ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`
-    const displayNote = `${candidate.note} ${candidate.attribution} CC BY 4.0.`
     const pathEvidence: Evidence = {
       id: pathEvidenceId, field: "transport_geometry", sourceUrl: candidate.sourceUrl, sourceName,
       observedAt: checkedAt, validUntil: null, status: "unverified", note: evidenceNote,
@@ -1116,39 +1114,38 @@ export default function App() {
       observedAt: checkedAt, validUntil: null, status: "unverified",
       note: `Public railway infrastructure geometry selected for a region and matched locally by exact station name, line and operator. ${candidate.attribution} Source archive SHA-256: ${candidate.archiveSha256}.`,
     }
-    const previousGeometryQuality = routeLeg?.geometryQuality ?? activity?.transport?.geometryQuality ?? "unknown"
-    const existing = activity?.segments?.find((item) => [referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)) ?? routeLeg?.segments[0]
-    const reference: Segment = {
-      id: referenceId, kind: "ride", mode,
-      fromPlaceId: originPlaceId, toPlaceId: destinationPlaceId,
-      departure: existing?.departure ?? null, arrival: existing?.arrival ?? null,
-      durationMinutes: existing?.durationMinutes ?? null,
-      durationStatus: existing?.durationStatus ?? "unknown",
-      distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference",
-      boardAt: candidate.originName, exitAt: candidate.destinationName,
-      operatorPolicy: null, sourceUrl: candidate.sourceUrl, sourceName,
-      note: displayNote,
+    const activitySegments = activity?.segments ?? []
+    const referenceId = `mlit-rail-reference:${targetId}`
+    const existingActivitySegment = activitySegments.find((item) => item.id === referenceId)
+      ?? activitySegments.find((item) => item.id === `gtfs-route-reference:${targetId}` || item.id === `valhalla-route:${targetId}`)
+      ?? activitySegments.find((item) => item.kind === "ride" && item.mode === mode && item.fromPlaceId === originPlaceId && item.toPlaceId === destinationPlaceId)
+      ?? (activitySegments.length === 1 && activitySegments[0].kind === "ride" && activitySegments[0].mode === mode ? activitySegments[0] : undefined)
+    const existing = existingActivitySegment ?? routeLeg?.segments[0]
+    if (existing?.geometryQuality === "verified") {
+      announce(activeTrip.locale === "ko" ? "검증된 경로를 유지했습니다. 더 낮은 신뢰도의 선로 참조로 바꾸지 않았습니다." : "Kept the verified route. A lower-confidence corridor reference cannot replace it.")
+      return false
     }
+    const previousGeometryQuality = existing?.geometryQuality ?? routeLeg?.geometryQuality ?? activity?.transport?.geometryQuality ?? "unknown"
+    const reference: Segment = attachMlitRailCorridorReference(existing, {
+      id: referenceId, fromPlaceId: originPlaceId, toPlaceId: destinationPlaceId, mode,
+    }, candidate)
+    reference.note = `${reference.note} ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`.slice(0, 2400)
 
     if (activity?.transport) {
-      activity.segments = [...(activity.segments ?? []).filter((item) => ![referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)), reference]
-      activity.transport.geometryQuality = "reference"
-      activity.transport.sourceUrl = candidate.sourceUrl
-      activity.transport.sourceName = sourceName
-      activity.transport.boardAt = candidate.originName
-      activity.transport.exitAt = candidate.destinationName
+      activity.segments = existingActivitySegment
+        ? activitySegments.map((item) => item.id === existingActivitySegment.id ? reference : item)
+        : [...activitySegments, reference]
       activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId])]
     } else if (routeLeg) {
-      routeLeg.segments = [reference]
+      routeLeg.segments = routeLeg.segments.map((item) => item.id === existing?.id ? reference : item)
       routeLeg.geometryQuality = "reference"
-      routeLeg.reconnectRequired = false
     } else return false
 
     trip.evidence.push(pathEvidence, licenseEvidence)
     working.edits.push({
       id: id(), action: "evidence", activityId: targetId,
-      before: { geometryQuality: previousGeometryQuality, sourceUrl: existing?.sourceUrl ?? null },
-      after: { geometryQuality: "reference", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
+      before: { geometryQuality: previousGeometryQuality, sourceUrl: existing?.sourceUrl ?? null, sourceName: existing?.sourceName ?? null, distanceKm: existing?.distanceKm ?? null, departure: existing?.departure ?? null, arrival: existing?.arrival ?? null },
+      after: { geometryQuality: "reference", geometrySourceUrl: candidate.sourceUrl, routeName: candidate.routeName, geometryDistanceKm: candidate.distanceKm, journeyDistance: existing?.distanceKm ?? null, releaseThrough: candidate.releaseThrough, duration: existing?.durationMinutes ?? "unknown", liveStatus: "unknown" },
       at: checkedAt, reason: "Added a locally matched official rail infrastructure corridor reference.",
     })
     commit(next)

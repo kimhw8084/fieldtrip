@@ -1,4 +1,4 @@
-import type { Activity, DayPlan, Place, RouteLeg, TransportMode } from "./model"
+import type { Activity, DayPlan, Place, RouteLeg, Segment, TransportMode } from "./model"
 
 export const MLIT_RAIL_SOURCE_URL = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html"
 export const MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html"
@@ -63,6 +63,45 @@ export interface MlitRailRouteCandidate {
   releaseThrough: string
   archiveSha256: string
   note: string
+}
+
+export function attachMlitRailCorridorReference(
+  existing: Segment | undefined,
+  endpoints: { id: string; fromPlaceId: string; toPlaceId: string; mode: TransportMode },
+  candidate: MlitRailRouteCandidate,
+): Segment {
+  const sourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
+  const mlitNote = `Official rail corridor reference: ${candidate.routeName} · ${candidate.operatorName}. Service, trip-specific station alignment, journey distance, schedule, duration and live status remain unverified.`
+  const note = existing?.note.trim()
+    ? `${existing.note.trim()} ${mlitNote}`.slice(0, 2400)
+    : `${candidate.note} ${mlitNote}`.slice(0, 2400)
+  return {
+    id: existing?.id ?? endpoints.id,
+    kind: "ride",
+    mode: endpoints.mode,
+    fromPlaceId: endpoints.fromPlaceId,
+    toPlaceId: endpoints.toPlaceId,
+    departure: existing?.departure ?? null,
+    arrival: existing?.arrival ?? null,
+    durationMinutes: existing?.durationMinutes ?? null,
+    durationStatus: existing?.durationStatus ?? "unknown",
+    distanceKm: existing?.distanceKm ?? null,
+    geometry: candidate.geometry,
+    geometryQuality: "reference",
+    geometrySourceUrl: candidate.sourceUrl,
+    geometrySourceName: sourceName,
+    geometrySourceModel: null,
+    geometrySourceRevision: candidate.releaseThrough,
+    geometryDistanceKm: candidate.distanceKm,
+    geometryDurationMinutes: null,
+    geometryEndpointSnapMeters: null,
+    boardAt: existing?.boardAt ?? candidate.originName,
+    exitAt: existing?.exitAt ?? candidate.destinationName,
+    operatorPolicy: existing?.operatorPolicy ?? null,
+    sourceUrl: existing?.sourceUrl ?? null,
+    sourceName: existing?.sourceName ?? null,
+    note,
+  }
 }
 
 export interface MlitRailDayRouteCandidate {

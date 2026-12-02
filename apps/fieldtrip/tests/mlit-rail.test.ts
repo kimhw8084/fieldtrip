@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
-import type { Activity, Place, RouteLeg } from "../src/domain/model"
+import { attachMlitRailCorridorReference, findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
+import type { Activity, Place, RouteLeg, Segment } from "../src/domain/model"
 
 const fixture: MlitRailNetwork = {
   source: "fixture", sourceUrl: "https://example.org/source", attribution: "Fixture attribution", license: "CC BY 4.0", licenseUrl: "https://example.org/license",
@@ -37,6 +37,29 @@ describe("official MLIT rail corridor matching", () => {
     const north = result.candidates.find((candidate) => candidate.routeName === "North Line")!
     expect(north.geometry[0]).toEqual([141.0, 43.0])
     expect(north.geometry.at(-1)).toEqual([141.02, 43.01])
+  })
+
+  it("adds corridor geometry without overwriting the trip's schedule, distance, stops, policy or provenance", () => {
+    const result = findMlitRailRouteCandidates(fixture, "北駅", "南駅", "rail")
+    if (result.status !== "matched") throw new Error("Expected fixture corridor candidates")
+    const candidate = result.candidates[0]
+    const existing: Segment = {
+      id: "planned-ride", kind: "ride", mode: "rail", fromPlaceId: "north", toPlaceId: "south",
+      departure: "09:12", arrival: "09:38", durationMinutes: 26, durationStatus: "reference", distanceKm: 24.8,
+      geometry: null, geometryQuality: "unknown", boardAt: "Sapporo · platform 7", exitAt: "Otaru · main exit",
+      operatorPolicy: "Stroller folded in rush hour", sourceUrl: "https://example.org/booking", sourceName: "Family reservation",
+      note: "Reserved seats for four.",
+    }
+    const attached = attachMlitRailCorridorReference(existing, { id: "mlit-id", fromPlaceId: "north", toPlaceId: "south", mode: "rail" }, candidate)
+    expect(attached).toMatchObject({
+      id: "planned-ride", departure: "09:12", arrival: "09:38", durationMinutes: 26, durationStatus: "reference", distanceKm: 24.8,
+      boardAt: "Sapporo · platform 7", exitAt: "Otaru · main exit", operatorPolicy: "Stroller folded in rush hour",
+      sourceUrl: "https://example.org/booking", sourceName: "Family reservation", geometryQuality: "reference",
+      geometrySourceUrl: candidate.sourceUrl, geometrySourceRevision: candidate.releaseThrough, geometryDistanceKm: candidate.distanceKm,
+      geometryDurationMinutes: null, geometryEndpointSnapMeters: null,
+    })
+    expect(attached.note).toContain("Reserved seats for four.")
+    expect(attached.note).toContain("Official rail corridor reference")
   })
 
   it("keeps rail, subway and unsupported modes separate", () => {
