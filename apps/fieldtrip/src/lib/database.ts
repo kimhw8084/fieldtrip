@@ -83,9 +83,9 @@ export async function replaceStore(store: AppStore): Promise<void> {
   })
 }
 
-export async function loadUndoHistory(): Promise<AppStore[]> {
-  const entries = await database.undoSnapshots.orderBy("id").reverse().limit(undoHistoryLimit).toArray()
-  return entries.reverse().map((entry) => entry.store)
+export async function loadLatestUndoSnapshot(): Promise<AppStore | null> {
+  const entry = await database.undoSnapshots.orderBy("id").last()
+  return entry?.store ?? null
 }
 
 export async function saveUndoSnapshot(store: AppStore): Promise<void> {
