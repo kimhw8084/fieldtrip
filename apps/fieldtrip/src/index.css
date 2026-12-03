@@ -758,6 +758,8 @@ a { color: inherit; }
   .app-shell[data-section="bookings"] .plan-pane { height: min(var(--sheet-height, 44dvh), calc(100dvh - 51px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); bottom: calc(58px + env(safe-area-inset-bottom)); border-radius: 13px 13px 0 0; }
   .app-shell[data-section="bookings"] .map-top-controls, .app-shell[data-section="bookings"] .map-provider-note, .app-shell[data-section="bookings"] .map-route-tray, .app-shell[data-section="bookings"] .time-scrubber { display: none; }
   .app-shell[data-section="bookings"] .map-focus-button, .app-shell[data-section="bookings"] .map-status, .app-shell[data-section="bookings"] .maplibregl-ctrl { display: none!important; }
+  .app-shell[data-section="today"] .map-top-controls, .app-shell[data-section="today"] .map-provider-note, .app-shell[data-section="today"] .map-route-tray, .app-shell[data-section="today"] .time-scrubber { display: none; }
+  .app-shell[data-section="today"] .map-focus-button, .app-shell[data-section="today"] .map-status, .app-shell[data-section="today"] .maplibregl-ctrl { display: none!important; }
   .app-shell[data-section="more"] .map-top-controls, .app-shell[data-section="more"] .map-provider-note, .app-shell[data-section="more"] .map-route-tray, .app-shell[data-section="more"] .time-scrubber { display: none; }
   .app-shell[data-section="more"] .map-focus-button, .app-shell[data-section="more"] .map-status, .app-shell[data-section="more"] .maplibregl-ctrl { display: none!important; }
   .sheet-grip { height: 24px; flex: 0 0 24px; display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }

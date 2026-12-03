@@ -402,6 +402,11 @@ export default function App() {
 
   const navigateToSection = (nextSection: Section) => {
     setToast("")
+    if (nextSection === "today" || nextSection === "bookings" || nextSection === "more") {
+      setSelectedActivityId(null)
+      setSelectedLegId(null)
+      setInspectorOpen(false)
+    }
     setSection(nextSection)
   }
 

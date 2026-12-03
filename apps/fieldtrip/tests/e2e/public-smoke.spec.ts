@@ -102,6 +102,46 @@ test("synthetic itinerary supports Today directions and an accessible inspection
   }
 })
 
+test("mobile Today takes over cleanly from an open place inspector", async ({ page }, testInfo) => {
+  test.skip((page.viewportSize()?.width ?? 1440) > 720, "Mobile map sheet behavior only.")
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await activate(page, page.getByText("Example stop 1A", { exact: true }))
+  await expect(page.locator(".inspector")).toBeVisible()
+
+  await activate(page, page.getByRole("button", { name: "Today" }))
+  await expect(page.locator(".inspector")).toBeHidden()
+  await expect(page.locator(".today-panel")).toBeVisible()
+  await expect.poll(() => page.locator(".plan-pane").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThan(600)
+  await expect(page.locator(".map-route-tray")).toBeHidden()
+  await expect(page.locator(".time-scrubber")).toBeHidden()
+  await expect(page.locator(".today-actions")).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("mobile-today-from-open-inspector.png"), fullPage: false })
+
+  await activate(page, page.locator(".today-actions").getByRole("button", { name: "+15 min" }))
+  await expect(page.locator(".toast-message")).toContainText("Delay added.")
+  const delayState = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const active = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    const activity = ((active.days as Array<Record<string, unknown>>)[0].activities as Array<Record<string, unknown>>)[0]
+    const baselineActivity = ((baseline.days as Array<Record<string, unknown>>)[0].activities as Array<Record<string, unknown>>)[0]
+    return { activeName: active.name, delayMinutes: activity.delayMinutes, baselineDelayMinutes: baselineActivity.delayMinutes }
+  })
+  expect(delayState).toEqual({ activeName: "Working plan", delayMinutes: 15, baselineDelayMinutes: 0 })
+})
+
 test("synthetic map preserves every disconnected journey segment and its evidence", async ({ page }, testInfo) => {
   await page.goto("/")
   await seedPortlandFamilyTrip(page)
