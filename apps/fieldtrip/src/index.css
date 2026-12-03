@@ -721,12 +721,12 @@ a { color: inherit; }
 .fatal-state p { max-width: 420px; color: var(--soft-text); }
 .plain-button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
 
-@media (max-width: 1020px) and (min-width: 721px) {
+@media (max-width: 1120px) and (min-width: 721px) {
   .workspace, .workspace.has-inspector { grid-template-columns: minmax(288px, 326px) minmax(0, 1fr); }
   .workspace.has-inspector { grid-template-columns: minmax(0, 1fr); }
   .workspace.has-inspector .plan-pane { display: none; }
   .workspace.has-inspector .map-region { grid-column: 1; }
-  .inspector { position: absolute; top: 8px; right: 8px; bottom: auto; width: min(360px, 44vw); height: fit-content; max-height: calc(100% - 16px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px rgb(0 0 0 / 11%); }
+  .inspector { position: absolute; top: 48px; right: 8px; bottom: auto; width: min(360px, 44vw); height: fit-content; max-height: calc(100% - 56px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px rgb(0 0 0 / 11%); }
 }
 
 @media (max-width: 720px) {

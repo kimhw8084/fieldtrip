@@ -177,6 +177,41 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("출발지와 경로 시작점 18 m · 도착지와 경로 끝점 24 m")
 })
 
+test("tablet route inspection keeps a map-first canvas at 1024px", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+
+  const route = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
+  await activate(page, route)
+  const inspector = page.getByRole("complementary", { name: "Selected" })
+  await expect(inspector).toBeVisible()
+
+  const layout = await page.evaluate(() => {
+    const workspace = document.querySelector(".workspace")?.getBoundingClientRect()
+    const map = document.querySelector(".map-region")?.getBoundingClientRect()
+    const inspector = document.querySelector(".inspector")?.getBoundingClientRect()
+    const planPane = document.querySelector(".plan-pane")
+    return {
+      workspaceWidth: workspace?.width ?? 0,
+      mapWidth: map?.width ?? 0,
+      planPaneDisplay: planPane ? getComputedStyle(planPane).display : "missing",
+      inspectorTop: inspector?.top ?? 0,
+      mapTop: map?.top ?? 0,
+      inspectorRight: inspector?.right ?? 0,
+    }
+  })
+
+  expect(layout.planPaneDisplay).toBe("none")
+  expect(layout.mapWidth).toBeGreaterThan(900)
+  expect(layout.mapWidth).toBeGreaterThanOrEqual(layout.workspaceWidth - 1)
+  expect(layout.inspectorTop).toBeGreaterThanOrEqual(layout.mapTop + 40)
+  expect(layout.inspectorRight).toBeLessThanOrEqual(1024)
+  if (testInfo.project.name === "chromium") {
+    await page.screenshot({ path: testInfo.outputPath("tablet-inspector-layout.png") })
+  }
+})
+
 test("a shape-less local GTFS feed can add a static timetable to a route without drawing geometry", async ({ page }, testInfo) => {
   const mobile = testInfo.project.name === "mobile-webkit"
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
