@@ -1519,6 +1519,21 @@ export default function App() {
     }
   }
 
+  const installImportedStore = async (next: AppStore, successMessage: string) => {
+    if (!store) throw new Error("The local trip library is still loading.")
+    await replaceStore(next)
+    pushUndoState(store)
+    setStore(next)
+    const active = next.trips.find((trip) => trip.id === next.activeTripId)
+    setSelectedDayId(active?.scenarios.find((item) => item.id === active.activeScenarioId)?.days[0]?.id ?? null)
+    setSelectedActivityId(null)
+    setSelectedLegId(null)
+    setMapAllDates(false)
+    navigateToSection("plan")
+    setSheet("expanded")
+    announce(successMessage)
+  }
+
   const importBackup = async (file?: File) => {
     if (!file || !store) return
     const encryptedFile = /\.(?:fieldtrip\.enc\.json|ftbackup)$/i.test(file.name)
@@ -1560,17 +1575,7 @@ export default function App() {
       const valid = appStoreSchema.safeParse(next)
       if (!valid.success) { announce(`Import rejected: ${valid.error.issues[0]?.message ?? "schema validation failed"}. Existing trips were kept.`); return }
       next = valid.data
-      await replaceStore(next)
-      pushUndoState(store)
-      setStore(next)
-      const active = next.trips.find((trip) => trip.id === next.activeTripId)
-      setSelectedDayId(active?.scenarios.find((item) => item.id === active.activeScenarioId)?.days[0]?.id ?? null)
-      setSelectedActivityId(null)
-      setSelectedLegId(null)
-      setMapAllDates(false)
-      navigateToSection("plan")
-      setSheet("expanded")
-      announce(packageTrip ? "Trip package imported privately on this device." : "Validated backup imported.")
+      await installImportedStore(next, packageTrip ? "Trip package imported privately on this device." : "Validated backup imported.")
     } catch (error) {
       announce(error instanceof Error ? `Import rejected: ${error.message}` : "Import rejected. Existing trips were kept.")
     }
@@ -1621,12 +1626,10 @@ export default function App() {
       const parsed = JSON.parse(plaintext) as unknown
       const validated = appStoreSchema.safeParse(parsed)
       if (!validated.success) throw new Error(`Decrypted backup failed validation: ${validated.error.issues[0]?.message ?? "schema validation failed"}. Existing trips were kept.`)
-      const decrypted = new File([plaintext], "fieldtrip-decrypted.json", { type: "application/json" })
+      await installImportedStore(validated.data, "Encrypted private backup decrypted and imported on this device.")
       setPendingEncryptedBackup(null)
       setModal(null)
       setModalError("")
-      await importBackup(decrypted)
-      announce("Encrypted private backup decrypted and imported on this device.")
     } catch (error) {
       setModalError(error instanceof Error ? error.message : "Encrypted backup could not be opened.")
     }

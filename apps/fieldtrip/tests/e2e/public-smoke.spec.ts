@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import AxeBuilder from "@axe-core/playwright"
 import { strToU8, zipSync } from "fflate"
-import { seedPortlandFamilyTrip } from "./portland-family-fixture"
+import { encryptPrivateBackup } from "../../src/domain/private-backup"
+import { portlandFamilyTestStore, seedPortlandFamilyTrip } from "./portland-family-fixture"
 
 async function activate(page: Page, locator: Locator) {
   const browser = page.context().browser()?.browserType().name()
@@ -53,6 +54,58 @@ test("the current trip can be renamed and the name survives reload", async ({ pa
     await expect(page.locator(".map-route-tray")).toBeHidden()
   }
   await page.screenshot({ path: testInfo.outputPath("renamed-trip-panel.png"), fullPage: true })
+})
+
+test("encrypted backup imports stores larger than the plain JSON import limit", async ({ page }) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+
+  const backupStore = structuredClone(portlandFamilyTestStore)
+  const trip = backupStore.trips[0]
+  trip.name = "Large encrypted backup · test fixture"
+  trip.sourceBundles = [{
+    id: "synthetic-large-source-bundle",
+    label: "Synthetic oversized source payload",
+    sha256: "0".repeat(64),
+    importedAt: "2026-11-27T12:00:00.000Z",
+    files: [{ file: "synthetic.txt", sha256: "0".repeat(64), payload: "x".repeat(10_050_000) }],
+  }]
+  const plaintext = JSON.stringify(backupStore)
+  expect(Buffer.byteLength(plaintext)).toBeGreaterThan(10_000_000)
+  const passphrase = "synthetic-large-backup-passphrase"
+  const encrypted = await encryptPrivateBackup(plaintext, passphrase)
+  expect(Buffer.byteLength(encrypted)).toBeLessThan(15_000_000)
+
+  await page.locator('input.visually-hidden[type="file"]').first().setInputFiles({
+    name: "large-synthetic.fieldtrip.enc.json",
+    mimeType: "application/vnd.fieldtrip.encrypted+json",
+    buffer: Buffer.from(encrypted),
+  })
+  const form = page.getByTestId("encrypted-backup-import-form")
+  await form.getByLabel("Backup passphrase").fill(passphrase)
+  await form.getByRole("button", { name: "Decrypt & import" }).click()
+
+  await expect(form).toBeHidden()
+  await expect(page.getByRole("heading", { name: "Large encrypted backup · test fixture" })).toBeVisible()
+  await expect(page.locator(".toast-message")).toContainText("Encrypted private backup decrypted and imported")
+  const restoredPayloadLength = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const bundle = (trip.sourceBundles as Array<Record<string, unknown>>)[0]
+    const file = (bundle.files as Array<Record<string, unknown>>)[0]
+    return String(file.payload).length
+  })
+  expect(restoredPayloadLength).toBe(10_050_000)
 })
 
 test("synthetic itinerary supports Today directions and an accessible inspection", async ({ page }) => {
