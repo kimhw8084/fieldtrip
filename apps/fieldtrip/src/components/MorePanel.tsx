@@ -102,7 +102,7 @@ function ImportedSourceLibrary({ files, locale }: { files: ImportedSourceFile[];
   </section>
 }
 
-export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onRenameTrip, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onRenameTrip: (name: string) => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
+export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, familySyncMessage, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onRenameTrip, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; familySyncMessage: string; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onRenameTrip: (name: string) => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
   useEffect(() => onReady(true), [onReady])
   const t = (key: LabelKey) => label(locale, key)
   const [routeEndpointInput, setRouteEndpointInput] = useState(routeProviderEndpoint)
@@ -119,7 +119,6 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
     catch { return "" }
   })
   const [familySyncError, setFamilySyncError] = useState("")
-  const [familySyncMessage, setFamilySyncMessage] = useState("")
   const saveRouteEndpoint = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const error = onSaveRouteProviderEndpoint(routeEndpointInput)
@@ -159,14 +158,12 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
       passphrase: String(values.get("familyPassphrase") ?? ""),
     }
     setFamilySyncError("")
-    setFamilySyncMessage("")
     try {
       const endpoint = validateFamilySyncEndpoint(credentials.endpoint)
       try { window.localStorage.setItem(familySyncEndpointStorageKey, endpoint) }
       catch { throw new Error("This browser could not save the local family file URL. Allow local storage, then retry.") }
       setFamilySyncEndpoint(endpoint)
-      const message = await onFamilySync({ ...credentials, endpoint })
-      setFamilySyncMessage(message)
+      await onFamilySync({ ...credentials, endpoint })
     } catch (error) {
       setFamilySyncError(error instanceof Error ? error.message : "Family sync could not be completed.")
     } finally {

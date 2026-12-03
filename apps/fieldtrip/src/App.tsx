@@ -244,6 +244,7 @@ export default function App() {
   const [morePanelReady, setMorePanelReady] = useState(false)
   const [isInstallingMapPack, setIsInstallingMapPack] = useState(false)
   const [isFamilySyncing, setIsFamilySyncing] = useState(false)
+  const [familySyncMessage, setFamilySyncMessage] = useState("")
   const [search, setSearch] = useState("")
   const [toast, setToast] = useState("")
   const [appUpdateReady, setAppUpdateReady] = useState(false)
@@ -1491,6 +1492,7 @@ export default function App() {
     const current = storeRef.current
     if (!current) throw new Error("The local trip library is still loading.")
     if (isFamilySyncing) throw new Error("A family sync is already in progress.")
+    setFamilySyncMessage("")
     setIsFamilySyncing(true)
     try {
       const endpoint = validateFamilySyncEndpoint(credentials.endpoint)
@@ -1505,6 +1507,7 @@ export default function App() {
         setSelectedLegId(null)
       }
       saveFamilySyncCheckpoint(endpoint, result.checkpoint)
+      setFamilySyncMessage(result.message)
       return result.message
     } finally {
       setIsFamilySyncing(false)
@@ -1977,7 +1980,7 @@ export default function App() {
           </div>
         </> : section === "today" ? <TodayPanel day={selectedDay} activity={nextActivity} directionsHref={nextDirectionsUrl} locale={activeTrip.locale} onSelect={openSelectedActivity} onDone={(activity) => handleActivityStatus(activity, "done")} onDelay={handleDelay} onSkip={(activity) => handleActivityStatus(activity, "skipped")} />
           : section === "bookings" ? <BookingsPanel trip={activeTrip} locale={activeTrip.locale} onAddBooking={() => setModal("booking")} onAddCost={() => setModal("cost")} totals={knownTotals} unknownCount={unknownCostCount} />
-            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel key={activeTrip.id} trip={activeTrip} store={store} locale={activeTrip.locale} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onRenameTrip={(name) => updateTrip((currentTrip) => { currentTrip.name = name })} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
+            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel key={activeTrip.id} trip={activeTrip} store={store} locale={activeTrip.locale} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} familySyncMessage={familySyncMessage} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onRenameTrip={(name) => updateTrip((currentTrip) => { currentTrip.name = name })} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
         {!hasSelection && toast && <div className="toast-message" role="status">{toast}</div>}
       </aside>
 
