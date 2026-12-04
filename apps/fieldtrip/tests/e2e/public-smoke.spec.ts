@@ -729,17 +729,20 @@ test("service-worker upgrade removes the previous shell cache before claiming th
       navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), { once: true })
     })
     const cacheNames = await caches.keys()
-    const currentCache = await caches.open("fieldtrip-shell-v4")
+    const currentCacheName = cacheNames.find((name) => name.startsWith("fieldtrip-shell-") && name !== "fieldtrip-shell-v3")
+    if (!currentCacheName) throw new Error(`Updated shell cache missing: ${cacheNames.join(", ")}`)
+    const currentCache = await caches.open(currentCacheName)
     const currentRequests = await currentCache.keys()
     return {
       cacheNames,
       currentRootCached: currentRequests.some((request) => new URL(request.url).pathname === scope.pathname),
+      currentCacheName,
       currentCachePaths: currentRequests.map((request) => new URL(request.url).pathname),
       oldMarkerRemoved: !cacheNames.includes("fieldtrip-shell-v3"),
       controlled: Boolean(navigator.serviceWorker.controller),
     }
   })
-  expect(upgrade.cacheNames).toContain("fieldtrip-shell-v4")
+  expect(upgrade.currentCacheName).toMatch(/^fieldtrip-shell-[a-f0-9]{16}$/)
   expect(upgrade.cacheNames).not.toContain("fieldtrip-shell-v3")
   expect(upgrade.currentRootCached, JSON.stringify(upgrade.currentCachePaths)).toBe(true)
   expect(upgrade.oldMarkerRemoved).toBe(true)
