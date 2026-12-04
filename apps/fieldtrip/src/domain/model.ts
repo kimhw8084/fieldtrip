@@ -140,6 +140,7 @@ export interface Segment {
   distanceKm: number | null
   geometry: [number, number][] | null
   geometryQuality: GeometryQuality
+  geometryDirection?: "forward" | "unknown"
   geometrySourceUrl?: string | null
   geometrySourceName?: string | null
   geometrySourceModel?: GeometryReferenceModel | null

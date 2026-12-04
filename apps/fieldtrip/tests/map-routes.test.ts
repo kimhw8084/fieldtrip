@@ -31,10 +31,24 @@ describe("segment-level map geometry", () => {
     const features = buildMapRouteFeatures([day], "leg-a", null).features
     expect(features.map((feature) => feature.properties?.segmentId)).toEqual(["ride-a", "transfer", "walk-c"])
     expect(features[0].geometry.coordinates).toEqual(first.geometry)
+    expect(features[0].properties?.directional).toBe(true)
     expect(features[1].geometry.coordinates).toEqual(transfer.geometry)
+    expect(features[1].properties?.directional).toBe(true)
     expect(features[2].properties?.geometryQuality).toBe("schematic")
     expect(features[2].properties?.segmentIndex).toBe(3)
     expect(features[2].properties?.weight).toBe(6)
+  })
+
+  it("keeps an undirected corridor visible without a direction cue", () => {
+    const corridor = { ...transfer, mode: "rail" as const, geometryDirection: "unknown" as const }
+    const corridorDay = { ...day, legs: [{ ...leg, segments: [corridor] }] }
+    const feature = buildMapRouteFeatures([corridorDay], "leg-a", null).features[0]
+    expect(feature.properties?.geometryQuality).toBe("reference")
+    expect(feature.properties?.directional).toBe(false)
+
+    const legacyCorridor = { ...corridor, geometryDirection: undefined, sourceName: "MLIT N02-25" }
+    const legacyDay = { ...day, legs: [{ ...leg, segments: [legacyCorridor] }] }
+    expect(buildMapRouteFeatures([legacyDay], "leg-a", null).features[0].properties?.directional).toBe(false)
   })
 
   it("does not draw unknown, wait, buffer, or invalid geometry as a route", () => {

@@ -23,6 +23,7 @@ export function attachValhallaGeometryReference(
     toPlaceId: segment.toPlaceId ?? endpoints.toPlaceId,
     geometry: result.geometry,
     geometryQuality: "reference",
+    geometryDirection: "forward",
     geometrySourceUrl: result.endpointUrl,
     geometrySourceName: "Valhalla route engine",
     geometrySourceModel: result.model,

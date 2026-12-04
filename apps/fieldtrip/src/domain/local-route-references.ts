@@ -96,11 +96,13 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       geometrySourceUrl: segment.geometrySourceUrl ?? null,
       geometrySourceModel: segment.geometrySourceModel ?? null,
       geometryEndpointSnapMeters: segment.geometryEndpointSnapMeters ?? null,
+      geometryDirection: segment.geometryDirection ?? null,
     }
     const updated: Segment = {
       ...segment,
       geometry: reference.coordinates,
       geometryQuality: "reference",
+      geometryDirection: "forward",
       geometrySourceUrl: bundle.source.url,
       geometrySourceName: bundle.source.name,
       geometrySourceModel: reference.geometryModel,
@@ -117,6 +119,7 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       before,
       after: {
         geometryQuality: "reference",
+        geometryDirection: "forward",
         sourceRouteId: reference.sourceRouteId,
         sourceRouteIndex: reference.sourceRouteIndex,
         geometrySourceUrl: bundle.source.url,

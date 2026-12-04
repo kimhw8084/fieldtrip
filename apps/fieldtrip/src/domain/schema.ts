@@ -53,6 +53,7 @@ const segment = z.object({
   distanceKm: z.number().min(0).max(100000).nullable(),
   geometry: z.array(coordinate).max(100000).nullable(),
   geometryQuality: z.enum(["verified", "reference", "schematic", "unknown"]),
+  geometryDirection: z.enum(["forward", "unknown"]).optional(),
   geometrySourceUrl: z.string().url().max(2048).nullable().optional(),
   geometrySourceName: z.string().max(240).nullable().optional(),
   geometrySourceModel: z.enum(["pedestrian", "auto", "bicycle", "multimodal"]).nullable().optional(),

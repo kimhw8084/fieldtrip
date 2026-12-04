@@ -768,6 +768,7 @@ export default function App() {
         distanceKm: result.distanceKm,
         geometry: result.geometry,
         geometryQuality: "reference",
+        geometryDirection: "forward",
         geometrySourceUrl: result.endpointUrl,
         geometrySourceName: "Valhalla route engine",
         geometrySourceModel: result.model,
@@ -810,8 +811,8 @@ export default function App() {
           id: id(),
           action: "evidence",
           activityId: target.kind === "activity" ? target.activity.id : target.leg.toActivityId,
-          before: target.kind === "segment" ? { geometryQuality: target.segment.geometryQuality, geometrySourceUrl: target.segment.geometrySourceUrl ?? null, geometrySourceModel: target.segment.geometrySourceModel ?? null, geometryEndpointSnapMeters: target.segment.geometryEndpointSnapMeters ?? null } : null,
-          after: { provider: "Valhalla", geometryQuality: "reference", geometrySourceUrl: result.endpointUrl, geometryModel: result.model, geometryEndpointSnapMeters: null, segmentId: target.kind === "segment" ? target.segment.id : null },
+          before: target.kind === "segment" ? { geometryQuality: target.segment.geometryQuality, geometryDirection: target.segment.geometryDirection ?? null, geometrySourceUrl: target.segment.geometrySourceUrl ?? null, geometrySourceModel: target.segment.geometrySourceModel ?? null, geometryEndpointSnapMeters: target.segment.geometryEndpointSnapMeters ?? null } : null,
+          after: { provider: "Valhalla", geometryQuality: "reference", geometryDirection: "forward", geometrySourceUrl: result.endpointUrl, geometryModel: result.model, geometryEndpointSnapMeters: null, segmentId: target.kind === "segment" ? target.segment.id : null },
           at: new Date().toISOString(),
           reason: "Added an explicitly requested route geometry reference.",
         })
@@ -881,7 +882,7 @@ export default function App() {
         arrival: fixedSchedule ? candidate.arrival : null,
         durationMinutes: fixedSchedule ? candidate.durationMinutes : null,
         durationStatus: fixedSchedule && candidate.durationMinutes !== null ? "verified" : "unknown",
-        distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference",
+        distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference", geometryDirection: "forward",
         boardAt: candidate.originPlatform ? `${candidate.originName} · ${candidate.originPlatform}` : candidate.originName,
         exitAt: candidate.destinationPlatform ? `${candidate.destinationName} · ${candidate.destinationPlatform}` : candidate.destinationName,
         operatorPolicy: null, sourceUrl: feedUrl.href, sourceName: feedSourceName,
@@ -959,10 +960,11 @@ export default function App() {
       observedAt: checkedAt, validUntil: null, status: "unverified",
       note: `The person importing this local feed confirmed permission to retain and use it. Attribution: ${source.attribution.trim()}. Feed source: ${feedUrl.href}. SHA-256: ${source.fileSha256}.`,
     })
-    const previous = { geometryQuality: segment.geometryQuality, geometry: segment.geometry, departure: segment.departure, arrival: segment.arrival, durationMinutes: segment.durationMinutes, durationStatus: segment.durationStatus, boardAt: segment.boardAt, exitAt: segment.exitAt, sourceUrl: segment.sourceUrl }
+    const previous = { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometry: segment.geometry, departure: segment.departure, arrival: segment.arrival, durationMinutes: segment.durationMinutes, durationStatus: segment.durationStatus, boardAt: segment.boardAt, exitAt: segment.exitAt, sourceUrl: segment.sourceUrl }
     if (hasGeometry && candidate.geometry) {
       segment.geometry = candidate.geometry
       segment.geometryQuality = "reference"
+      segment.geometryDirection = "forward"
       segment.distanceKm = candidate.distanceKm
       leg.geometryQuality = "reference"
     }
@@ -984,7 +986,7 @@ export default function App() {
     working.edits.push({
       id: id(), action: "evidence", activityId: leg.fromActivityId,
       before: previous,
-      after: { geometryQuality: segment.geometryQuality, geometrySupplied: hasGeometry, departure: segment.departure, arrival: segment.arrival, sourceUrl: feedUrl.href, serviceStatus: sourceStatus, feedHash: source.fileSha256 },
+      after: { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometrySupplied: hasGeometry, departure: segment.departure, arrival: segment.arrival, sourceUrl: feedUrl.href, serviceStatus: sourceStatus, feedHash: source.fileSha256 },
       at: checkedAt, reason: hasGeometry ? "Added a locally matched GTFS route and schedule reference to this connection." : "Added a locally matched GTFS schedule reference; route geometry remains unknown.",
     })
     commit(next)
@@ -1066,7 +1068,7 @@ export default function App() {
       departure: existing?.departure ?? null, arrival: existing?.arrival ?? null,
       durationMinutes: existing?.durationMinutes ?? null,
       durationStatus: existing?.durationStatus ?? "unknown",
-      distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference",
+      distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference", geometryDirection: "unknown",
       boardAt: candidate.originName, exitAt: candidate.destinationName,
       operatorPolicy: null, sourceUrl: candidate.sourceUrl, sourceName,
       note: displayNote,
@@ -1089,8 +1091,8 @@ export default function App() {
     trip.evidence.push(pathEvidence, licenseEvidence)
     working.edits.push({
       id: id(), action: "evidence", activityId: targetId,
-      before: { geometryQuality: previousGeometryQuality, sourceUrl: existing?.sourceUrl ?? null },
-      after: { geometryQuality: "reference", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
+      before: { geometryQuality: previousGeometryQuality, geometryDirection: existing?.geometryDirection ?? null, sourceUrl: existing?.sourceUrl ?? null },
+      after: { geometryQuality: "reference", geometryDirection: "unknown", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
       at: checkedAt, reason: "Added a locally matched official rail infrastructure corridor reference.",
     })
     commit(next)

@@ -15,6 +15,7 @@ export interface MapRouteProperties {
   mode: string
   kind: string
   geometryQuality: Segment["geometryQuality"]
+  directional: boolean
   color: string
   weight: number
   offset: number
@@ -31,6 +32,14 @@ export function mapSegmentCoordinates(segment: Segment): MapCoordinate[] | null 
     || latitude < -90 || latitude > 90,
   )) return null
   return segment.geometry
+}
+
+function geometryHasForwardDirection(segment: Segment): boolean {
+  if (segment.geometryQuality === "verified" || segment.geometryDirection === "forward") return true
+  if (segment.geometryDirection === "unknown") return false
+  const provenance = `${segment.sourceName ?? ""} ${segment.geometrySourceName ?? ""} ${segment.note}`.toLowerCase()
+  // Preserve direction cues on legacy route shapes while suppressing identified infrastructure-only corridors.
+  return !provenance.includes("mlit n02-25") && !provenance.includes("corridor reference only")
 }
 
 export function routeSegmentGeometryLabel(segment: Segment, locale: Locale): string {
@@ -179,6 +188,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             mode: segment.mode,
             kind: segment.kind,
             geometryQuality: segment.geometryQuality,
+            directional: geometryHasForwardDirection(segment),
             color: dayColor,
             weight: leg.id === selectedLegId ? 6 : 3.5,
             offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4,
@@ -204,6 +214,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             mode: segment.mode,
             kind: segment.kind,
             geometryQuality: segment.geometryQuality,
+            directional: geometryHasForwardDirection(segment),
             color: dayColor,
             weight: activity.id === selectedActivityId ? 6 : 3.5,
             offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (activityIndex - (transport.length - 1) / 2) * 1.1,
