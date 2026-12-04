@@ -21,7 +21,7 @@ import { createConditionalScenario, createScenario, diffFromBaseline, moveActivi
 import { appStoreSchema } from "@/domain/schema"
 import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers } from "@/domain/offline-map-limit"
 import type { Activity, ActivityKind, AppStore, CostLine, DayPlan, Evidence, EvidenceStatus, Place, PlaceCoordinateKind, RouteLeg, Scenario, Segment, SegmentKind, TransportMode, Trip, TripPhoto } from "@/domain/model"
-import { addTrip, loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
+import { addTrip, loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestValhallaRouteReference, valhallaRouteUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
@@ -270,7 +270,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    loadStore().then(async (initialStore) => {
+    Promise.all([loadStore(), loadUndoHistory().catch(() => [] as AppStore[])]).then(([initialStore, undoHistory]) => {
+      undoStack.current = undoHistory
       const initialTrip = initialStore.trips.find((trip) => trip.id === initialStore.activeTripId)
       const initialScenario = initialTrip?.scenarios.find((item) => item.id === initialTrip.activeScenarioId)
       const hasActivities = initialScenario?.days.some((day) => day.activities.length > 0) ?? false

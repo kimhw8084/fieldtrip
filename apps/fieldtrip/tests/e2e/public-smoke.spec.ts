@@ -36,6 +36,44 @@ test("fresh install opens a blank local trip", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Add first stop" })).toBeVisible()
 })
 
+test("multiple undo steps survive a reload", async ({ page }) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await activate(page, page.getByRole("button", { name: "Today" }))
+  const delay = page.locator(".today-actions").getByRole("button", { name: "+15 min" })
+  await activate(page, delay)
+  await expect(page.locator(".toast-message")).toContainText("Delay added.")
+  await activate(page, delay)
+  await expect(page.locator(".toast-message")).toContainText("Delay added.")
+
+  await page.reload()
+  const readDelay = () => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const day = (scenario.days as Array<Record<string, unknown>>)[0]
+    return ((day.activities as Array<Record<string, unknown>>)[0].delayMinutes as number)
+  })
+  await expect.poll(readDelay).toBe(30)
+
+  await activate(page, page.getByRole("button", { name: "Undo last change" }))
+  await expect(page.locator(".toast-message")).toContainText("Last change undone.")
+  await expect.poll(readDelay).toBe(15)
+  await activate(page, page.getByRole("button", { name: "Undo last change" }))
+  await expect(page.locator(".toast-message")).toContainText("Last change undone.")
+  await expect.poll(readDelay).toBe(0)
+})
+
 test("the current trip can be renamed and the name survives reload", async ({ page }, testInfo) => {
   await page.goto("/")
   await seedPortlandFamilyTrip(page)
