@@ -121,15 +121,15 @@ export function HokkaidoMealResearch({ files, locale, query }: { files: Research
   return <section className="tool-section hokkaido-meal-research" data-testid="hokkaido-meal-research" aria-label={locale === "ko" ? "홋카이도 식사 조사" : "Hokkaido meal research"}>
     <div className="source-library-heading">
       <h3>{locale === "ko" ? "식사·간식 조사" : "Meals & snacks"}</h3>
-      <span data-testid="hokkaido-research-count">{research.slots.length} {locale === "ko" ? "개 시간대" : "time windows"}{research.sourceSlotCount > research.slots.length ? ` · ${research.sourceSlotCount} ${locale === "ko" ? "개 원본 기록" : "source records"}` : ""} · {research.candidateCount} {locale === "ko" ? "개 후보" : "options"}</span>
+      <span data-testid="hokkaido-research-count">{research.slots.length} {locale === "ko" ? "개 시간대" : "slots"} · {research.candidateCount} {locale === "ko" ? "개 후보" : "options"}</span>
     </div>
     <p className="hokkaido-research-caveat">{locale === "ko"
-      ? `조사 자료 · 출처 연결 ${research.sourceLinkedCandidateCount}/${research.candidateCount}개 · 일정에는 포함되지 않습니다. 방문일 영업시간·좌석·유아 정책·경로·가격은 원문에서 다시 확인하세요.`
-      : `Research source · ${research.sourceLinkedCandidateCount}/${research.candidateCount} options link to sources · not on the itinerary. Recheck visit-date hours, seating, infant policies, routes and prices at the source.`}</p>
+      ? `V16.22 조사 자료 · 출처 연결 ${research.sourceLinkedCandidateCount}/${research.candidateCount}개 · 일정에는 포함되지 않습니다. 방문일 영업시간·좌석·유아 정책·경로·가격은 원문에서 다시 확인하세요.`
+      : `V16.22 research · ${research.sourceLinkedCandidateCount}/${research.candidateCount} options link to sources · not on the itinerary. Recheck visit-date hours, seating, infant policies, routes and prices at the source.`}</p>
     <div className="hokkaido-meal-slots">
       {visibleSlots.map(({ slot, candidates }) => <details className="hokkaido-meal-slot" key={slot.id}>
         <summary>
-          <span className="hokkaido-meal-slot-title"><strong>{slot.label}</strong><small>{formatDate(slot.date, locale)}{slot.time ? ` · ${slot.time}` : ""}{slot.area ? ` · ${slot.area}` : ""}{slot.sourceRecordCount > 1 ? ` · ${slot.sourceRecordCount} ${locale === "ko" ? "개 원본 기록" : "source records"}` : ""}</small></span>
+          <span className="hokkaido-meal-slot-title"><strong>{slot.label}</strong><small>{formatDate(slot.date, locale)}{slot.time ? ` · ${slot.time}` : ""}{slot.area ? ` · ${slot.area}` : ""}</small></span>
           <span className="hokkaido-meal-slot-count">{candidates.length} {locale === "ko" ? "후보" : "options"}</span>
           <ChevronDown size={15} aria-hidden="true" />
         </summary>

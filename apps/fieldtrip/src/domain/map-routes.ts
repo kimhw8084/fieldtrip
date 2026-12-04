@@ -50,7 +50,15 @@ export function routeSegmentSummary(segment: Segment, locale: Locale): string {
   const status = routeSegmentGeometryLabel(segment, locale)
   const duration = segment.durationMinutes === null
     ? locale === "ko" ? "시간 미확인" : "duration unknown"
-    : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " estimate") : ""}`
+    : `${Math.round(segment.durationMinutes)} min${({
+      verified: "",
+      planned: locale === "ko" ? " 계획" : " planned",
+      estimate: locale === "ko" ? " 추정" : " estimate",
+      unverified: locale === "ko" ? " 미검증" : " unverified",
+      stale: locale === "ko" ? " 오래됨" : " stale",
+      conflict: locale === "ko" ? " 충돌" : " conflict",
+      unknown: locale === "ko" ? " 근거 상태 미확인" : " status unknown",
+    } as const)[segment.durationStatus]}`
   const time = segment.departure || segment.arrival ? `${segment.departure ?? "—"} → ${segment.arrival ?? "—"}` : ""
   return [mode, kind, status, time, duration].filter(Boolean).join(" · ")
 }

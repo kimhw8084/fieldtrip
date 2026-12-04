@@ -102,13 +102,13 @@ describe("encrypted family sync", () => {
     await syncAndRemember(base)
 
     const local = structuredClone(base)
-    local.trips[0].name = "Family trip, edited on phone"
+    local.trips[0].name = "Phone Trip, edited on phone"
     const remote = structuredClone(base)
-    remote.trips[1].name = "Portland weekend, edited on tablet"
+    remote.trips[1].name = "Portland, edited on tablet"
     remoteSet(await encryptPrivateBackup(JSON.stringify(remote), passphrase))
 
     const merged = await syncAndRemember(local)
-    expect(merged.store.trips.map((trip) => trip.name)).toEqual(["Family trip, edited on phone", "Portland weekend, edited on tablet"])
+    expect(merged.store.trips.map((trip) => trip.name)).toEqual(["Phone Trip, edited on phone", "Portland, edited on tablet"])
     expect(merged.message).toMatch(/Combined changes/)
 
     const localConflict = structuredClone(merged.store)

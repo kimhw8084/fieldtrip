@@ -26,9 +26,9 @@ async function createLegacyV1Envelope(plaintext: string): Promise<string> {
 
 describe("encrypted private backups", () => {
   it("round trips a private JSON payload without exposing its text", async () => {
-    const plaintext = JSON.stringify({ trip: "Sample family draft", confirmationCode: "LOCAL-ONLY" })
+    const plaintext = JSON.stringify({ trip: "Private family draft", confirmationCode: "LOCAL-ONLY" })
     const encrypted = await encryptPrivateBackup(plaintext, passphrase)
-    expect(encrypted).not.toContain("Sample family draft")
+    expect(encrypted).not.toContain("Private family draft")
     expect(encrypted).not.toContain("LOCAL-ONLY")
     expect(isEncryptedBackup(JSON.parse(encrypted))).toBe(true)
     await expect(decryptPrivateBackup(encrypted, passphrase)).resolves.toBe(plaintext)

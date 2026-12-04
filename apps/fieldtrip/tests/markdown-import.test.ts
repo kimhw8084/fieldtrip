@@ -9,33 +9,33 @@ import { appStoreSchema } from "../src/domain/schema"
 
 const markdown = `# Alpine family weekend
 
-Date/time local America/Los_Angeles.
+Date/time local Asia/Tokyo.
 
 | Day | Target window | Activity / transfer | Priority |
 | --- | --- | --- | --- |
-| 1 Jun 9 | 08:00–09:10 | Rail to the park | P0 |
+| 1 Mar 14 | 08:00–09:10 | Rail to the park | P0 |
 | 1 | 09:10–10:00 | Walk to the entrance | P1 |
 | 1 | after 20:30 | Dinner and hotel | P2 |
-| 2 Jun 10 | TBD | Rest day | P1/P2 |
+| 2 Mar 15 | TBD | Rest day | P1/P2 |
 `
 
 describe("Markdown itinerary draft import", () => {
   it("previews a supported itinerary table without importing or inferring facts", () => {
     expect(inspectMarkdownItinerary(markdown)).toEqual({
       suggestedName: "Alpine family weekend",
-      suggestedTimezone: "America/Los_Angeles",
+      suggestedTimezone: "Asia/Tokyo",
       dayCount: 2,
       activityCount: 4,
-      firstMonthDay: { month: 6, day: 9 },
+      firstMonthDay: { month: 3, day: 14 },
     })
   })
 
   it("imports planned rows locally with dates, source preservation, and unknown route and dwell facts", () => {
     const trip = importMarkdownItinerary(markdown, {
       name: "Alpine family weekend",
-      firstDate: "2031-06-09",
-      timezone: "America/Los_Angeles",
-      fileName: "sample-itinerary.md",
+      firstDate: "2030-03-14",
+      timezone: "Asia/Tokyo",
+      fileName: "sample-plan.md",
       now: new Date("2026-11-27T12:00:00.000Z"),
     })
     const baseline = trip.scenarios[0]
@@ -49,8 +49,8 @@ describe("Markdown itinerary draft import", () => {
     ).toBe(true)
     expect(baseline.immutable).toBe(true)
     expect(baseline.days.map((day) => day.date)).toEqual([
-      "2031-06-09",
-      "2031-06-10",
+      "2030-03-14",
+      "2030-03-15",
     ])
     expect(entries.map((entry) => entry.priority)).toEqual([
       "core",
@@ -91,10 +91,10 @@ describe("Markdown itinerary draft import", () => {
     expect(trip.evidence[0]).toMatchObject({
       status: "planned",
       sourceUrl: null,
-      sourceName: "sample-itinerary.md",
+      sourceName: "sample-plan.md",
     })
     expect(trip.legacySource?.files[0]).toMatchObject({
-      file: "sample-itinerary.md",
+      file: "sample-plan.md",
       sha256: createHash("sha256").update(markdown).digest("hex"),
       payload: markdown,
     })
@@ -116,28 +116,28 @@ describe("Markdown itinerary draft import", () => {
       importMarkdownItinerary(markdown, {
         name: "Trip",
         firstDate: "",
-        timezone: "America/Los_Angeles",
+        timezone: "Asia/Tokyo",
       })
     ).toThrow(/valid trip start date/i)
     expect(() =>
       importMarkdownItinerary(markdown, {
         name: "Trip",
-        firstDate: "2031-06-09",
+        firstDate: "2030-03-14",
         timezone: "Not/AZone",
       })
     ).toThrow(/valid time zone/i)
     expect(() =>
       importMarkdownItinerary(markdown, {
         name: "Trip",
-        firstDate: "2031-06-08",
-        timezone: "America/Los_Angeles",
+        firstDate: "2030-03-13",
+        timezone: "Asia/Tokyo",
       })
     ).toThrow(/does not match/i)
     expect(() =>
       importMarkdownItinerary("# Missing table\nNo itinerary here.", {
         name: "Trip",
-        firstDate: "2031-06-09",
-        timezone: "America/Los_Angeles",
+        firstDate: "2030-03-14",
+        timezone: "Asia/Tokyo",
       })
     ).toThrow(/no supported itinerary table/i)
   })
@@ -146,12 +146,12 @@ describe("Markdown itinerary draft import", () => {
     const yearEnd = `# New year\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 1 Dec 31 | 23:00–23:30 | Train | P0 |\n| 2 Jan 1 | 00:10–00:40 | Station | P1 |`
     const trip = importMarkdownItinerary(yearEnd, {
       name: "New year",
-      firstDate: "2031-12-31",
-      timezone: "America/Los_Angeles",
+      firstDate: "2030-12-31",
+      timezone: "Asia/Tokyo",
     })
     expect(trip.scenarios[0].days.map((day) => day.date)).toEqual([
-      "2031-12-31",
-      "2032-01-01",
+      "2030-12-31",
+      "2031-01-01",
     ])
     const outOfOrder = `# Out of order\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 2 | TBD | Later | P1 |\n| 1 | TBD | Earlier | P1 |`
     expect(() => inspectMarkdownItinerary(outOfOrder)).toThrow(
@@ -160,11 +160,11 @@ describe("Markdown itinerary draft import", () => {
   })
 
   it("respects an explicit flexible note and preserves a protected nap window", () => {
-    const source = `# Flexible arrival plan\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 1 Jun 9 | 18:00–19:00 | Arrival-night festival | P0; flexible due to arrival\n| 2 Jun 10 | 15:00–16:00 | Protected indoor nap and rest | P0 |`
+    const source = `# Flexible arrival plan\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 1 Mar 14 | 18:00–19:00 | Arrival-night event | P0; flexible due to arrival\n| 2 Mar 15 | 15:00–16:00 | Protected indoor nap and rest | P0 |`
     const trip = importMarkdownItinerary(source, {
       name: "Flexible arrival plan",
-      firstDate: "2031-06-09",
-      timezone: "America/Los_Angeles",
+      firstDate: "2030-03-14",
+      timezone: "Asia/Tokyo",
     })
     expect(trip.scenarios[0].days[0].activities[0]).toMatchObject({
       priority: "strong",

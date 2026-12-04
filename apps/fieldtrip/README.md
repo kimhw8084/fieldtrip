@@ -54,4 +54,4 @@ The PWA shell caches same-origin app files after first online load. In a cold of
 
 This is a functional migration candidate, not yet a complete travel operating system. It preserves supported historical sources losslessly and imports validated trip packages locally. Names do not create pins, and routes without supported geometry remain unknown until sourced. An optional user-configured Valhalla endpoint can return reference geometry, not schedule or live-service facts; optional forecasts are user-requested and date-limited. Place photos can be attached locally after a rights declaration and are included in backups. Dedicated venue insets, editable legacy cost-cockpit conversion, family-provider and physical-device qualification, live transit, and complete airport/opening-hours validation remain incomplete.
 
-See [`DESIGN_SYSTEM.md`](./DESIGN_SYSTEM.md) for the interaction standards and [`FEATURE_INVENTORY.md`](./FEATURE_INVENTORY.md) for source and test mapping.
+See [`DESIGN_SYSTEM.md`](./DESIGN_SYSTEM.md) for interaction standards and [`FEATURE_INVENTORY.md`](./FEATURE_INVENTORY.md) for the source and test mapping.

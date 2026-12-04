@@ -11,7 +11,7 @@ import { createConditionalScenario, createScenario, diffFromBaseline, moveActivi
 import type { Activity, DayPlan, Evidence, Scenario, Trip } from "../src/domain/model"
 
 describe("offline map pack size limit", () => {
-  it("admits the supplied Hokkaido regional archive size and enforces a 300 MiB cap", () => {
+  it("admits the supported source archive size and enforces a 300 MiB cap", () => {
     expect(isOfflineMapPackSizeSupported(267_911_782)).toBe(true)
     expect(isOfflineMapPackSizeSupported(maxOfflineMapPackBytes)).toBe(true)
     expect(isOfflineMapPackSizeSupported(maxOfflineMapPackBytes + 1)).toBe(false)
@@ -35,7 +35,7 @@ function activity(id: string, values: Partial<Activity> = {}): Activity {
 }
 
 function day(activities: Activity[], legs: DayPlan["legs"] = []): DayPlan {
-  return { id: "day-1", date: "2031-06-09", label: "Day 1", startTime: "08:00", endTime: "20:00", protectedWindows: [], lastDeparture: null, activities, legs }
+  return { id: "day-1", date: "2030-03-14", label: "Day 1", startTime: "08:00", endTime: "20:00", protectedWindows: [], lastDeparture: null, activities, legs }
 }
 
 function scenario(days: DayPlan[], immutable = false): Scenario {
@@ -137,21 +137,6 @@ describe("scenario re-planning", () => {
     expect(reconnection).toMatchObject({ reconnectRequired: true, geometryQuality: "unknown" })
     expect(reconnection?.segments[0]).toMatchObject({ geometry: null, durationMinutes: null, durationStatus: "unknown" })
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [{ ...trip, scenarios: [base, branch], activeScenarioId: branch.id }] }).success).toBe(true)
-  })
-
-  it("reports added, removed, and changed route geometry in scenario comparisons", () => {
-    const route = (id: string, geometryQuality: "unknown" | "reference", geometry: [number, number][] | null): DayPlan["legs"][number] => ({
-      id, fromActivityId: "from", toActivityId: "to", mode: "rail", label: "Station A → Station B",
-      segments: [{ id: `${id}:segment`, kind: "ride", mode: "rail", fromPlaceId: "from", toPlaceId: "to", departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry, geometryQuality, boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: null, note: "" }],
-      geometryQuality, branchKind: "main", continuityGroup: null, reconnectRequired: false,
-    })
-    const activities = [activity("from"), activity("to")]
-    const base = scenario([day(activities, [route("changed", "unknown", null), route("removed", "unknown", null)])], true)
-    const working = scenario([day(activities, [route("changed", "reference", [[141, 43], [141.1, 43.1]]), route("added", "reference", [[141, 43], [141.1, 43.1]])])])
-    const diff = diffFromBaseline(tripWith([base, working]), working)
-    expect(diff.routes.changed.map(({ baseline, current }) => [baseline.leg.id, current.leg.geometryQuality])).toEqual([["changed", "reference"]])
-    expect(diff.routes.added.map(({ leg }) => leg.id)).toEqual(["added"])
-    expect(diff.routes.removed.map(({ leg }) => leg.id)).toEqual(["removed"])
   })
 
   it("skipping an activity removes its two old legs and marks the new connection unknown", () => {

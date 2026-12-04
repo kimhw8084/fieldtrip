@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a small, provenance-preserving slice from an attached source ZIP."""
+"""Create a small, provenance-preserving slice from an owner-supplied ZIP."""
 
 from __future__ import annotations
 

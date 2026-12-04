@@ -3,7 +3,7 @@ import { executionRouteGeometryNote, parseHokkaidoExecutionReference } from "../
 
 const bookingActions = [
   "slot_id,date,window,target,deadline,source,question_ja,fallback,cutoff,state",
-  'action-1,2031-06-02,10:00,Sample booking,2031-05-01,source-1,Operator confirmation,Sample fallback,60,NOT_SENT_NOT_CONFIRMED',
+  'action-1,2030-03-14,10:00,Sample booking,2027-01-01,source-1,予約確認,Sample fallback,60,NOT_SENT_NOT_CONFIRMED',
 ].join("\n")
 
 const routeChecks = [

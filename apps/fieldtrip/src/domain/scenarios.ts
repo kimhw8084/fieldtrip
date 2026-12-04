@@ -162,18 +162,12 @@ export function moveActivity(scenarioInput: Scenario, activityId: string, direct
   return scenario
 }
 
-export function diffFromBaseline(trip: Trip, scenario: Scenario) {
+export function diffFromBaseline(trip: Trip, scenario: Scenario): { added: Activity[]; removed: Activity[]; changed: { baseline: Activity; current: Activity }[] } {
   const base = trip.scenarios.find((item) => item.id === trip.baseScenarioId)
   const baselineActivities = base?.days.flatMap((day) => day.activities) ?? []
   const currentActivities = scenario.days.flatMap((day) => day.activities)
   const currentById = new Map(currentActivities.map((activity) => [activity.id, activity]))
   const baseById = new Map(baselineActivities.map((activity) => [activity.id, activity]))
-  const collectRoutes = (days: DayPlan[]) => days.flatMap((day) => day.legs.map((leg) => ({ dayId: day.id, dayDate: day.date, dayLabel: day.label, leg })))
-  const baselineRoutes = collectRoutes(base?.days ?? [])
-  const currentRoutes = collectRoutes(scenario.days)
-  const routeKey = (route: (typeof baselineRoutes)[number]) => `${route.dayId}\u001f${route.dayDate}\u001f${route.leg.id}`
-  const currentRoutesByKey = new Map(currentRoutes.map((route) => [routeKey(route), route]))
-  const baselineRoutesByKey = new Map(baselineRoutes.map((route) => [routeKey(route), route]))
   return {
     added: currentActivities.filter((activity) => !baseById.has(activity.id)),
     removed: baselineActivities.filter((activity) => !currentById.has(activity.id)),
@@ -181,14 +175,6 @@ export function diffFromBaseline(trip: Trip, scenario: Scenario) {
       const current = currentById.get(baseline.id)
       return current && JSON.stringify(current) !== JSON.stringify(baseline) ? [{ baseline, current }] : []
     }),
-    routes: {
-      added: currentRoutes.filter((route) => !baselineRoutesByKey.has(routeKey(route))),
-      removed: baselineRoutes.filter((route) => !currentRoutesByKey.has(routeKey(route))),
-      changed: baselineRoutes.flatMap((baseline) => {
-        const current = currentRoutesByKey.get(routeKey(baseline))
-        return current && JSON.stringify(current.leg) !== JSON.stringify(baseline.leg) ? [{ baseline, current }] : []
-      }),
-    },
   }
 }
 

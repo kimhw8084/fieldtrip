@@ -14,13 +14,14 @@ createRoot(document.getElementById("root")!).render(
 )
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  const hasExistingController = Boolean(navigator.serviceWorker.controller)
-  if (hasExistingController) {
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      window.dispatchEvent(new Event("fieldtrip:app-update-ready"))
-    }, { once: true })
-  }
+  const alreadyControlled = Boolean(navigator.serviceWorker.controller)
+  let updatePrompted = false
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!alreadyControlled || updatePrompted) return
+    updatePrompted = true
+    window.dispatchEvent(new Event("fieldtrip:app-update-ready"))
+  })
   window.addEventListener("load", () => {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: "none" }).catch(() => undefined)
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined)
   })
 }

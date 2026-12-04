@@ -36,7 +36,8 @@ test("fresh install opens a blank local trip", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Add first stop" })).toBeVisible()
 })
 
-test("multiple undo steps survive a reload", async ({ page }) => {
+test("multiple undo steps survive a reload", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "mobile-webkit", "Undo stays in the desktop toolbar; reload persistence is verified on desktop.")
   await page.goto("/")
   await seedPortlandFamilyTrip(page)
   await activate(page, page.getByRole("button", { name: "Today" }))
@@ -667,7 +668,7 @@ test("local route references are applied to a working plan without changing the 
     }
   })
   expect(saved.baseline).toEqual({ immutable: true, quality: "unknown", geometry: null })
-  expect(saved.working).toMatchObject({ name: "Working plan · walking routes", immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
+  expect(saved.working).toMatchObject({ name: "Working plan", immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
   expect(saved.preserved).toEqual({ name: "Working plan", quality: "unknown", geometry: null })
 })
 
@@ -697,4 +698,51 @@ test.describe("lazy panel recovery", () => {
     await expect(page.getByRole("button", { name: "Reload Fieldtrip" })).toBeVisible()
     await expect(page.locator(".app-shell")).toBeVisible()
   })
+})
+
+test("service-worker upgrade removes the previous shell cache before claiming the new shell", async ({ page }) => {
+  await page.goto("/")
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  const upgrade = await page.evaluate(async () => {
+    const scope = new URL("./", location.href)
+    const existing = await navigator.serviceWorker.getRegistration()
+    if (existing) await existing.unregister()
+    const oldCache = await caches.open("fieldtrip-shell-v3")
+    await oldCache.put(new URL("obsolete-shell-marker", scope), new Response("old shell"))
+    const workerUrl = new URL("sw.js", scope)
+    workerUrl.searchParams.set("upgrade-check", String(Date.now()))
+    const registration = await navigator.serviceWorker.register(workerUrl, { scope: scope.pathname })
+    await new Promise<void>((resolve, reject) => {
+      const worker = registration.installing
+      if (!worker) return reject(new Error("New service worker did not start"))
+      if (worker.state === "activated") return resolve()
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "activated") resolve()
+        if (worker.state === "redundant") reject(new Error("New service worker became redundant"))
+      })
+    })
+    await navigator.serviceWorker.ready
+    await new Promise<void>((resolve) => {
+      if (navigator.serviceWorker.controller) return resolve()
+      navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), { once: true })
+    })
+    const cacheNames = await caches.keys()
+    const currentCache = await caches.open("fieldtrip-shell-v4")
+    const currentRequests = await currentCache.keys()
+    return {
+      cacheNames,
+      currentRootCached: currentRequests.some((request) => new URL(request.url).pathname === scope.pathname),
+      currentCachePaths: currentRequests.map((request) => new URL(request.url).pathname),
+      oldMarkerRemoved: !cacheNames.includes("fieldtrip-shell-v3"),
+      controlled: Boolean(navigator.serviceWorker.controller),
+    }
+  })
+  expect(upgrade.cacheNames).toContain("fieldtrip-shell-v4")
+  expect(upgrade.cacheNames).not.toContain("fieldtrip-shell-v3")
+  expect(upgrade.currentRootCached, JSON.stringify(upgrade.currentCachePaths)).toBe(true)
+  expect(upgrade.oldMarkerRemoved).toBe(true)
+  expect(upgrade.controlled).toBe(true)
+  await expect(page.getByRole("button", { name: "Reload to update" })).toBeVisible()
 })

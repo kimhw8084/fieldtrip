@@ -22,7 +22,7 @@ const leg: RouteLeg = {
 }
 
 const day = {
-  id: "day-a", date: "2031-01-01", label: "Day 1", startTime: null, endTime: null, protectedWindows: [], lastDeparture: null,
+  id: "day-a", date: "2027-01-01", label: "Day 1", startTime: null, endTime: null, protectedWindows: [], lastDeparture: null,
   activities: [], legs: [leg],
 } as DayPlan
 
@@ -48,6 +48,14 @@ describe("segment-level map geometry", () => {
     expect(routeGeometryCoverage([day])).toEqual({ total: 4, verified: 1, reference: 1, schematic: 1, mapped: 3, unknown: 1 })
     expect(routeSegmentSummary(schematic, "en")).toContain("not a route")
     expect(routeSegmentSummary(missing, "ko")).toContain("경로 형태 미확인")
+  })
+
+  it("keeps planned and unknown duration evidence visible in the route summary", () => {
+    const planned = { ...missing, departure: "11:29", arrival: "12:10", durationMinutes: 41, durationStatus: "planned" as const }
+    const unknown = { ...planned, durationStatus: "unknown" as const }
+    expect(routeSegmentSummary(planned, "en")).toContain("11:29 → 12:10")
+    expect(routeSegmentSummary(planned, "en")).toContain("41 min planned")
+    expect(routeSegmentSummary(unknown, "en")).toContain("41 min status unknown")
   })
 
   it("measures adjacent segment join evidence without claiming route continuity", () => {

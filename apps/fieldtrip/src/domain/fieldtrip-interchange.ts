@@ -164,7 +164,7 @@ function sourceUrlFor(ids: unknown, evidenceById: Map<string, Evidence>, allowUn
   }
   return null
 }
-function connectSourceRouteRows(routeRows: Row[], activities: Activity[], dayDate: string, evidenceById: Map<string, Evidence>, resolvePlaceId: (value: unknown) => string | null): RouteLeg[] {
+function connectSourceRouteRows(routeRows: Row[], activities: Activity[], dayDate: string, evidenceById: Map<string, Evidence>, resolvePlaceId: (value: unknown) => string | null, placesById: Map<string, Place>): RouteLeg[] {
   const result: RouteLeg[] = []
   const activeActivities = activities.filter((activity) => activity.status !== "skipped")
   for (const [routeIndex, route] of routeRows.entries()) {
@@ -181,6 +181,9 @@ function connectSourceRouteRows(routeRows: Row[], activities: Activity[], dayDat
     const fromActivity = activeActivities[pair.fromIndex]
     const toActivity = activeActivities[pair.toIndex]
     const routeMode = mode(route.mode)
+    const routeActivity = activeActivities.find((activity) => activity.id === str(route.id))
+    const routeActivityMatchesEndpoints = routeActivity?.transport?.fromPlaceId === fromPlaceId && routeActivity.transport.toPlaceId === toPlaceId
+    const routeActivityTiming = routeActivityMatchesEndpoints ? routeActivity : undefined
     const sourceEvidence = list(route.source_ids).map((sourceId) => evidenceById.get(sourceId)).filter((item): item is Evidence => item !== undefined)
     const points = Array.isArray(route.geometry) ? route.geometry.map(coordinate).filter((point): point is [number, number] => point !== null).slice(0, 20_000) : []
     const geometryStatus = str(route.geometry_status).toLowerCase()
@@ -190,27 +193,36 @@ function connectSourceRouteRows(routeRows: Row[], activities: Activity[], dayDat
       (geometryStatus === "verified" && hasVerifiedRouteEvidence)
       || (geometryStatus === "reference" && hasLinkedRouteReference)
     )
-    const duration = geometryAvailable ? num(route.duration_min_reference) : null
+    const referenceDuration = geometryAvailable ? num(route.duration_min_reference) : null
+    const referenceDurationAvailable = referenceDuration !== null && referenceDuration >= 0 && referenceDuration <= 1440
+    const duration = referenceDurationAvailable ? referenceDuration : routeActivityTiming?.durationMinutes ?? null
     const sourceName = limit(route.id, 240) || `source route ${routeIndex + 1}`
     const routeIdentity = `${sourceName}:${dayDate}:${routeIndex}`
     const sourceUrl = sourceUrlFor(route.source_ids, evidenceById, geometryStatus === "reference")
     const segment: Segment = {
       id: `${routeIdentity}:reference`, kind: routeMode === "walk" ? "walk" : routeMode === "unknown" ? "unknown" : "ride", mode: routeMode,
-      fromPlaceId, toPlaceId, departure: null, arrival: null,
+      fromPlaceId, toPlaceId,
+      departure: routeActivityTiming?.targetStart ?? null,
+      arrival: routeActivityTiming?.targetEnd ?? null,
       durationMinutes: duration !== null && duration >= 0 && duration <= 1440 ? duration : null,
-      durationStatus: duration !== null && duration >= 0 && duration <= 1440 ? "estimate" : "unknown",
+      durationStatus: referenceDurationAvailable ? "estimate" : routeActivityTiming?.timeStatus ?? "unknown",
       distanceKm: geometryAvailable ? num(route.distance_km) : null,
       geometry: geometryAvailable ? points : null,
       geometryQuality: geometryAvailable ? geometryStatus === "verified" ? "verified" : "reference" : "unknown",
-      boardAt: null, exitAt: null, operatorPolicy: null,
-      sourceUrl, sourceName,
+      boardAt: routeActivityTiming?.transport?.boardAt ?? null,
+      exitAt: routeActivityTiming?.transport?.exitAt ?? null,
+      operatorPolicy: routeActivityTiming?.transport?.operatorPolicy ?? null,
+      sourceUrl: sourceUrl ?? routeActivityTiming?.transport?.sourceUrl ?? null,
+      sourceName,
       note: geometryAvailable
-        ? `Imported sourced route reference (${statusText(route.geometry_status)}). Timetable, platform, service, fare and family access are not established by this geometry.`
-        : `Imported route source status: ${statusText(route.geometry_status)}. No verified line is attached; travel time, service, platform, fare and family access remain unknown.`,
+        ? `Imported sourced route reference (${statusText(route.geometry_status)}). The line is reference-only; its schedule and family access are separate source facts, not confirmed by this geometry.`
+        : `Imported route source status: ${statusText(route.geometry_status)}. Geometry is not attached. Source itinerary times retain status ${routeActivityTiming?.timeStatus ?? "unknown"}; current service, platform, fare and family access remain unverified.`,
     }
     result.push({
       id: routeIdentity, fromActivityId: fromActivity.id, toActivityId: toActivity.id,
-      mode: routeMode, label: `${fromActivity.title} → ${toActivity.title}`, segments: [segment],
+      mode: routeMode,
+      label: `${placesById.get(fromPlaceId)?.name ?? fromPlaceReference} → ${placesById.get(toPlaceId)?.name ?? toPlaceReference}`,
+      segments: [segment],
       geometryQuality: segment.geometryQuality, branchKind: "main", continuityGroup: null, reconnectRequired: false,
       legacySource: { sourceRouteId: sourceName, sourceRouteIndex: routeIndex },
     })
@@ -399,7 +411,7 @@ function importHokkaidoTripFiles(files: Record<string, Uint8Array>): Trip {
     })
     const startTimes = items.map((item) => clock(item.start)).filter((value): value is string => value !== null)
     const endTimes = items.map((item) => clock(item.end)).filter((value): value is string => value !== null)
-    const legs = connectSourceRouteRows(routeRows, activities, dayDate, evidenceById, resolveSourcePlaceId)
+    const legs = connectSourceRouteRows(routeRows, activities, dayDate, evidenceById, resolveSourcePlaceId, placeById)
     return { id: "day:" + dayDate, date: dayDate, label: "Day " + key, startTime: startTimes[0] ?? null, endTime: endTimes.at(-1) ?? null, protectedWindows: [], lastDeparture: null, activities, legs }
   })
   const created = new Date().toISOString()

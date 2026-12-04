@@ -6,7 +6,7 @@ import { appStoreSchema } from "../src/domain/schema"
 function packageBytes(overrides: Record<string, unknown> = {}) {
   const files: Record<string, unknown> = {
     "trip.json": { schema_version: "hokkaido-interchange-1.1", title: "Fixture trip", timezone: "Asia/Tokyo", constraints: {} },
-    "itinerary.json": { "2031-06-01": { date: "2031-06-01", activities: [{ id: "ride-1", mode: "jr", from_place: "station-a", to_place: "station-b", start: "09:10", end: "09:40", duration_min: 30, priority: "P0", timing_status: "planned_target", title_ko: "Sample train" }] } },
+    "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [{ id: "ride-1", mode: "jr", from_place: "station-a", to_place: "station-b", start: "09:10", end: "09:40", duration_min: 30, priority: "P0", timing_status: "planned_target", title_ko: "Sample train" }] } },
     "places.json": [
       { id: "station-a", name_ko: "Station A", name_ja: "駅A", coordinate_status: "not_sourced", coordinate: [139, 36] },
       { id: "station-b", name_ko: "Station B", name_ja: "駅B", coordinate_status: "not_sourced", coordinate: [140, 37] },
@@ -35,9 +35,28 @@ describe("interchange trip package import", () => {
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [trip] }).success).toBe(true)
   })
 
+  it("labels route legs with geographic endpoints and carries source route timing", () => {
+    const trip = importV11TripZip(packageBytes({
+      "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [
+        { id: "start-1", mode: "stay", from_place: "station-a", to_place: "station-a", start: "09:00", end: "09:10", title_ko: "Prepare to leave" },
+        { id: "ride-1", mode: "jr", from_place: "station-a", to_place: "station-b", start: "09:10", end: "09:40", duration_min: 30, priority: "P0", timing_status: "planned_target", title_ko: "Train ride" },
+        { id: "stop-1", mode: "stay", from_place: "station-b", to_place: "station-b", start: "09:40", end: "10:00", title_ko: "Arrive and rest" },
+      ] } },
+      "routes.json": [{ id: "ride-1", from: "station-a", to: "station-b", mode: "jr", geometry_status: "not_measured" }],
+      "transport.json": [{ id: "transport-1", from_place: "station-a", to_place: "station-b", mode: "jr", board: "Platform 3", exit: "North exit", notes: "Reserve seats before departure." }],
+    }))
+    const [leg] = trip.scenarios[0].days[0].legs
+    expect(leg.label).toBe("Station A → Station B")
+    expect(leg.segments[0]).toMatchObject({
+      fromPlaceId: "station-a", toPlaceId: "station-b", departure: "09:10", arrival: "09:40",
+      durationMinutes: 30, durationStatus: "planned", boardAt: "Platform 3", exitAt: "North exit",
+      operatorPolicy: "Reserve seats before departure.", geometry: null, geometryQuality: "unknown",
+    })
+  })
+
   it("imports sublegs and source timetable references without presenting them as live or mapped routes", () => {
     const trip = importV11TripZip(packageBytes({
-      "itinerary.json": { "2031-06-01": { date: "2031-06-01", activities: [
+      "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [
         { id: "ride-1", mode: "jr", from_place: "station-a", to_place: "station-b", start: "09:10", end: "09:40", duration_min: 30, priority: "P0", timing_status: "planned_target", title_ko: "Sample train" },
         { id: "stop-2", mode: "stay", from_place: "station-b", to_place: "station-b", start: "10:00", duration_min: 45, priority: "P2", timing_status: "planned_target", title_ko: "Sample stop", sublegs: [
           { mode: "walk", from_place: "station-b", to_place: "station-b", duration_min: 5 },
@@ -83,7 +102,7 @@ describe("interchange trip package import", () => {
 
   it("connects sourced route rows to matching itinerary stops while keeping unverified geometry and timing unknown", () => {
     const trip = importV11TripZip(packageBytes({
-      "itinerary.json": { "2031-06-01": { date: "2031-06-01", activities: [
+      "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [
         { id: "stop-a", mode: "stay", from_place: "station-a", to_place: "station-a", start: "09:00", duration_min: 20, priority: "P1", timing_status: "planned_target", title_ko: "Origin" },
         { id: "stop-b", mode: "stay", from_place: "station-b", to_place: "station-b", start: "10:00", duration_min: 20, priority: "P1", timing_status: "planned_target", title_ko: "Destination" },
       ] } },
@@ -101,7 +120,7 @@ describe("interchange trip package import", () => {
   it("draws provenance-backed reference geometry without promoting its evidence to verified", () => {
     const geometry: [number, number][] = [[139, 36], [139.01, 36.01], [139.02, 36.01]]
     const trip = importV11TripZip(packageBytes({
-      "itinerary.json": { "2031-06-01": { date: "2031-06-01", activities: [
+      "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [
         { id: "stop-a", mode: "stay", from_place: "station-a", to_place: "station-a", start: "09:00", duration_min: 20, priority: "P1", timing_status: "planned_target", title_ko: "Origin" },
         { id: "stop-b", mode: "stay", from_place: "station-b", to_place: "station-b", start: "10:00", duration_min: 20, priority: "P1", timing_status: "planned_target", title_ko: "Destination" },
       ] } },
@@ -152,15 +171,15 @@ describe("interchange trip package import", () => {
 
   it("exposes reservation URLs and planning details without implying a confirmed booking", () => {
     const trip = importV11TripZip(packageBytes({
-      "reservations.json": [{ id: "stay-option", pre_request_candidate: "Fixture stay", status: "not_booked", url: "https://booking.example/stay", alternative_url: "http://unsafe.example/stay", required: "Ask about a crib.", deadline: "2031-05-01", target_sales_open: "2031-04-01", quote_ids: ["stay-q1"] }],
+      "reservations.json": [{ id: "stay-option", pre_request_candidate: "Fixture stay", status: "not_booked", url: "https://booking.example/stay", alternative_url: "http://unsafe.example/stay", required: "Ask about a crib.", deadline: "2027-01-01", target_sales_open: "2026-12-01", quote_ids: ["hotel-q1"] }],
     }))
     expect(trip.bookings[0]).toMatchObject({
       status: "planned", sourceUrl: "https://booking.example/stay", alternativeUrl: null, confirmationCode: null,
       privateNotes: expect.stringContaining("Ask about a crib."),
     })
-    expect(trip.bookings[0].privateNotes).toContain("Deadline: 2031-05-01.")
-    expect(trip.bookings[0].privateNotes).toContain("Target sales open: 2031-04-01.")
-    expect(trip.bookings[0].privateNotes).toContain("Quote references: stay-q1.")
+    expect(trip.bookings[0].privateNotes).toContain("Deadline: 2027-01-01.")
+    expect(trip.bookings[0].privateNotes).toContain("Target sales open: 2026-12-01.")
+    expect(trip.bookings[0].privateNotes).toContain("Quote references: hotel-q1.")
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [trip] }).success).toBe(true)
   })
 
@@ -171,7 +190,7 @@ describe("interchange trip package import", () => {
     const candidateGeojson = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [139, 36] }, properties: {} }] }
     const referencePackage = packageBytes({ "places.geojson": candidateGeojson })
 
-    const first = attachV11ReferencePackage(trip, referencePackage, "research.zip", "2031-06-01T12:00:00.000Z")
+    const first = attachV11ReferencePackage(trip, referencePackage, "research.zip", "2026-11-28T12:00:00.000Z")
     expect(first).toMatchObject({ addedFiles: 1, skippedFiles: 9, alreadyAttached: false })
     expect(first.trip.id).toBe(trip.id)
     expect(first.trip.scenarios).toBe(trip.scenarios)
@@ -179,7 +198,7 @@ describe("interchange trip package import", () => {
     expect(first.trip.bookings).toBe(trip.bookings)
     expect(first.trip.scenarios[0]).toBe(baseScenario)
     expect(first.trip.bookings[0]).toBe(booking)
-    expect(first.trip.sourceBundles?.[0]).toMatchObject({ label: "research.zip", importedAt: "2031-06-01T12:00:00.000Z" })
+    expect(first.trip.sourceBundles?.[0]).toMatchObject({ label: "research.zip", importedAt: "2026-11-28T12:00:00.000Z" })
     expect(first.trip.sourceBundles?.[0].files[0].payload).toEqual(candidateGeojson)
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [first.trip] }).success).toBe(true)
 
@@ -188,7 +207,7 @@ describe("interchange trip package import", () => {
     expect(repeated.trip.sourceBundles).toHaveLength(1)
   })
 
-  it("attaches a compact source reference slice without merging actions or route checks", () => {
+  it("attaches a compact source-reference slice without merging actions or route checks", () => {
     const trip = importV11TripZip(packageBytes())
     const baseline = trip.scenarios[0]
     const files = {
@@ -200,7 +219,7 @@ describe("interchange trip package import", () => {
     }
     const reference = zipSync(files)
 
-    const attached = attachV11ReferencePackage(trip, reference, "reference slice.zip", "2031-04-01T12:00:00.000Z")
+    const attached = attachV11ReferencePackage(trip, reference, "review slice.zip", "2030-01-10T12:00:00.000Z")
     expect(attached).toMatchObject({ addedFiles: 5, skippedFiles: 0, alreadyAttached: false })
     expect(attached.trip.scenarios[0]).toBe(baseline)
     expect(attached.trip.places).toBe(trip.places)
@@ -215,18 +234,18 @@ describe("interchange trip package import", () => {
     const trip = importV11TripZip(packageBytes())
     const baseline = trip.scenarios.find((item) => item.id === trip.baseScenarioId)!
     const pdf = new TextEncoder().encode("%PDF-1.7\nSynthetic source document\n%%EOF")
-    const attached = attachSourcePdf(trip, pdf, "family source.pdf", "2031-06-01T12:00:00.000Z")
+    const attached = attachSourcePdf(trip, pdf, "routebook.pdf", "2030-01-10T12:00:00.000Z")
 
     expect(attached).toMatchObject({ addedFiles: 1, skippedFiles: 0, alreadyAttached: false })
     expect(attached.trip.scenarios[0]).toBe(baseline)
     expect(attached.trip.places).toBe(trip.places)
     expect(attached.trip.bookings).toBe(trip.bookings)
-    expect(attached.trip.sourceBundles?.[0]).toMatchObject({ label: "family source.pdf", importedAt: "2031-06-01T12:00:00.000Z" })
-    expect(attached.trip.sourceBundles?.[0]?.files[0]).toMatchObject({ file: "family source.pdf", mimeType: "application/pdf" })
+    expect(attached.trip.sourceBundles?.[0]).toMatchObject({ label: "routebook.pdf", importedAt: "2030-01-10T12:00:00.000Z" })
+    expect(attached.trip.sourceBundles?.[0]?.files[0]).toMatchObject({ file: "routebook.pdf", mimeType: "application/pdf" })
     expect(atob(String(attached.trip.sourceBundles?.[0]?.files[0].payload))).toBe(new TextDecoder().decode(pdf))
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [attached.trip] }).success).toBe(true)
 
-    const duplicate = attachSourcePdf(attached.trip, pdf, "family source.pdf")
+    const duplicate = attachSourcePdf(attached.trip, pdf, "routebook.pdf")
     expect(duplicate).toMatchObject({ addedFiles: 0, skippedFiles: 1, alreadyAttached: true })
     expect(duplicate.trip.sourceBundles).toHaveLength(1)
   })
