@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest"
+import type { Activity, DayPlan, Place, RouteLeg, Scenario, Segment } from "../src/domain/model"
+import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "../src/domain/route-recalculation"
+
+function activity(id: string, placeId: string): Activity {
+  return {
+    id, placeId, title: id, localTitle: null, kind: "place", priority: "optional", status: "planned",
+    targetStart: null, targetEnd: null, targetTimeText: null, timeStatus: "unknown", durationMinutes: null,
+    delayMinutes: 0, fixed: false, fixedReason: null, openingWindow: null, dependencies: [], branchKind: "main",
+    reason: "", notes: "",
+  }
+}
+
+function segment(fromPlaceId: string, toPlaceId: string, geometry: Segment["geometry"]): Segment {
+  return {
+    id: "segment", kind: "walk", mode: "walk", fromPlaceId, toPlaceId,
+    departure: null, arrival: null, durationMinutes: 12, durationStatus: "estimate", distanceKm: 0.8,
+    geometry, geometryQuality: geometry ? "reference" : "unknown", geometrySourceUrl: "https://router.example/route",
+    geometrySourceName: "Valhalla route engine", geometrySourceModel: "pedestrian", geometryDistanceKm: 0.8,
+    geometryDurationMinutes: 12, geometryEndpointSnapMeters: { from: 4, to: 5 }, boardAt: null, exitAt: null,
+    operatorPolicy: null, sourceUrl: "https://router.example/route", sourceName: "Valhalla route engine", note: "Provider estimate.",
+  }
+}
+
+function leg(id: string, fromActivityId: string, toActivityId: string, fromPlaceId: string, toPlaceId: string, routeSegment: Segment): RouteLeg {
+  return {
+    id, fromActivityId, toActivityId, mode: "walk", label: `${fromActivityId} → ${toActivityId}`,
+    segments: [routeSegment], geometryQuality: routeSegment.geometryQuality, branchKind: "main", continuityGroup: null,
+    reconnectRequired: false,
+  }
+}
+
+function scenario(legs: RouteLeg[]): Scenario {
+  const day: DayPlan = {
+    id: "day-1", date: "2027-06-01", label: "Day 1", startTime: null, endTime: null, protectedWindows: [],
+    lastDeparture: null,
+    activities: [activity("a", "place-a"), activity("b", "place-b"), activity("c", "place-c")], legs,
+  }
+  return { id: "working", name: "Working", parentScenarioId: "base", createdAt: "2026-01-01T00:00:00.000Z", immutable: false, days: [day], edits: [] }
+}
+
+const places: Place[] = [
+  { id: "place-a", name: "A", localName: null, coordinate: [-122.68, 45.52], coordinateKind: "venue_entrance", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+  { id: "place-b", name: "B", localName: null, coordinate: [-122.67, 45.52], coordinateKind: "representative_point", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+  { id: "place-c", name: "C", localName: null, coordinate: [-122.66, 45.52], coordinateKind: "venue_entrance", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+]
+
+describe("route recalculation after edits", () => {
+  it("queues a route when a previously missing stop point becomes known", () => {
+    const scenarioWithMissingPoint = scenario([
+      { ...leg("reconnect:a:c", "a", "c", "place-a", "place-c", segment("place-a", "place-c", null)), mode: "unknown", reconnectRequired: true },
+    ])
+    const missingPlaces = places.map((place) => place.id === "place-c" ? { ...place, coordinate: null } : place)
+
+    expect(newlyEligibleWalkRouteJobs(scenarioWithMissingPoint, scenarioWithMissingPoint, missingPlaces, places)).toEqual([
+      { dayId: "day-1", legIds: ["reconnect:a:c"] },
+    ])
+  })
+
+  it("queues only newly connected walking legs after a scenario change", () => {
+    const before = scenario([leg("a-b", "a", "b", "place-a", "place-b", segment("place-a", "place-b", [[-122.68, 45.52], [-122.67, 45.52]]))])
+    const after = scenario([{ ...leg("reconnect:a:c", "a", "c", "place-a", "place-c", segment("place-a", "place-c", null)), mode: "unknown", reconnectRequired: true }])
+
+    expect(newlyEligibleWalkRouteJobs(before, after, places)).toEqual([{ dayId: "day-1", legIds: ["reconnect:a:c"] }])
+  })
+
+  it("clears stale geometry and exposes the affected walk for rerouting", () => {
+    const before = scenario([
+      leg("a-b", "a", "b", "place-a", "place-b", segment("place-a", "place-b", [[-122.68, 45.52], [-122.67, 45.52]])),
+      leg("b-c", "b", "c", "place-b", "place-c", segment("place-b", "place-c", [[-122.67, 45.52], [-122.66, 45.52]])),
+    ])
+    const after = invalidateRoutesForPlaceCoordinateChange(before, "place-b")
+
+    expect(after).not.toBe(before)
+    expect(after.days[0].legs[0].segments[0].geometry).toBeNull()
+    expect(after.days[0].legs[0].segments[0].geometryQuality).toBe("unknown")
+    expect(after.days[0].legs[0].segments[0].durationStatus).toBe("stale")
+    expect(after.days[0].legs[0].reconnectRequired).toBe(true)
+    expect(after.days[0].legs[1].reconnectRequired).toBe(true)
+    expect(newlyEligibleWalkRouteJobs(before, after, places)).toEqual([{ dayId: "day-1", legIds: ["a-b", "b-c"] }])
+  })
+})

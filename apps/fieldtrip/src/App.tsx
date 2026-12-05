@@ -25,6 +25,9 @@ import { addTrip, loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPack
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestValhallaRouteReference, valhallaRouteUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
+import type { PlaceResolutionCandidate } from "@/domain/place-resolution"
+import { buildWalkRouteBatch, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry } from "@/domain/route-batch"
+import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
 import { MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import { MlitRailDayReview } from "@/components/MlitRailDayReview"
 import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weatherCondition, weatherUnavailableCopy, weatherUnavailableReason, type WeatherLookup } from "@/domain/weather"
@@ -43,9 +46,13 @@ type FamilyAccessField = keyof Place["familyAccess"]
 type FamilyAccessInput = { value: string; status: EvidenceStatus; sourceUrl: string; checkedOn: string; validUntil: string }
 type RouteLookupState = { targetId: string; status: "loading" | "error"; message: string } | null
 type RouteReferenceTarget = { kind: "leg"; leg: RouteLeg } | { kind: "segment"; leg: RouteLeg; segment: Segment } | { kind: "activity"; activity: Activity }
+type RouteBatchScope = { dayId: string; legIds?: string[] }
+type RouteBatchResult = { saved: number; failed: number; blocked: number; omitted: number; message: string }
+type RouteBatchWork = { dayId: string; item: ReturnType<typeof buildWalkRouteBatch>["eligible"][number] }
 type GtfsRouteSource = { sourceUrl: string; licenseName: string; licenseUrl: string; attribution: string; fileSha256: string; summary: GtfsFeedSummary }
 
 const routeProviderStorageKey = "fieldtrip.valhalla-endpoint"
+const autoRefreshWalkRoutesStorageKey = "fieldtrip.auto-refresh-walk-routes"
 
 const MapCanvas = lazy(() => import("@/components/MapCanvas").then((module) => ({ default: module.MapCanvas })))
 const MorePanel = lazy(() => import("@/components/MorePanel").then((module) => ({ default: module.MorePanel })))
@@ -242,11 +249,17 @@ export default function App() {
     catch { return "" }
   })
   const [routeLookup, setRouteLookup] = useState<RouteLookupState>(null)
+  const [autoRefreshWalkRoutes, setAutoRefreshWalkRoutes] = useState(() => {
+    try { return window.localStorage.getItem(autoRefreshWalkRoutesStorageKey) === "true" }
+    catch { return false }
+  })
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"))
   const undoStack = useRef<AppStore[]>([])
   const undoPersistence = useRef(Promise.resolve())
   const storeRef = useRef<AppStore | null>(null)
   const routeSelectionRef = useRef({ tripId: "", dayId: "", targetId: "" })
+  const routeBatchInFlight = useRef(new Set<string>())
+  const routeBatchQueue = useRef(new Map<string, RouteBatchScope[]>())
   const dragStart = useRef<number | null>(null)
   const importRef = useRef<HTMLInputElement>(null)
   const sourceFileRef = useRef<HTMLInputElement>(null)
@@ -399,8 +412,9 @@ export default function App() {
     queueUndoPersistence(() => saveUndoSnapshot(snapshot))
   }
 
-  const commit = (next: AppStore, recordUndo = true) => {
-    if (recordUndo && store) pushUndoState(store)
+  const commit = (next: AppStore, recordUndo = true, previousStore = store) => {
+    if (recordUndo && previousStore) pushUndoState(previousStore)
+    storeRef.current = next
     setStore(next)
     setIsSaving(true)
     saveStore(next).then(() => setIsSaving(false)).catch((error: unknown) => {
@@ -416,6 +430,175 @@ export default function App() {
     if (!trip) return
     edit(trip)
     commit(next, recordUndo)
+  }
+
+  const requestWalkRouteBatch = async (tripId: string, scenarioId: string, scopes: RouteBatchScope[], limit = 20): Promise<RouteBatchResult> => {
+    if (!routeProviderEndpoint) return { saved: 0, failed: 0, blocked: 0, omitted: 0, message: "Configure a Valhalla endpoint in More before requesting routes." }
+    const initialStore = storeRef.current
+    const initialTrip = initialStore?.trips.find((trip) => trip.id === tripId)
+    const initialScenario = initialTrip?.scenarios.find((item) => item.id === scenarioId)
+    if (!initialStore || !initialTrip || !initialScenario || initialTrip.activeScenarioId !== scenarioId) {
+      return { saved: 0, failed: 0, blocked: 0, omitted: 0, message: "The selected trip or plan changed before route planning started." }
+    }
+
+    const eligible: RouteBatchWork[] = []
+    let blocked = 0
+    let needsReview = 0
+    let omitted = 0
+    let remainingLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : Number.MAX_SAFE_INTEGER
+    for (const scope of scopes) {
+      const day = initialScenario.days.find((item) => item.id === scope.dayId)
+      if (!day) continue
+      const plan = buildWalkRouteBatch(day, initialTrip.places, Number.MAX_SAFE_INTEGER)
+      const allowedIds = scope.legIds ? new Set(scope.legIds) : null
+      const scopedEligible = allowedIds ? plan.eligible.filter((item) => allowedIds.has(item.legId)) : plan.eligible
+      const scopedBlocked = allowedIds ? plan.blocked.filter((item) => allowedIds.has(item.legId)) : plan.blocked
+      blocked += scopedBlocked.length
+      needsReview += scopedBlocked.filter((item) => item.reason === "needs_review").length
+      const accepted = scopedEligible.slice(0, remainingLimit)
+      eligible.push(...accepted.map((item) => ({ dayId: scope.dayId, item })))
+      remainingLimit -= accepted.length
+      omitted += scopedEligible.length - accepted.length
+    }
+    if (!eligible.length) {
+      const coordinateBlockers = blocked - needsReview
+      const blockers = [
+        coordinateBlockers ? `${coordinateBlockers} still need endpoint coordinates` : "",
+        needsReview ? `${needsReview} need route review` : "",
+      ].filter(Boolean)
+      const message = blockers.length
+        ? `Walking references · ${blockers.join(" · ")}.`
+        : "No unresolved walking connections are ready for a route request."
+      return { saved: 0, failed: 0, blocked, omitted, message }
+    }
+
+    const succeeded: Array<RouteBatchWork & { route: Awaited<ReturnType<typeof requestValhallaRouteReference>> }> = []
+    let failed = 0
+    let cursor = 0
+    await Promise.all(Array.from({ length: Math.min(3, eligible.length) }, async () => {
+      while (cursor < eligible.length) {
+        const work = eligible[cursor++]
+        const { item } = work
+        const controller = new AbortController()
+        const timeout = window.setTimeout(() => controller.abort(), 20_000)
+        try {
+          const route = await requestValhallaRouteReference(
+            routeProviderEndpoint,
+            item.fromCoordinate,
+            item.toCoordinate,
+            "pedestrian",
+            (input, init) => fetch(input, { ...init, signal: controller.signal }),
+          )
+          succeeded.push({ ...work, route })
+        } catch {
+          failed += 1
+        } finally {
+          window.clearTimeout(timeout)
+        }
+      }
+    }))
+
+    if (!succeeded.length) {
+      const message = `${eligible.length} route request${eligible.length === 1 ? "" : "s"} failed. No itinerary routes were changed.`
+      return { saved: 0, failed, blocked, omitted, message }
+    }
+
+    const latestStore = storeRef.current
+    const latestTrip = latestStore?.trips.find((trip) => trip.id === tripId)
+    const latestScenario = latestTrip?.scenarios.find((item) => item.id === scenarioId)
+    if (!latestStore || !latestTrip || !latestScenario || latestTrip.activeScenarioId !== scenarioId) {
+      const message = "Route results were discarded because the selected trip or plan changed."
+      return { saved: 0, failed, blocked, omitted, message }
+    }
+
+    const nextStore = cloneStore(latestStore)
+    const nextTrip = nextStore.trips.find((trip) => trip.id === tripId)!
+    let working = nextTrip.scenarios.find((item) => item.id === scenarioId)!
+    if (working.immutable) {
+      working = createScenario(nextTrip, "Working plan")
+      nextTrip.scenarios.push(working)
+      nextTrip.activeScenarioId = working.id
+    }
+    let saved = 0
+    for (const scope of scopes) {
+      const day = working.days.find((candidate) => candidate.id === scope.dayId)
+      if (!day) continue
+      const activityById = new Map(day.activities.map((activity) => [activity.id, activity]))
+      day.legs = day.legs.map((leg) => {
+        const result = succeeded.find((entry) => entry.dayId === scope.dayId && entry.item.legId === leg.id)
+        if (!result) return leg
+        const fromPlaceId = activityById.get(leg.fromActivityId)?.placeId
+        const toPlaceId = activityById.get(leg.toActivityId)?.placeId
+        const fromPlace = nextTrip.places.find((place) => place.id === fromPlaceId)
+        const toPlace = nextTrip.places.find((place) => place.id === toPlaceId)
+        if (fromPlaceId !== result.item.fromPlaceId || toPlaceId !== result.item.toPlaceId
+          || JSON.stringify(fromPlace?.coordinate) !== JSON.stringify(result.item.fromCoordinate)
+          || JSON.stringify(toPlace?.coordinate) !== JSON.stringify(result.item.toCoordinate)) return leg
+        const reference = makeWalkReferenceSegment(result.item, result.route, nextTrip.locale)
+        const updated = replaceUnresolvedWalkGeometry(leg, reference)
+        if (updated === leg) return leg
+        saved += 1
+        working.edits.push({
+          id: id(), action: "evidence", activityId: leg.toActivityId,
+          before: { geometryQuality: leg.geometryQuality, reconnectRequired: leg.reconnectRequired },
+          after: { provider: "Valhalla", geometryQuality: "reference", geometryDirection: "forward", routeSegmentId: reference.id, routeSourceUrl: result.route.endpointUrl },
+          at: new Date().toISOString(), reason: "Added an explicitly requested walking route reference.",
+        })
+        return updated
+      })
+    }
+    if (saved) commit(nextStore, true, latestStore)
+    const uncommitted = succeeded.length - saved
+    const details = [
+      `${saved} saved`,
+      failed ? `${failed} failed` : "",
+      blocked > needsReview ? `${blocked - needsReview} need coordinates` : "",
+      needsReview ? `${needsReview} need route review` : "",
+      omitted ? `${omitted} left for another batch` : "",
+      uncommitted ? `${uncommitted} discarded after endpoint changes` : "",
+    ].filter(Boolean)
+    const message = details.length ? `Walking references · ${details.join(" · ")}.` : "No walking routes were changed."
+    return { saved, failed: failed + uncommitted, blocked, omitted, message }
+  }
+
+  const scheduleAffectedWalkRoutes = (previous: Scenario | null, next: Scenario, previousPlaces: Place[], nextPlaces: Place[], tripId: string) => {
+    if (!autoRefreshWalkRoutes || !routeProviderEndpoint || !previous) return
+    const jobs = newlyEligibleWalkRouteJobs(previous, next, previousPlaces, nextPlaces)
+    if (!jobs.length) return
+    const lockKey = `${tripId}:${next.id}`
+    const queuedByDay = new Map((routeBatchQueue.current.get(lockKey) ?? []).map((scope) => [scope.dayId, scope]))
+    for (const job of jobs) {
+      const queued = queuedByDay.get(job.dayId)
+      if (!queued) queuedByDay.set(job.dayId, job)
+      else if (queued.legIds && job.legIds) queuedByDay.set(job.dayId, { dayId: job.dayId, legIds: [...new Set([...queued.legIds, ...job.legIds])] })
+      else queuedByDay.set(job.dayId, { dayId: job.dayId })
+    }
+    routeBatchQueue.current.set(lockKey, [...queuedByDay.values()])
+    if (routeBatchInFlight.current.has(lockKey)) return
+    routeBatchInFlight.current.add(lockKey)
+    void (async () => {
+      try {
+        while (routeBatchQueue.current.get(lockKey)?.length) {
+          const scopes = routeBatchQueue.current.get(lockKey) ?? []
+          routeBatchQueue.current.set(lockKey, [])
+          const result = await requestWalkRouteBatch(tripId, next.id, scopes, Number.MAX_SAFE_INTEGER)
+          if (result.saved || result.failed || result.blocked) announce(result.message)
+        }
+      } finally {
+        routeBatchQueue.current.delete(lockKey)
+        routeBatchInFlight.current.delete(lockKey)
+      }
+    })()
+  }
+
+  const buildSelectedDayWalkRoutes = async (dayId: string): Promise<string> => {
+    const currentStore = storeRef.current
+    const currentTrip = currentStore?.trips.find((trip) => trip.id === currentStore.activeTripId)
+    const currentScenario = currentTrip?.scenarios.find((item) => item.id === currentTrip.activeScenarioId)
+    if (!currentTrip || !currentScenario) return "Open a trip plan before building routes."
+    if (routeBatchInFlight.current.has(`${currentTrip.id}:${currentScenario.id}`)) return "Automatic route refresh is already processing affected connections."
+    const result = await requestWalkRouteBatch(currentTrip.id, currentScenario.id, [{ dayId }], 20)
+    return result.message
   }
 
   const addPrivatePhoto = (placeId: string, photo: TripPhoto) => {
@@ -454,6 +637,7 @@ export default function App() {
     if (!trip) return
     let working = trip.scenarios.find((item) => item.id === trip.activeScenarioId)
     if (!working) return
+    const previousWorking = structuredClone(working)
     if (working.immutable) {
       working = createScenario(trip, "Working plan")
       trip.scenarios.push(working)
@@ -465,6 +649,7 @@ export default function App() {
     if (index >= 0) trip.scenarios[index] = working
     editTrip?.(trip)
     commit(next)
+    scheduleAffectedWalkRoutes(previousWorking, working, activeTrip.places, trip.places, trip.id)
     if (reason) announce(reason)
   }
 
@@ -598,9 +783,12 @@ export default function App() {
     if (values.validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(values.validUntil)) return false
     if (values.checkedOn && values.validUntil && values.validUntil < values.checkedOn) return false
     let saved = false
+    let coordinateChanged = false
+    const previousScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId) ?? null
     updateTrip((trip) => {
       const place = trip.places.find((item) => item.id === placeId)
       if (!place) return
+      coordinateChanged = JSON.stringify(place.coordinate) !== JSON.stringify(coordinate)
       const kindLabel = values.kind === "venue_entrance" ? "venue entrance" : values.kind === "facility_proxy" ? "facility point" : values.kind === "representative_point" ? "representative point" : "unknown point"
       const note = coordinate
         ? values.evidenceNote ?? `${kindLabel} coordinate saved with ${values.status} status.${values.kind === "venue_entrance" && values.status === "verified" ? " The cited source identifies this entrance; recheck before visiting." : " This point is not confirmed as a venue entrance."}`
@@ -617,8 +805,22 @@ export default function App() {
       place.coordinateKind = coordinate ? values.kind || null : null
       place.evidence = [...place.evidence.filter((item) => item.field !== "coordinate"), evidence]
       trip.evidence.push(evidence)
+      if (coordinateChanged) {
+        const activeScenario = trip.scenarios.find((scenario) => scenario.id === trip.activeScenarioId)
+        if (activeScenario?.immutable) {
+          const working = createScenario(trip, "Working plan")
+          trip.scenarios.push(working)
+          trip.activeScenarioId = working.id
+        }
+        trip.scenarios = trip.scenarios.map((scenario) => scenario.immutable ? scenario : invalidateRoutesForPlaceCoordinateChange(scenario, placeId))
+      }
       saved = true
     })
+    if (saved && coordinateChanged && previousScenario) {
+      const currentTrip = storeRef.current?.trips.find((item) => item.id === activeTrip.id)
+      const currentScenario = currentTrip?.scenarios.find((item) => item.id === currentTrip.activeScenarioId)
+      if (currentTrip && currentScenario) scheduleAffectedWalkRoutes(previousScenario, currentScenario, activeTrip.places, currentTrip.places, activeTrip.id)
+    }
     if (saved && !values.evidenceNote) announce(activeTrip.locale === "ko" ? "장소 좌표와 근거를 이 기기에 저장했습니다." : "Place coordinate and evidence saved on this device.")
     return saved
   }
@@ -676,6 +878,30 @@ export default function App() {
     setRouteProviderEndpoint(endpoint)
     announce("Valhalla endpoint saved on this device. No route has been requested.")
     return null
+  }
+
+  const saveAutoRefreshWalkRoutePreference = (enabled: boolean) => {
+    try { window.localStorage.setItem(autoRefreshWalkRoutesStorageKey, String(enabled)) }
+    catch { announce("This browser could not save the local route preference."); return }
+    setAutoRefreshWalkRoutes(enabled)
+    announce(enabled ? "Affected walking routes will refresh after plan changes." : "Automatic walking route refresh is off.")
+  }
+
+  const saveResolvedPlaceCandidate = (placeId: string, candidate: PlaceResolutionCandidate) => {
+    const place = activeTrip?.places.find((item) => item.id === placeId)
+    if (!place || place.coordinate) return false
+    const saved = savePlaceCoordinate(placeId, {
+      longitude: String(candidate.coordinate[0]),
+      latitude: String(candidate.coordinate[1]),
+      kind: "representative_point",
+      status: "unverified",
+      sourceUrl: candidate.sourceUrl,
+      checkedOn: new Date().toISOString().slice(0, 10),
+      validUntil: "",
+      evidenceNote: `Selected place match: ${candidate.displayName}. Unverified representative point; confirm the exact venue entrance, winter path and family access before relying on it.`,
+    })
+    if (saved) announce("Place match saved as an unverified representative point. Affected routes are queued if automatic refresh is on.")
+    return saved
   }
 
   const importLocalRouteReferences = async (file: File) => {
@@ -774,6 +1000,7 @@ export default function App() {
         geometrySourceModel: result.model,
         geometryDistanceKm: result.distanceKm,
         geometryDurationMinutes: result.durationMinutes,
+        geometryEndpointSnapMeters: result.endpointSnapMeters,
         boardAt: null,
         exitAt: null,
         operatorPolicy: null,
@@ -1148,6 +1375,7 @@ export default function App() {
     event.preventDefault()
     const alternative = activeTrip?.conditionalPlans?.find((item) => item.id === pendingAlternative)
     if (!activeTrip || !alternative) return
+    const previousScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId) ?? null
     const form = new FormData(event.currentTarget)
     const skippedIds = form.getAll("skipActivity").map(String)
     try {
@@ -1156,6 +1384,7 @@ export default function App() {
         trip.scenarios.push(branch)
         trip.activeScenarioId = branch.id
       })
+      if (previousScenario) scheduleAffectedWalkRoutes(previousScenario, branch, activeTrip.places, activeTrip.places, activeTrip.id)
       setModal(null)
       setPendingAlternative(null)
       setModalError("")
@@ -1715,7 +1944,10 @@ export default function App() {
   }
 
   const chooseScenario = (scenarioId: string) => {
+    const previous = activeTrip?.scenarios.find((item) => item.id === activeTrip.activeScenarioId)
+    const chosen = activeTrip?.scenarios.find((item) => item.id === scenarioId)
     updateTrip((trip) => { if (trip.scenarios.some((item) => item.id === scenarioId)) trip.activeScenarioId = scenarioId })
+    if (activeTrip && previous && chosen && chosen.id !== previous.id) scheduleAffectedWalkRoutes(previous, chosen, activeTrip.places, activeTrip.places, activeTrip.id)
     setSelectedActivityId(null)
   }
 
@@ -1920,7 +2152,7 @@ export default function App() {
           </div>
         </> : section === "today" ? <TodayPanel day={selectedDay} activity={nextActivity} directionsHref={nextDirectionsUrl} locale={activeTrip.locale} onSelect={openSelectedActivity} onDone={(activity) => handleActivityStatus(activity, "done")} onDelay={handleDelay} onSkip={(activity) => handleActivityStatus(activity, "skipped")} />
           : section === "bookings" ? <BookingsPanel trip={activeTrip} locale={activeTrip.locale} onAddBooking={() => setModal("booking")} onAddCost={() => setModal("cost")} totals={knownTotals} unknownCount={unknownCostCount} />
-            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel trip={activeTrip} store={store} locale={activeTrip.locale} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onRenameTrip={(name) => updateTrip((currentTrip) => { currentTrip.name = name })} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
+            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel trip={activeTrip} store={store} locale={activeTrip.locale} day={selectedDay} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onRenameTrip={(name) => updateTrip((currentTrip) => { currentTrip.name = name })} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} autoRefreshWalkRoutes={autoRefreshWalkRoutes} onSetAutoRefreshWalkRoutes={saveAutoRefreshWalkRoutePreference} onBuildWalkingRoutes={buildSelectedDayWalkRoutes} onSavePlaceResolution={saveResolvedPlaceCandidate} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
         {!hasSelection && toast && <div className="toast-message" role="status">{toast}</div>}
       </aside>
 

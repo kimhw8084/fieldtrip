@@ -81,9 +81,21 @@ describe("Valhalla route references", () => {
       ],
       durationMinutes: 15,
       distanceKm: 1.25,
+      endpointSnapMeters: { from: 0, to: 0 },
       endpointUrl: "https://router.example/route",
       model: "pedestrian",
     })
+  })
+
+  it("rejects geometry whose first or last point is more than 120 m from a requested endpoint", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      JSON.stringify({ trip: { legs: [{ shape: testShape, summary: { time: 900, length: 1.25 } }] } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ))
+
+    await expect(requestValhallaRouteReference(
+      "https://router.example", [-123, 37], [-122.99, 37.01], "pedestrian", fetcher,
+    )).rejects.toThrow("more than 120 m")
   })
 
   it("attaches geometry provenance without overwriting the segment's transport or schedule facts", () => {
@@ -112,6 +124,7 @@ describe("Valhalla route references", () => {
       geometry: [[139.7, 43.0], [139.8, 43.1]],
       durationMinutes: 19,
       distanceKm: 6.2,
+      endpointSnapMeters: { from: 7, to: 9 },
       endpointUrl: "https://router.example/route",
       model: "pedestrian",
     }, { fromPlaceId: "station-a", toPlaceId: "station-b" })
@@ -133,9 +146,10 @@ describe("Valhalla route references", () => {
       geometrySourceUrl: "https://router.example/route",
       geometrySourceName: "Valhalla route engine",
       geometrySourceModel: "pedestrian",
+      geometryDirection: "forward",
       geometryDistanceKm: 6.2,
       geometryDurationMinutes: 19,
-      geometryEndpointSnapMeters: null,
+      geometryEndpointSnapMeters: { from: 7, to: 9 },
     })
   })
 

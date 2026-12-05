@@ -28,6 +28,28 @@ function syntheticGtfsScheduleZip() {
   return new Uint8Array(zipSync(Object.fromEntries(Object.entries(tables).map(([name, contents]) => [name, strToU8(contents)]))))
 }
 
+function encodePolyline6(coordinates: [number, number][]) {
+  let previousLatitude = 0
+  let previousLongitude = 0
+  const encodeDelta = (value: number) => {
+    let shifted = value < 0 ? ~(value << 1) : value << 1
+    let encoded = ""
+    while (shifted >= 0x20) {
+      encoded += String.fromCharCode((0x20 | (shifted & 0x1f)) + 63)
+      shifted >>= 5
+    }
+    return encoded + String.fromCharCode(shifted + 63)
+  }
+  return coordinates.map(([longitude, latitude]) => {
+    const nextLatitude = Math.round(latitude * 1_000_000)
+    const nextLongitude = Math.round(longitude * 1_000_000)
+    const encoded = encodeDelta(nextLatitude - previousLatitude) + encodeDelta(nextLongitude - previousLongitude)
+    previousLatitude = nextLatitude
+    previousLongitude = nextLongitude
+    return encoded
+  }).join("")
+}
+
 test("fresh install opens a blank local trip", async ({ page }) => {
   await page.goto("/")
   await expect(page.getByRole("heading", { name: "New trip" })).toBeVisible()
@@ -670,6 +692,165 @@ test("local route references are applied to a working plan without changing the 
   expect(saved.baseline).toEqual({ immutable: true, quality: "unknown", geometry: null })
   expect(saved.working).toMatchObject({ name: "Working plan", immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
   expect(saved.preserved).toEqual({ name: "Working plan", quality: "unknown", geometry: null })
+})
+
+test.describe("travel intelligence interactions", () => {
+test.use({ serviceWorkers: "block" })
+
+test("selected place resolution automatically refreshes only the affected walking connection", async ({ page }, testInfo) => {
+  let resolverQuery = ""
+  const routeRequests: [number, number][][] = []
+  const installMockResolvers = async (origin: string) => {
+    const resolverEndpoint = `${origin}/mock-nominatim`
+    const routerEndpoint = `${origin}/mock-router`
+    await page.route(`${resolverEndpoint}/search**`, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS", "access-control-allow-headers": "accept" } })
+      return
+    }
+    const url = new URL(route.request().url())
+    resolverQuery = url.searchParams.get("q") ?? ""
+    await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [{
+      osm_type: "node", osm_id: 123, lon: -122.667, lat: 45.515,
+      display_name: "Example Children's Museum, Portland", category: "tourism", type: "museum",
+    }] })
+    })
+    await page.route(`${routerEndpoint}/route`, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type" } })
+      return
+    }
+    const body = route.request().postDataJSON() as { locations: { lon: number; lat: number }[] }
+    const coordinates = body.locations.map(({ lon, lat }) => [lon, lat] as [number, number])
+    routeRequests.push(coordinates)
+    await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { trip: { legs: [{ shape: encodePolyline6(coordinates), summary: { time: 780, length: 1.3 } }] } } })
+    })
+    return { resolverEndpoint, routerEndpoint }
+  }
+
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const place = (trip.places as Array<Record<string, unknown>>).find((item) => item.id === "pdx-c")!
+    place.coordinate = null
+    await new Promise<void>((resolveWrite, rejectDb) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectDb(transaction.error)
+      transaction.onabort = () => rejectDb(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  const { resolverEndpoint, routerEndpoint } = await installMockResolvers(new URL(page.url()).origin)
+  const workflowStartedAt = Date.now()
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await page.getByLabel("Valhalla endpoint URL").fill(routerEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save endpoint" }))
+  await page.getByLabel("Place resolver endpoint URL").fill(resolverEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save resolver" }))
+  await page.getByRole("checkbox", { name: /Automatically refresh affected walks/ }).check()
+  await page.screenshot({ path: testInfo.outputPath("place-resolution-and-route-batch.png"), fullPage: true })
+
+  await activate(page, page.getByRole("button", { name: "Search candidates" }))
+  const candidate = page.getByRole("button", { name: /Use as representative point: Example Children's Museum/ })
+  await expect(candidate).toBeVisible()
+  await activate(page, candidate)
+  await expect(page.locator(".toast-message")).toContainText("Walking references · 4 saved")
+
+  expect(resolverQuery).toBe("Example Children's Museum")
+  expect(routeRequests.map((coordinates) => JSON.stringify(coordinates)).sort()).toEqual([
+    [[-122.685, 45.524], [-122.667, 45.515]],
+    [[-122.667, 45.515], [-122.681, 45.52]],
+    [[-122.673, 45.53], [-122.667, 45.515]],
+    [[-122.667, 45.515], [-122.681, 45.52]],
+  ].map((coordinates) => JSON.stringify(coordinates)).sort())
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const place = (trip.places as Array<Record<string, unknown>>).find((item) => item.id === "pdx-c")!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const active = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const baselineDay = (baseline.days as Array<Record<string, unknown>>)[0]
+    const activeDay = (active.days as Array<Record<string, unknown>>)[0]
+    const baselineLegs = (baseline.days as Array<Record<string, unknown>>).flatMap((item) => item.legs as Array<Record<string, unknown>>)
+    const activeLegs = (active.days as Array<Record<string, unknown>>).flatMap((item) => item.legs as Array<Record<string, unknown>>)
+    const hasReference = (leg: Record<string, unknown>) => (leg.segments as Array<Record<string, unknown>>).some((segment) => segment.geometryQuality === "reference" && Array.isArray(segment.geometry))
+    const baselineLeg = ((baselineDay.legs as Array<Record<string, unknown>>).find((item) => item.id === "pdx-walk-1-b-c"))!
+    const activeLeg = ((activeDay.legs as Array<Record<string, unknown>>).find((item) => item.id === "pdx-walk-1-b-c"))!
+    const activeSegment = (activeLeg.segments as Array<Record<string, unknown>>)[0]
+    return {
+      coordinate: place.coordinate,
+      evidence: (place.evidence as Array<Record<string, unknown>>).find((item) => item.field === "coordinate"),
+      baseline: { immutable: baseline.immutable, quality: baselineLeg.geometryQuality, geometry: (baselineLeg.segments as Array<Record<string, unknown>>)[0].geometry, routeReferences: baselineLegs.filter(hasReference).length, totalRouteLegs: baselineLegs.length },
+      active: { name: active.name, immutable: active.immutable, quality: activeLeg.geometryQuality, geometry: activeSegment.geometry, source: activeSegment.geometrySourceUrl, duration: activeSegment.geometryDurationMinutes, routeReferences: activeLegs.filter(hasReference).length, totalRouteLegs: activeLegs.length },
+    }
+  })
+  expect(saved).toMatchObject({
+    coordinate: [-122.667, 45.515],
+    evidence: { sourceUrl: "https://www.openstreetmap.org/node/123", status: "unverified" },
+    baseline: { immutable: true, quality: "schematic", routeReferences: 0, totalRouteLegs: 10 },
+    active: { name: "Working plan", immutable: false, quality: "reference", source: `${routerEndpoint}/route`, duration: 13, routeReferences: 4, totalRouteLegs: 10 },
+  })
+  expect((saved.baseline as { geometry: unknown }).geometry).toEqual([[-122.685, 45.524], [-122.667, 45.515]])
+  const elapsedMs = Date.now() - workflowStartedAt
+  testInfo.annotations.push({
+    type: "travel-intelligence-measurement",
+    description: `Synthetic 5-day trip: 0/10 to 4/10 route references; 8 owner actions after trip open; ${elapsedMs} ms browser elapsed with local mocked providers.`,
+  })
+})
+
+test("skipping a stop automatically routes the new connection", async ({ page }) => {
+  const routeRequests: [number, number][][] = []
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  const routerEndpoint = `${new URL(page.url()).origin}/mock-router`
+  await page.route(`${routerEndpoint}/route`, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type" } })
+      return
+    }
+    const body = route.request().postDataJSON() as { locations: { lon: number; lat: number }[] }
+    const coordinates = body.locations.map(({ lon, lat }) => [lon, lat] as [number, number])
+    routeRequests.push(coordinates)
+    await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { trip: { legs: [{ shape: encodePolyline6(coordinates), summary: { time: 1020, length: 1.7 } }] } } })
+  })
+
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await page.getByLabel("Valhalla endpoint URL").fill(routerEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save endpoint" }))
+  await page.getByRole("checkbox", { name: /Automatically refresh affected walks/ }).check()
+  await activate(page, page.locator(".brand"))
+
+  await activate(page, page.locator('.activity-card[data-activity-id="pdx-1-second"]').getByRole("button", { name: "Skip" }))
+  await expect(page.locator(".toast-message")).toContainText("Walking references · 1 saved")
+  expect(routeRequests).toEqual([[[-122.681, 45.52], [-122.667, 45.515]]])
+  await expect(page.locator('.activity-card[data-activity-id="pdx-1-second"]')).toHaveAttribute("data-status", "skipped")
+  await expect(page.locator('.route-row[data-leg-id="reconnect:pdx-1-first:pdx-1-third"]')).toContainText("walk · walk")
+})
 })
 
 test.describe("lazy panel recovery", () => {

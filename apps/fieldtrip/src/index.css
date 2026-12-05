@@ -550,6 +550,26 @@ a { color: inherit; }
 .map-pack-warning span, .map-pack-warning p { margin: 0; color: var(--soft-text); font-size: var(--ft-type-caption); overflow-wrap: anywhere; }
 .route-provider-form { display: flex; flex-direction: column; gap: 7px; }
 .route-provider-form .form-note { line-height: 1.5; }
+.walking-route-batch, .place-resolution-tools { display: grid; gap: 10px; margin: 12px 0; padding: 12px 0; border-block: 1px solid var(--line); }
+.route-batch-summary { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.route-batch-summary > div { display: grid; gap: 2px; min-width: 0; }
+.route-batch-summary strong { font-size: var(--ft-type-control); font-weight: 640; }
+.route-batch-summary small { color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.45; }
+.route-tool-icon { display: grid; width: 27px; height: 27px; flex: 0 0 27px; place-items: center; border: 1px solid var(--line); border-radius: 5px; color: var(--soft-text); }
+.route-auto-refresh { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 9px; margin: 10px 0; cursor: pointer; }
+.route-auto-refresh input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--foreground); }
+.route-auto-refresh span { display: grid; gap: 3px; }
+.route-auto-refresh strong { font-size: var(--ft-type-caption); font-weight: 620; }
+.route-auto-refresh small { color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.45; }
+.place-resolution-results { display: grid; border-top: 1px solid var(--line); }
+.place-resolution-candidate { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.place-resolution-candidate > div { display: grid; gap: 3px; min-width: 0; }
+.place-resolution-candidate strong { overflow-wrap: anywhere; font-size: var(--ft-type-caption); font-weight: 580; }
+.place-resolution-candidate small, .place-resolution-candidate a { color: var(--soft-text); font-size: var(--ft-type-micro); overflow-wrap: anywhere; }
+.place-resolution-candidate a { width: fit-content; }
+.place-resolution-candidate button { min-height: 38px; }
+.walking-route-batch > button { width: fit-content; }
+.walking-route-batch > .form-note, .place-resolution-tools > .form-note { margin: 0; }
 .family-sync-details { border-top: 1px solid var(--line); }
 .family-sync-details > summary { min-height: 38px; display: flex; align-items: center; cursor: pointer; color: var(--foreground); font-size: var(--ft-type-caption); font-weight: 580; }
 .family-sync-details > summary:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; }
@@ -892,6 +912,9 @@ a { color: inherit; }
   .inspector .icon-button { min-width: 40px; height: 40px; }
   .inspector form button, .modal-actions button, .tool-section form button { min-height: 44px; height: auto; }
   .tool-row button, .tool-actions button, .theme-options button { min-height: 40px; height: auto; }
+  .walking-route-batch > button, .place-resolution-candidate button { min-height: 44px; }
+  .place-resolution-candidate { grid-template-columns: minmax(0, 1fr); }
+  .walking-route-batch > button { width: 100%; }
   .reference-attach-button { min-height: 44px; }
   .operator-schedule-form input, .operator-schedule-form select { min-height: 44px; }
   .operator-schedule-form button { min-height: 44px; }

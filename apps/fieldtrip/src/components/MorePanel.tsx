@@ -1,15 +1,18 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react"
-import { Check, ChevronDown, Download, Flag, FolderPlus, Moon, Pencil, Plus, Settings2, Sun, Trash2, Upload, X } from "lucide-react"
+import { Check, ChevronDown, Download, Flag, Footprints, FolderPlus, MapPin, Moon, Pencil, Plus, Settings2, Sun, Trash2, Upload, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { HokkaidoExecutionReferencePreview } from "@/components/HokkaidoExecutionReferencePreview"
 import { RouteSourcePreview } from "@/components/RouteSourcePreview"
 import { parseRouteSourcePreview } from "@/domain/route-source-preview"
 import { validateFamilySyncEndpoint, type FamilySyncCredentials } from "@/domain/family-sync"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
-import type { AppStore, ConditionalPlan, Trip } from "@/domain/model"
+import { buildWalkRouteBatch } from "@/domain/route-batch"
+import { findPlaceResolutionCandidates, placeResolverSearchUrl, type PlaceResolutionCandidate } from "@/domain/place-resolution"
+import type { AppStore, ConditionalPlan, DayPlan, Trip } from "@/domain/model"
 import type { OfflineMapPack } from "@/lib/database"
 
 const familySyncEndpointStorageKey = "fieldtrip.family-sync-endpoint"
+const placeResolverEndpointStorageKey = "fieldtrip.place-resolver-endpoint"
 const HokkaidoMealResearch = lazy(() => import("@/components/HokkaidoMealResearch").then((module) => ({ default: module.HokkaidoMealResearch })))
 
 function formatMapPackSize(sizeBytes: number) {
@@ -101,11 +104,23 @@ function ImportedSourceLibrary({ files, locale }: { files: ImportedSourceFile[];
   </section>
 }
 
-export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onRenameTrip, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onRenameTrip: (name: string) => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
+export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOfflineMapPack, mapPackStatus, isInstallingMapPack, isFamilySyncing, onFamilySync, onInstallMapPack, onRemoveMapPack, onNew, onDuplicate, onArchive, onRenameTrip, onExport, onExportEncrypted, onImport, onImportLocalRouteReferences, onAddSourceFile, onPrint, onTheme, theme, routeProviderEndpoint, autoRefreshWalkRoutes, onSetAutoRefreshWalkRoutes, onBuildWalkingRoutes, onSavePlaceResolution, onSaveRouteProviderEndpoint, onExploreAlternative, onReady }: { trip: Trip; store: AppStore; locale: Locale; day: DayPlan | null; offlineMapPack: OfflineMapPack | null; damagedOfflineMapPack: OfflineMapPack | null; mapPackStatus: string; isInstallingMapPack: boolean; isFamilySyncing: boolean; onFamilySync: (credentials: FamilySyncCredentials) => Promise<string>; onInstallMapPack: (event: FormEvent<HTMLFormElement>) => void; onRemoveMapPack: () => void; onNew: () => void; onDuplicate: () => void; onArchive: () => void; onRenameTrip: (name: string) => void; onExport: () => void; onExportEncrypted: (passphrase: string) => void; onImport: () => void; onImportLocalRouteReferences: (file: File) => Promise<string>; onAddSourceFile: () => void; onPrint: () => void; onTheme: (theme: "light" | "dark" | "system") => void; theme: "light" | "dark" | "system"; routeProviderEndpoint: string; autoRefreshWalkRoutes: boolean; onSetAutoRefreshWalkRoutes: (enabled: boolean) => void; onBuildWalkingRoutes: (dayId: string) => Promise<string>; onSavePlaceResolution: (placeId: string, candidate: PlaceResolutionCandidate) => boolean; onSaveRouteProviderEndpoint: (endpoint: string) => string | null; onExploreAlternative: (plan: ConditionalPlan) => void; onReady: (ready: boolean) => void }) {
   useEffect(() => onReady(true), [onReady])
   const t = (key: LabelKey) => label(locale, key)
   const [routeEndpointInput, setRouteEndpointInput] = useState(routeProviderEndpoint)
   const [routeEndpointError, setRouteEndpointError] = useState("")
+  const [placeResolverEndpoint, setPlaceResolverEndpoint] = useState(() => {
+    try { return window.localStorage.getItem(placeResolverEndpointStorageKey) ?? "" }
+    catch { return "" }
+  })
+  const [placeResolverEndpointInput, setPlaceResolverEndpointInput] = useState(placeResolverEndpoint)
+  const [placeResolverError, setPlaceResolverError] = useState("")
+  const [resolutionPlaceId, setResolutionPlaceId] = useState("")
+  const [resolutionCandidates, setResolutionCandidates] = useState<PlaceResolutionCandidate[]>([])
+  const [resolutionStatus, setResolutionStatus] = useState("")
+  const [isResolvingPlace, setIsResolvingPlace] = useState(false)
+  const [isBuildingRoutes, setIsBuildingRoutes] = useState(false)
+  const [routeBatchStatus, setRouteBatchStatus] = useState("")
   const [localRouteReferenceStatus, setLocalRouteReferenceStatus] = useState("")
   const [isImportingLocalRouteReferences, setIsImportingLocalRouteReferences] = useState(false)
   const localRouteReferenceInput = useRef<HTMLInputElement>(null)
@@ -119,11 +134,65 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
   })
   const [familySyncError, setFamilySyncError] = useState("")
   const [familySyncMessage, setFamilySyncMessage] = useState("")
+  const unresolvedPlaces = [...new Set((day?.activities ?? []).filter((activity) => activity.status !== "skipped" && activity.placeId).map((activity) => activity.placeId!))]
+    .map((placeId) => trip.places.find((place) => place.id === placeId))
+    .filter((place): place is Trip["places"][number] => Boolean(place && !place.coordinate))
+  const selectedResolutionPlace = unresolvedPlaces.find((place) => place.id === resolutionPlaceId) ?? unresolvedPlaces[0]
+  const walkRoutePlan = day ? buildWalkRouteBatch(day, trip.places) : null
+  const walkRoutesNeedCoordinates = walkRoutePlan?.blocked.filter((item) => item.reason !== "needs_review").length ?? 0
+  const walkRoutesNeedReview = walkRoutePlan?.blocked.filter((item) => item.reason === "needs_review").length ?? 0
   const saveRouteEndpoint = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const error = onSaveRouteProviderEndpoint(routeEndpointInput)
     setRouteEndpointError(error ?? "")
     if (!error) setRouteEndpointInput(routeEndpointInput.trim())
+  }
+  const savePlaceResolver = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    try {
+      const validated = new URL(placeResolverSearchUrl(placeResolverEndpointInput, "Fieldtrip endpoint check", locale))
+      const endpoint = `${validated.origin}${validated.pathname}`
+      window.localStorage.setItem(placeResolverEndpointStorageKey, endpoint)
+      setPlaceResolverEndpoint(endpoint)
+      setPlaceResolverEndpointInput(endpoint)
+      setPlaceResolverError("")
+      setResolutionStatus(locale === "ko" ? "검색 endpoint를 이 기기에 저장했습니다." : "Place resolver saved on this device. No search was sent.")
+    } catch (error) {
+      setPlaceResolverError(error instanceof Error ? error.message : "Enter a valid HTTPS place resolver URL.")
+    }
+  }
+  const searchSelectedPlace = async () => {
+    if (!selectedResolutionPlace || !placeResolverEndpoint) return
+    setResolutionCandidates([])
+    setResolutionStatus("")
+    setIsResolvingPlace(true)
+    try {
+      const candidates = await findPlaceResolutionCandidates(placeResolverEndpoint, selectedResolutionPlace, locale)
+      setResolutionCandidates(candidates)
+      setResolutionStatus(candidates.length
+        ? (locale === "ko" ? `${candidates.length}개 후보를 찾았습니다. 장소를 확인한 뒤 선택하세요.` : `${candidates.length} candidates found. Review the place before choosing it.`)
+        : (locale === "ko" ? "일치 후보를 찾지 못했습니다. 좌표는 변경되지 않았습니다." : "No matching places found. Coordinates were not changed."))
+    } catch (error) {
+      setResolutionStatus(error instanceof Error ? error.message : "Place search failed. No trip data was changed.")
+    } finally {
+      setIsResolvingPlace(false)
+    }
+  }
+  const chooseResolutionCandidate = (candidate: PlaceResolutionCandidate) => {
+    if (!selectedResolutionPlace || !onSavePlaceResolution(selectedResolutionPlace.id, candidate)) {
+      setResolutionStatus(locale === "ko" ? "저장하지 못했습니다. 장소에 이미 좌표가 있는지 확인하세요." : "This match could not be saved. The place may already have coordinates.")
+      return
+    }
+    setResolutionCandidates([])
+    setResolutionStatus(locale === "ko" ? "미확인 대표 좌표로 저장했습니다. 정확한 입구와 가족 접근성을 확인하세요." : "Saved as an unverified representative point. Confirm the exact entrance and family access.")
+  }
+  const buildDayWalkingRoutes = async () => {
+    if (!day) return
+    setIsBuildingRoutes(true)
+    setRouteBatchStatus("")
+    try { setRouteBatchStatus(await onBuildWalkingRoutes(day.id)) }
+    catch (error) { setRouteBatchStatus(error instanceof Error ? error.message : "Walking route batch failed.") }
+    finally { setIsBuildingRoutes(false) }
   }
   const submitEncryptedBackup = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -269,6 +338,56 @@ export function MorePanel({ trip, store, locale, offlineMapPack, damagedOfflineM
     {trip.openItems && trip.openItems.length > 0 && <section className="tool-section package-section"><h3>{locale === "ko" ? "미해결 항목" : "Open items"}</h3><details className="package-details"><summary>{locale === "ko" ? `${trip.openItems.length}개 미해결` : `${trip.openItems.length} unresolved`}</summary><ul>{trip.openItems.map((item) => <li key={item.id}><strong>{item.id} · {item.status}</strong><small>{item.detail}</small></li>)}</ul></details></section>}
     <section className="tool-section"><h3>{locale === "ko" ? "경로 참조 제공자" : "Route reference provider"}</h3>
       <p>{locale === "ko" ? "선택 사항입니다. 직접 운영하는 Valhalla 서버를 설정하면 도로·보행·GTFS 대중교통 경로 참조를 요청할 수 있습니다." : "Optional. Configure a Valhalla server you trust to request road, walking, or GTFS-backed public transport route references."}</p>
+      <div className="walking-route-batch" aria-label={locale === "ko" ? "일괄 도보 경로" : "Walking route batch"}>
+        <div className="route-batch-summary">
+          <span className="route-tool-icon" aria-hidden="true"><Footprints size={16} /></span>
+          <div><strong>{day ? `${day.label} · ${locale === "ko" ? "도보 경로" : "Walking routes"}` : (locale === "ko" ? "일자를 선택하세요" : "Select a day")}</strong>
+            <small>{walkRoutePlan
+              ? (locale === "ko"
+                ? `${walkRoutePlan.eligible.length}개 경로 준비${walkRoutesNeedCoordinates ? ` · ${walkRoutesNeedCoordinates}개 좌표 필요` : ""}${walkRoutesNeedReview ? ` · ${walkRoutesNeedReview}개 경로 검토 필요` : ""}${walkRoutePlan.omittedCount ? ` · ${walkRoutePlan.omittedCount}개 다음 묶음` : ""}`
+                : `${walkRoutePlan.eligible.length} ready${walkRoutesNeedCoordinates ? ` · ${walkRoutesNeedCoordinates} need coordinates` : ""}${walkRoutesNeedReview ? ` · ${walkRoutesNeedReview} need route review` : ""}${walkRoutePlan.omittedCount ? ` · ${walkRoutePlan.omittedCount} left for another batch` : ""}`)
+              : (locale === "ko" ? "선택한 날짜의 미해결 도보 연결을 함께 만듭니다." : "Build unresolved walking connections for the selected day together.")}</small>
+          </div>
+        </div>
+        <Button type="button" size="sm" variant="outline" disabled={!day || !routeProviderEndpoint || !walkRoutePlan?.eligible.length || isBuildingRoutes} onClick={() => void buildDayWalkingRoutes()}>
+          {isBuildingRoutes ? (locale === "ko" ? "경로 요청 중…" : "Building routes…") : locale === "ko" ? "준비된 경로 만들기" : `Build ${walkRoutePlan?.eligible.length ?? 0} walking routes`}
+        </Button>
+        {routeBatchStatus && <p className="form-note" role="status">{routeBatchStatus}</p>}
+      </div>
+      <label className="route-auto-refresh"><input type="checkbox" checked={autoRefreshWalkRoutes} onChange={(event) => onSetAutoRefreshWalkRoutes(event.currentTarget.checked)} />
+        <span><strong>{locale === "ko" ? "영향받은 도보 경로 자동 새로고침" : "Automatically refresh affected walks"}</strong>
+          <small>{locale === "ko" ? "선택 시 경로 endpoint에 출발·도착 좌표만 전송합니다. 기본값은 꺼짐입니다." : "Opt in to send only affected endpoint coordinates to the configured route server. Off by default."}</small></span>
+      </label>
+      <div className="place-resolution-tools">
+        <div className="route-batch-summary">
+          <span className="route-tool-icon" aria-hidden="true"><MapPin size={16} /></span>
+          <div><strong>{locale === "ko" ? "좌표 없는 장소 찾기" : "Resolve a missing place"}</strong>
+            <small>{day ? `${locale === "ko" ? `${unresolvedPlaces.length}개 장소 · ` : `${unresolvedPlaces.length} ${unresolvedPlaces.length === 1 ? "place" : "places"} · `}${day.label}` : (locale === "ko" ? "먼저 여행 날짜를 선택하세요." : "Choose a trip day first.")}</small>
+          </div>
+        </div>
+        {unresolvedPlaces.length > 0 && <>
+          <label>{locale === "ko" ? "장소" : "Place"}<select aria-label={locale === "ko" ? "좌표를 찾을 장소" : "Place to resolve"} value={selectedResolutionPlace?.id ?? ""} onChange={(event) => { setResolutionPlaceId(event.target.value); setResolutionCandidates([]); setResolutionStatus("") }}>
+            {unresolvedPlaces.map((place) => <option key={place.id} value={place.id}>{locale === "ko" && place.localName ? place.localName : place.name}</option>)}
+          </select></label>
+          <div className="tool-actions"><Button type="button" size="sm" variant="outline" disabled={!placeResolverEndpoint || isResolvingPlace} onClick={() => void searchSelectedPlace()}>
+            {isResolvingPlace ? (locale === "ko" ? "검색 중…" : "Searching…") : locale === "ko" ? "후보 검색" : "Search candidates"}
+          </Button></div>
+          {resolutionCandidates.length > 0 && <div className="place-resolution-results" aria-label={locale === "ko" ? "장소 후보" : "Place candidates"}>
+            {resolutionCandidates.map((candidate) => <article className="place-resolution-candidate" key={`${candidate.osmType}:${candidate.osmId}`}>
+              <div><strong>{candidate.displayName}</strong><small>{[candidate.category, candidate.type, `${candidate.coordinate[1].toFixed(5)}, ${candidate.coordinate[0].toFixed(5)}`].filter(Boolean).join(" · ")}</small>
+                <a href={candidate.sourceUrl} target="_blank" rel="noopener noreferrer">{locale === "ko" ? "OpenStreetMap 출처 ↗" : "OpenStreetMap source ↗"}</a></div>
+              <Button type="button" size="sm" variant="outline" aria-label={`${locale === "ko" ? "대표 좌표로 선택" : "Use as representative point"}: ${candidate.displayName}`} onClick={() => chooseResolutionCandidate(candidate)}>{locale === "ko" ? "이 장소 선택" : "Choose match"}</Button>
+            </article>)}
+          </div>}
+          {resolutionStatus && <p className="form-note" role="status">{resolutionStatus}</p>}
+        </>}
+        <form className="route-provider-form" onSubmit={savePlaceResolver}>
+          <label>{locale === "ko" ? "장소 검색 endpoint" : "Place resolver endpoint"}<input aria-label="Place resolver endpoint URL" type="url" inputMode="url" autoComplete="off" placeholder="https://your-geocoder.example/nominatim" value={placeResolverEndpointInput} onChange={(event) => { setPlaceResolverEndpointInput(event.target.value); setPlaceResolverError("") }} /></label>
+          <p className="form-note">{locale === "ko" ? "검색을 누를 때 선택한 장소의 이름·현지 이름·주소만 전송됩니다. 여행 제목, 예약, 가족 메모는 보내지 않습니다. 후보는 미확인 대표 좌표로 저장되며 입구나 유모차 접근성을 확인하지 않습니다." : "A search sends only this place’s name, local name, and address. Trip title, bookings, and family notes are not sent. Chosen matches stay unverified representative points; they do not establish an entrance or stroller access."}</p>
+          {placeResolverError && <p className="form-error" role="alert">{placeResolverError}</p>}
+          <div className="tool-actions"><Button type="submit" size="sm">{locale === "ko" ? "검색 endpoint 저장" : "Save resolver"}</Button><Button type="button" size="sm" variant="outline" onClick={() => { window.localStorage.removeItem(placeResolverEndpointStorageKey); setPlaceResolverEndpoint(""); setPlaceResolverEndpointInput(""); setPlaceResolverError("") }}>{locale === "ko" ? "지우기" : "Clear"}</Button></div>
+        </form>
+      </div>
       <div className="local-route-reference-import">
         <p>{locale === "ko" ? "이 기기에서 만든 보행 경로 참고 파일을 적용합니다. 일치하는 구간만 작업 시나리오에 추가하며, 기준 일정·시간표·운행 정보는 바꾸지 않습니다." : "Apply a locally generated walking-route reference file. Only matching segments are added to a working scenario; the baseline, timetable, and service facts stay unchanged."}</p>
         <input ref={localRouteReferenceInput} className="visually-hidden" type="file" aria-label={locale === "ko" ? "로컬 경로 참조 가져오기" : "Import local route references"} accept="application/json,.json" onChange={(event) => void importLocalRouteReferences(event)} />
