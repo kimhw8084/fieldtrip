@@ -57,6 +57,7 @@ function isEmptyReconnectPlaceholder(segment: Segment, leg: RouteLeg) {
 function needsRouteReview(leg: RouteLeg) {
   const walkingSegments = leg.segments.filter((segment) => segment.mode === "walk")
   if (walkingSegments.length > 1) return true
+  if (leg.segments.some((segment) => segment.mode === "bike" || segment.mode === "transfer")) return true
   if (leg.segments.some((segment) => segment.kind === "wait" || segment.kind === "buffer" || segment.kind === "ride")) return true
   if (leg.segments.some((segment) => segment.geometryQuality === "verified" && segment.geometry?.length)) return true
   return leg.segments.some((segment) => segment.mode === "unknown" && !isEmptyReconnectPlaceholder(segment, leg))

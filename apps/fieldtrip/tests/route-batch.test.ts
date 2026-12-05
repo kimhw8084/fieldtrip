@@ -131,4 +131,18 @@ describe("walking route batch planner", () => {
       place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]),
     ])).toMatchObject({ eligible: [], blocked: [{ legId: "gap", reason: "needs_review" }] })
   })
+
+  it("does not send a bicycle or transfer segment to pedestrian routing", () => {
+    const leg = reconnect("a", "b")
+    leg.segments.push({
+      id: "other-mode", kind: "unknown", mode: "bike", departure: null, arrival: null,
+      durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry: null,
+      geometryQuality: "unknown", boardAt: null, exitAt: null, operatorPolicy: null,
+      sourceUrl: null, sourceName: null, note: "Mode requires review.",
+    })
+
+    expect(buildWalkRouteBatch(fixtureDay([leg]), [
+      place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]),
+    ])).toMatchObject({ eligible: [], blocked: [{ legId: "gap", reason: "needs_review" }] })
+  })
 })
