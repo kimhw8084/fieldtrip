@@ -234,7 +234,7 @@ export function dropFirstActivities(day: DayPlan): Activity[] {
   const startTime = (activity: Activity) => activity.targetStart ? minutes(activity.targetStart) : null
 
   return planned
-    .filter((activity) => !activity.fixed && (activity.priority === "optional" || activity.priority === "strong"))
+    .filter((activity) => !activity.fixed && activity.priorityEvidenceStatus !== "unknown" && (activity.priority === "optional" || activity.priority === "strong"))
     .sort((a, b) => {
       const priorityDifference = priorityRank[a.priority] - priorityRank[b.priority]
       if (priorityDifference) return priorityDifference

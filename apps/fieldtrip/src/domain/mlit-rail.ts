@@ -381,6 +381,8 @@ export function findMlitRailDayRouteCandidates(network: MlitRailNetwork, day: Pi
   const activitiesById = new Map(day.activities.map((activity) => [activity.id, activity]))
   return day.legs.flatMap((leg) => {
     if ((leg.mode !== "rail" && leg.mode !== "metro") || leg.segments.length !== 1) return []
+    const segment = leg.segments[0]
+    if (segment.mode !== "unknown" && segment.mode !== leg.mode) return []
     const endpoints = resolveDayRouteEndpointPlaces(leg, placesById, activitiesById)
     if (!endpoints) return []
     const { origin, destination } = endpoints

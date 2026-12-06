@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { calculateDay } from "../src/domain/schedule"
+import { calculateDay, dropFirstActivities } from "../src/domain/schedule"
 import {
   importMarkdownItinerary,
   inspectMarkdownItinerary,
 } from "../src/domain/markdown-import"
 import { appStoreSchema } from "../src/domain/schema"
+import { createScenario, setActivityStatus } from "../src/domain/scenarios"
 
 const markdown = `# Alpine family weekend
 
@@ -17,6 +18,20 @@ Date/time local Asia/Tokyo.
 | 1 | 09:10–10:00 | Walk to the entrance | P1 |
 | 1 | after 20:30 | Dinner and hotel | P2 |
 | 2 Mar 15 | TBD | Rest day | P1/P2 |
+`
+
+const sectionedMarkdown = `# Example city break
+
+## 3/10 Park day
+|시간|수단|경험/행동|
+|---|---|---|
+|08:00–08:25|walk|Walk to the park entrance|
+|08:25–09:10|view|Family garden visit|
+
+## 3/11 Easy morning
+|시간|수단|경험/행동|
+|---|---|---|
+|09:00–10:00|meal|Breakfast near the hotel|
 `
 
 describe("Markdown itinerary draft import", () => {
@@ -157,6 +172,41 @@ describe("Markdown itinerary draft import", () => {
     expect(() => inspectMarkdownItinerary(outOfOrder)).toThrow(
       /chronological order/i
     )
+  })
+
+  it("imports dated heading and mode tables without inventing priority or route facts", () => {
+    expect(inspectMarkdownItinerary(sectionedMarkdown)).toEqual({
+      suggestedName: "Example city break",
+      suggestedTimezone: null,
+      dayCount: 2,
+      activityCount: 3,
+      firstMonthDay: { month: 3, day: 10 },
+    })
+    const trip = importMarkdownItinerary(sectionedMarkdown, {
+      name: "Example city break",
+      firstDate: "2030-03-10",
+      timezone: "Asia/Tokyo",
+    })
+    const [first, second] = trip.scenarios[0].days
+    expect(first).toMatchObject({ date: "2030-03-10", label: "Park day" })
+    expect(second).toMatchObject({ date: "2030-03-11", label: "Easy morning" })
+    expect(first.activities[0]).toMatchObject({
+      title: "walk · Walk to the park entrance",
+      kind: "transport",
+      priority: "optional",
+      priorityEvidenceStatus: "unknown",
+      targetStart: "08:00",
+      targetEnd: "08:25",
+      placeId: null,
+      durationMinutes: null,
+    })
+    expect(first.activities[1].priorityEvidenceStatus).toBe("unknown")
+    expect(second.activities[0]).toMatchObject({ kind: "meal", priorityEvidenceStatus: "unknown" })
+    expect(dropFirstActivities(first).map((activity) => activity.id)).toEqual([])
+    expect(() => setActivityStatus(createScenario(trip, "Review"), first.activities[0].id, "skipped")).toThrow(/unknown-priority/i)
+    expect(trip.places).toEqual([])
+    expect(first.legs).toEqual([])
+    expect(trip.legacySource?.files[0].payload).toBe(sectionedMarkdown)
   })
 
   it("respects an explicit flexible note and preserves a protected nap window", () => {

@@ -819,10 +819,10 @@ test("route references are explicit, sourced, and separate from schedule facts",
       request.onsuccess = () => resolveDb(request.result)
       request.onerror = () => rejectDb(request.error)
     })
-    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
       const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
       request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
-      request.onerror = () => rejectDb(request.error)
+      request.onerror = () => rejectStore(request.error)
     })
     db.close()
     const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
@@ -1280,6 +1280,145 @@ test("mobile sheet exposes one-handed Today actions without horizontal overflow"
   await page.setViewportSize({ width: 375, height: 812 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
   await page.screenshot({ path: "evidence/screenshots/mobile-today-375.png", fullPage: false })
+})
+
+test("trip map filters days and modes, selects routes, compares baseline and plays plan time", async ({ page }, testInfo) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    const day = (scenario.days as Array<Record<string, unknown>>)[0]
+    const leg = (day.legs as Array<Record<string, unknown>>)[0]
+    const segments = leg.segments as Array<Record<string, unknown>>
+    const walk = segments[0]
+    segments.push({
+      ...walk,
+      id: "fixture-bus-segment",
+      kind: "ride",
+      mode: "bus",
+      departure: "09:00",
+      arrival: "09:30",
+      durationMinutes: 30,
+      durationStatus: "planned",
+      geometryQuality: "reference",
+      geometryDirection: "forward",
+      geometry: [[-122.681, 45.52], [-122.683, 45.522], [-122.685, 45.524]],
+      geometrySourceName: "Synthetic browser fixture",
+      geometrySourceRevision: "test-only",
+      note: "Synthetic route used only to verify filters and playback.",
+    })
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put(store)
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await expect(page.getByRole("heading", { name: "Portland family weekend · test fixture" })).toBeVisible()
+  const stop = page.locator(".activity-card").filter({ hasText: "Example stop 1B" })
+  await activate(page, stop.getByRole("button", { name: "Skip" }))
+  await expect(page.locator(".scenario-select option:checked")).toHaveText("Working plan")
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const day = (scenario.days as Array<Record<string, unknown>>)[0]
+    const leg = (day.legs as Array<Record<string, unknown>>)[0]
+    const segments = leg.segments as Array<Record<string, unknown>>
+    segments.push({
+      ...segments[0],
+      id: "fixture-bus-segment",
+      kind: "ride",
+      mode: "bus",
+      departure: "09:00",
+      arrival: "12:00",
+      durationMinutes: 180,
+      durationStatus: "planned",
+      geometryQuality: "reference",
+      geometryDirection: "forward",
+      geometry: [[-122.681, 45.52], [-122.683, 45.522], [-122.685, 45.524]],
+      geometrySourceName: "Synthetic browser fixture",
+      geometrySourceRevision: "test-only",
+      note: "Synthetic route used only to verify filters and playback.",
+    })
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put(store)
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await expect(page.locator(".scenario-select option:checked")).toHaveText("Working plan")
+  if ((page.viewportSize()?.width ?? 1440) < 600) await activate(page, page.getByRole("button", { name: "Map", exact: true }))
+  await activate(page, page.getByRole("button", { name: "Trip map" }))
+  const mapFrame = page.locator(".map-frame")
+  await expect(mapFrame).toHaveAttribute("data-visible-days", "5")
+  const modeFilters = page.locator(".mode-filter-strip .map-filter-chip")
+  await expect(modeFilters).toHaveCount(4)
+  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="bus"]'))
+  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="unknown"]'))
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "walk")
+  const modesInVisibleRouteRows = await page.locator(".map-route-tray .route-tray-row").evaluateAll((rows) => rows.map((row) => (row.getAttribute("data-modes") ?? "").split(",").filter(Boolean)))
+  expect(modesInVisibleRouteRows.length).toBeGreaterThan(0)
+  expect(modesInVisibleRouteRows.every((modes) => modes.includes("walk") && !modes.includes("bus"))).toBe(true)
+  await activate(page, page.locator(".mode-filter-strip .map-filter-chip").first())
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "all")
+  const dayFilter = page.locator(".map-filter-strip[aria-label='Days shown']")
+  const selectedDayBeforeMapFilter = await mapFrame.getAttribute("data-selected-day-id")
+  await activate(page, dayFilter.locator(".map-day-chip").first())
+  await expect(mapFrame).toHaveAttribute("data-visible-days", "4")
+  await expect.poll(() => mapFrame.getAttribute("data-selected-day-id")).not.toBe(selectedDayBeforeMapFilter)
+  await expect(page.locator(".date-strip .date-chip[aria-current='date']")).toContainText("DAY 02")
+  await activate(page, dayFilter.locator(".map-filter-chip").first())
+  await expect(mapFrame).toHaveAttribute("data-visible-days", "5")
+  const comparison = page.getByTestId("baseline-map-toggle")
+  await expect(comparison).toBeVisible()
+  await activate(page, comparison)
+  await expect(comparison).toHaveAttribute("aria-pressed", "true")
+  await expect(mapFrame).toHaveAttribute("data-baseline-segment-count", "11")
+  const firstRoute = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
+  const routeId = await firstRoute.getAttribute("data-leg-id")
+  await activate(page, firstRoute)
+  await expect(mapFrame).toHaveAttribute("data-selected-leg-id", routeId ?? "")
+  if ((page.viewportSize()?.width ?? 1440) < 600) await activate(page, page.getByRole("button", { name: "Close" }))
+  const play = page.getByRole("button", { name: "Play planned route" })
+  await expect(play).toBeVisible()
+  await activate(page, play)
+  await expect.poll(() => page.locator(".scrubber-heading > strong").textContent(), { timeout: 2_000 }).not.toBe("09:00")
+  await expect(page.locator(".map-plan-playhead")).toHaveCount(1)
+  await activate(page, page.getByRole("button", { name: "Pause route playback" }))
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/trip-map-comparison-playback.png", fullPage: false })
+  if ((page.viewportSize()?.width ?? 1440) < 600) {
+    await activate(page, page.getByRole("button", { name: "Today" }))
+    await expect(page.locator(".app-shell")).toHaveAttribute("data-section", "today")
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  }
 })
 
 test("Today exposes external directions for the next stop without changing route evidence", async ({ page }, testInfo) => {

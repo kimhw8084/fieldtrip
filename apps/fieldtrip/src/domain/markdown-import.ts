@@ -39,10 +39,12 @@ const monthNumber = new Map([
 type DayToken = { number: number; month?: number; day?: number }
 type ParsedRow = {
   day: DayToken
+  dayLabel: string | null
   window: string
   title: string
   priority: Priority
   prioritySource: string
+  priorityEvidenceStatus: "planned" | "unknown"
   kind: ActivityKind
   start: string | null
   end: string | null
@@ -158,7 +160,7 @@ function parseTimeWindow(value: string): {
 
 function activityKind(title: string): ActivityKind {
   if (
-    /\b(flight|train|rail|subway|metro|bus|shuttle|ropeway|walk|transfer|ferry|taxi|jr)\b|→/i.test(
+    /\b(flight|plane|train|rail|subway|metro|bus|shuttle|rope(?:way)?|walk|transfer|ferry|taxi|jr)\b|→/i.test(
       title
     )
   )
@@ -179,6 +181,7 @@ function activityKind(title: string): ActivityKind {
     /\b(check[- ]?in|check[- ]?out|luggage|bags?|ticket|airport)\b/i.test(title)
   )
     return "logistics"
+  if (/\bnight\b/i.test(title)) return "event"
   return "place"
 }
 
@@ -190,6 +193,120 @@ function priority(value: string): Priority {
   if (/\bP2\b/.test(source)) return "optional"
   if (/\bRECOVERY\b/.test(source)) return "recovery"
   return "optional"
+}
+
+function priorityEvidenceStatus(value: string): "planned" | "unknown" {
+  return /\b(?:P0|P1|P2|RECOVERY)\b/i.test(toText(value)) ? "planned" : "unknown"
+}
+
+function parseSectionHeading(
+  heading: string,
+  ordinal: number
+): { day: DayToken; label: string } | null {
+  const source = toText(heading)
+  const explicitDay = source.match(/^day\s*(\d{1,2})\b/i)
+  const monthDay = source.match(/^(\d{1,2})\s*\/\s*(\d{1,2})(?:\s|$)/)
+  const namedMonthDay = source.match(
+    /^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:\s|$)/i
+  )
+  const month = monthDay
+    ? Number(monthDay[1])
+    : namedMonthDay
+      ? monthNumber.get(namedMonthDay[1].slice(0, 3).toLowerCase()) ?? null
+      : null
+  const dateDay = monthDay
+    ? Number(monthDay[2])
+    : namedMonthDay
+      ? Number(namedMonthDay[2])
+      : null
+  const number = explicitDay ? Number(explicitDay[1]) : ordinal
+  if ((!explicitDay && !monthDay && !namedMonthDay) || number < 1 || number > 31) return null
+  const label = source
+    .replace(/^day\s*\d{1,2}\s*[:—–-]?\s*/i, "")
+    .replace(/^\d{1,2}\s*\/\s*\d{1,2}\s*/, "")
+    .replace(/^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}\s*/i, "")
+    .replace(/^[·•—–: -]+/, "")
+    .trim()
+  return {
+    day: { number, ...(month && dateDay ? { month, day: dateDay } : {}) },
+    label: label || `Day ${number}`,
+  }
+}
+
+function parseSectionedMarkdown(
+  lines: string[],
+  title: string,
+  timezone: string | null
+): ParsedMarkdown {
+  const rows: ParsedRow[] = []
+  let currentDay: { day: DayToken; label: string } | null = null
+  let sectionOrdinal = 0
+  let columns: { window: number; mode: number; activity: number; priority: number } | null = null
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const heading = lines[index].match(/^##\s+(.+?)\s*$/)
+    if (heading) {
+      if (heading[1].trim() === "근거" || /^(?:evidence|sources?)\b/i.test(heading[1])) {
+        currentDay = null
+        columns = null
+        continue
+      }
+      const parsed = parseSectionHeading(heading[1], sectionOrdinal + 1)
+      if (parsed) {
+        currentDay = parsed
+        sectionOrdinal = Math.max(sectionOrdinal + 1, parsed.day.number)
+        columns = null
+      } else {
+        currentDay = null
+        columns = null
+      }
+      continue
+    }
+    if (!currentDay || !lines[index].trim().startsWith("|")) continue
+
+    if (!columns) {
+      const headers = cells(lines[index])
+        .map(toText)
+        .map((header) => header.toLowerCase())
+      const window = headers.findIndex((header) => /time|window|시간|시각/.test(header))
+      const activity = headers.findIndex((header) => /activity|transfer|stop|itinerary item|경험|행동|내용|일정/.test(header))
+      const mode = headers.findIndex((header) => /mode|transport|수단|교통/.test(header))
+      const priorityColumn = headers.findIndex((header) => /priority|우선순위/.test(header))
+      if (window < 0 || activity < 0) continue
+      columns = { window, mode, activity, priority: priorityColumn }
+      continue
+    }
+
+    const line = lines[index].trim()
+    if (isSeparator(line)) continue
+    const row = cells(line)
+    const maxIndex = Math.max(columns.window, columns.mode, columns.activity, columns.priority)
+    if (row.length <= maxIndex) continue
+    const activity = toText(row[columns.activity]).slice(0, 500)
+    if (!activity) continue
+    const mode = columns.mode >= 0 ? toText(row[columns.mode]).slice(0, 100) : ""
+    const sourcePriority = columns.priority >= 0 ? toText(row[columns.priority]).slice(0, 300) : ""
+    const window = toText(row[columns.window]).slice(0, 300)
+    const times = parseTimeWindow(window)
+    rows.push({
+      day: currentDay.day,
+      dayLabel: currentDay.label,
+      window,
+      title: mode ? `${mode} · ${activity}`.slice(0, 500) : activity,
+      priority: priority(sourcePriority),
+      prioritySource: sourcePriority,
+      priorityEvidenceStatus: priorityEvidenceStatus(sourcePriority),
+      kind: activityKind(mode ? `${mode} ${activity}` : activity),
+      start: times.start,
+      end: times.end,
+    })
+    if (rows.length > 1000) throw new Error("Markdown itinerary contains more than 1,000 activities.")
+  }
+
+  if (!rows.length) {
+    throw new Error("No supported itinerary table was found. Include Day, time window, activity, and priority columns, or dated headings with time, mode, and activity columns.")
+  }
+  return { title, timezone, rows }
 }
 
 function parseMarkdown(source: string): ParsedMarkdown {
@@ -230,9 +347,7 @@ function parseMarkdown(source: string): ParsedMarkdown {
     }
   }
   if (!columnIndexes || tableStart < 0)
-    throw new Error(
-      "No supported itinerary table was found. Include Day, time window, activity, and priority columns."
-    )
+    return parseSectionedMarkdown(lines, title, timezone)
 
   const rows: ParsedRow[] = []
   let previousDay: DayToken | null = null
@@ -266,10 +381,12 @@ function parseMarkdown(source: string): ParsedMarkdown {
     const prioritySource = toText(row[columnIndexes.priority]).slice(0, 300)
     rows.push({
       day,
+      dayLabel: null,
       window,
       title,
       priority: priority(prioritySource),
       prioritySource,
+      priorityEvidenceStatus: priorityEvidenceStatus(prioritySource),
       kind: activityKind(title),
       start: times.start,
       end: times.end,
@@ -412,6 +529,7 @@ export function importMarkdownItinerary(
       localTitle: null,
       kind: row.kind,
       priority: row.priority,
+      priorityEvidenceStatus: row.priorityEvidenceStatus,
       status: "planned",
       targetStart: row.start,
       targetEnd: row.end,
@@ -439,7 +557,9 @@ export function importMarkdownItinerary(
     .map(([number, activities]) => ({
       id: `md-day-${number}`,
       date: dates.get(number)!,
-      label: `Day ${number}`,
+      label:
+        parsed.rows.find((row) => row.day.number === number)?.dayLabel ||
+        `Day ${number}`,
       startTime: null,
       endTime: null,
       protectedWindows: parsed.rows

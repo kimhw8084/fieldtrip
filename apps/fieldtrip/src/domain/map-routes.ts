@@ -8,6 +8,7 @@ export interface MapRouteProperties {
   routeId: string
   legId?: string
   activityId?: string
+  scenarioRole?: "active" | "baseline"
   segmentId: string
   segmentIndex: number
   segmentCount: number
@@ -34,6 +35,75 @@ export function mapSegmentCoordinates(segment: Segment): MapCoordinate[] | null 
   return segment.geometry
 }
 
+function minutesOfDay(value: string | null | undefined): number | null {
+  if (!value || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null
+  const [hours, minutes] = value.split(":").map(Number)
+  return hours * 60 + minutes
+}
+
+function isUnrecordedConnector(segment: Segment): boolean {
+  return segment.mode === "unknown"
+    && segment.kind === "transfer"
+    && segment.geometryQuality === "unknown"
+    && !segment.geometry
+    && !segment.departure
+    && !segment.arrival
+    && !segment.boardAt
+    && !segment.exitAt
+}
+
+export function routeJourneyLabel(segments: Segment[], locale: Locale): string {
+  if (!segments.length || segments.every(isUnrecordedConnector)) {
+    return locale === "ko" ? "이동 정보 미기록" : "Journey not recorded"
+  }
+  const modes: Record<string, string> = locale === "ko"
+    ? { walk: "도보", rail: "철도", metro: "지하철", bus: "버스", shuttle: "셔틀", ropeway: "로프웨이", ferry: "페리", flight: "항공", bike: "자전거", drive: "운전", car: "차량", taxi: "택시", transfer: "환승", unknown: "수단 미확인" }
+    : { walk: "Walk", rail: "Rail", metro: "Metro", bus: "Bus", shuttle: "Shuttle", ropeway: "Ropeway", ferry: "Ferry", flight: "Flight", bike: "Bike", drive: "Drive", car: "Car", taxi: "Taxi", transfer: "Transfer", unknown: "Mode unknown" }
+  const kinds: Record<string, string> = locale === "ko"
+    ? { ride: "이동", walk: "도보 구간", wait: "대기", transfer: "환승", buffer: "여유", unknown: "구간 미확인" }
+    : { ride: "ride", walk: "walk", wait: "wait", transfer: "transfer", buffer: "buffer", unknown: "segment unknown" }
+  return segments.map((segment) => isUnrecordedConnector(segment)
+    ? (locale === "ko" ? "이동 정보 미기록" : "Journey not recorded")
+    : [modes[segment.mode] ?? segment.mode, kinds[segment.kind] ?? segment.kind].filter(Boolean).join(" · ")
+  ).join(" + ")
+}
+
+function lineDistance(from: MapCoordinate, to: MapCoordinate) {
+  const radians = Math.PI / 180
+  const latitudeDelta = (to[1] - from[1]) * radians
+  const longitudeDelta = (to[0] - from[0]) * radians
+  const meanLatitude = ((from[1] + to[1]) / 2) * radians
+  return Math.hypot(latitudeDelta, longitudeDelta * Math.cos(meanLatitude))
+}
+
+/** Returns a plan-time cursor only when both time bounds and forward direction are explicit. */
+export function plannedPositionOnRoute(
+  coordinates: MapCoordinate[] | null,
+  departure: string | null | undefined,
+  arrival: string | null | undefined,
+  minute: number,
+  directionKnown: boolean,
+): MapCoordinate | null {
+  const start = minutesOfDay(departure)
+  const end = minutesOfDay(arrival)
+  if (!coordinates || coordinates.length < 2 || start === null || end === null || end <= start || minute < start || minute > end || !directionKnown) return null
+  const lengths = coordinates.slice(1).map((coordinate, index) => lineDistance(coordinates[index], coordinate))
+  const total = lengths.reduce((sum, length) => sum + length, 0)
+  if (!Number.isFinite(total) || total <= 0) return null
+  let remaining = total * ((minute - start) / (end - start))
+  for (let index = 0; index < lengths.length; index += 1) {
+    const length = lengths[index]
+    if (remaining <= length || index === lengths.length - 1) {
+      const fraction = length > 0 ? Math.min(1, Math.max(0, remaining / length)) : 0
+      const [fromLng, fromLat] = coordinates[index]
+      const [toLng, toLat] = coordinates[index + 1]
+      return [fromLng + (toLng - fromLng) * fraction, fromLat + (toLat - fromLat) * fraction]
+    }
+    remaining -= length
+  }
+  return coordinates.at(-1) ?? null
+}
+
 function geometryHasForwardDirection(segment: Segment): boolean {
   if (segment.geometryQuality === "verified" || segment.geometryDirection === "forward") return true
   if (segment.geometryDirection === "unknown") return false
@@ -50,14 +120,15 @@ export function routeSegmentGeometryLabel(segment: Segment, locale: Locale): str
 }
 
 export function routeSegmentSummary(segment: Segment, locale: Locale): string {
-  const mode = locale === "ko"
+  const unrecordedConnector = isUnrecordedConnector(segment)
+  const mode = unrecordedConnector ? (locale === "ko" ? "이동 정보 미기록" : "Journey not recorded") : locale === "ko"
     ? ({ rail: "철도", metro: "지하철", bus: "버스", walk: "도보", car: "차량", ferry: "페리", ropeway: "로프웨이", shuttle: "셔틀", unknown: "수단 미확인", bike: "자전거", drive: "차량", flight: "항공", taxi: "택시", transfer: "환승" } as Record<string, string>)[segment.mode] ?? segment.mode
     : ({ rail: "Rail", metro: "Metro", bus: "Bus", walk: "Walk", car: "Car", ferry: "Ferry", ropeway: "Ropeway", shuttle: "Shuttle", unknown: "Mode unknown", bike: "Bike", drive: "Drive", flight: "Flight", taxi: "Taxi", transfer: "Transfer" } as Record<string, string>)[segment.mode] ?? segment.mode
-  const kind = locale === "ko"
+  const kind = unrecordedConnector ? "" : locale === "ko"
     ? ({ ride: "이동", walk: "도보 구간", wait: "대기", transfer: "환승", buffer: "여유 시간", unknown: "구간 미확인" } as const)[segment.kind] ?? segment.kind
     : ({ ride: "ride", walk: "walk", wait: "wait", transfer: "transfer", buffer: "buffer", unknown: "segment unknown" } as const)[segment.kind] ?? segment.kind
   const status = routeSegmentGeometryLabel(segment, locale)
-  const duration = segment.durationMinutes === null
+  const duration = unrecordedConnector ? "" : segment.durationMinutes === null
     ? locale === "ko" ? "시간 미확인" : "duration unknown"
     : `${Math.round(segment.durationMinutes)} min${({
       verified: "",
@@ -69,7 +140,11 @@ export function routeSegmentSummary(segment: Segment, locale: Locale): string {
       unknown: locale === "ko" ? " 근거 상태 미확인" : " status unknown",
     } as const)[segment.durationStatus]}`
   const time = segment.departure || segment.arrival ? `${segment.departure ?? "—"} → ${segment.arrival ?? "—"}` : ""
-  return [mode, kind, status, time, duration].filter(Boolean).join(" · ")
+  const listedDistance = segment.distanceKm === null ? "" : `${segment.distanceKm.toFixed(1)} km listed`
+  const modeledGeometry = segment.geometryDistanceKm === null || segment.geometryDistanceKm === undefined ? "" : `${segment.geometryDistanceKm.toFixed(1)} km modeled line`
+  const modeledDuration = segment.geometryDurationMinutes === null || segment.geometryDurationMinutes === undefined ? "" : `${Math.round(segment.geometryDurationMinutes)} min modeled`
+  const boarding = [segment.boardAt ? `board ${segment.boardAt}` : "", segment.exitAt ? `exit ${segment.exitAt}` : ""].filter(Boolean).join(" · ")
+  return [mode, kind, status, time, duration, listedDistance, modeledGeometry, modeledDuration, boarding].filter(Boolean).join(" · ")
 }
 
 function segmentsForDay(day: DayPlan) {
@@ -79,8 +154,8 @@ function segmentsForDay(day: DayPlan) {
   ]
 }
 
-export function routeGeometryCoverage(days: DayPlan[]) {
-  const segments = days.flatMap(segmentsForDay).filter((segment) => segment.kind !== "wait" && segment.kind !== "buffer")
+export function routeGeometryCoverage(days: DayPlan[], modeFilter: ReadonlySet<string> | null = null) {
+  const segments = days.flatMap(segmentsForDay).filter((segment) => segment.kind !== "wait" && segment.kind !== "buffer" && (modeFilter === null || modeFilter.has(segment.mode)))
   const count = (quality: Segment["geometryQuality"]) => segments.filter((segment) => segment.geometryQuality === quality && mapSegmentCoordinates(segment)).length
   const verified = count("verified")
   const reference = count("reference")
@@ -168,19 +243,21 @@ function usableSegments(segments: Segment[]) {
   return segments.flatMap((segment, segmentIndex) => mapSegmentCoordinates(segment) ? [{ segment, segmentIndex }] : [])
 }
 
-export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null): FeatureCollection<LineString, MapRouteProperties> {
+export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null, paletteDays: DayPlan[] = days, scenarioRole: "active" | "baseline" = "active"): FeatureCollection<LineString, MapRouteProperties> {
   const features: Feature<LineString, MapRouteProperties>[] = []
-  for (const [dayIndex, day] of days.entries()) {
-    const dayColor = routePalette[dayIndex % routePalette.length]
+  for (const day of days) {
+    const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
+    const dayColor = routePalette[paletteIndex % routePalette.length]
     for (const [legIndex, leg] of day.legs.entries()) {
       const drawable = usableSegments(leg.segments)
       for (const { segment, segmentIndex } of drawable) {
         features.push({
           type: "Feature",
-          id: `${leg.id}:${segment.id}`,
+          id: `${scenarioRole}:${leg.id}:${segment.id}`,
           properties: {
             routeId: leg.id,
-            legId: leg.id,
+            ...(scenarioRole === "active" ? { legId: leg.id } : {}),
+            scenarioRole,
             segmentId: segment.id,
             segmentIndex,
             segmentCount: leg.segments.length,
@@ -191,7 +268,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             directional: geometryHasForwardDirection(segment),
             color: dayColor,
             weight: leg.id === selectedLegId ? 6 : 3.5,
-            offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4,
+            offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
         })
@@ -203,10 +280,11 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
       for (const { segment, segmentIndex } of usableSegments(activitySegments)) {
         features.push({
           type: "Feature",
-          id: `activity-route:${activity.id}:${segment.id}`,
+          id: `${scenarioRole}:activity-route:${activity.id}:${segment.id}`,
           properties: {
             routeId: activity.id,
-            activityId: activity.id,
+            ...(scenarioRole === "active" ? { activityId: activity.id } : {}),
+            scenarioRole,
             segmentId: segment.id,
             segmentIndex,
             segmentCount: activitySegments.length,
@@ -217,7 +295,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             directional: geometryHasForwardDirection(segment),
             color: dayColor,
             weight: activity.id === selectedActivityId ? 6 : 3.5,
-            offset: (dayIndex - (days.length - 1) / 2) * 2.5 + (activityIndex - (transport.length - 1) / 2) * 1.1,
+            offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (activityIndex - (transport.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
         })

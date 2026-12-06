@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, mapSegmentCoordinates, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeSegmentSummary } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, mapSegmentCoordinates, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -27,6 +27,14 @@ const day = {
 } as DayPlan
 
 describe("segment-level map geometry", () => {
+  it("does not present an unrecorded connection as a transfer", () => {
+    const unknownConnector: Segment = { ...missing, id: "unknown-connector", mode: "unknown", kind: "transfer" }
+    expect(routeJourneyLabel([unknownConnector], "en")).toBe("Journey not recorded")
+    expect(routeJourneyLabel([], "ko")).toBe("이동 정보 미기록")
+    expect(routeSegmentSummary(unknownConnector, "en")).toContain("Journey not recorded")
+    expect(routeSegmentSummary(unknownConnector, "en")).not.toContain("transfer")
+  })
+
   it("emits separate features for each sourced segment and keeps schematic geometry explicitly marked", () => {
     const features = buildMapRouteFeatures([day], "leg-a", null).features
     expect(features.map((feature) => feature.properties?.segmentId)).toEqual(["ride-a", "transfer", "walk-c"])
@@ -60,6 +68,7 @@ describe("segment-level map geometry", () => {
 
   it("reports path-bearing segment coverage instead of counting any geometry on a leg", () => {
     expect(routeGeometryCoverage([day])).toEqual({ total: 4, verified: 1, reference: 1, schematic: 1, mapped: 3, unknown: 1 })
+    expect(routeGeometryCoverage([day], new Set(["walk"]))).toEqual({ total: 1, verified: 0, reference: 0, schematic: 1, mapped: 1, unknown: 0 })
     expect(routeSegmentSummary(schematic, "en")).toContain("not a route")
     expect(routeSegmentSummary(missing, "ko")).toContain("경로 형태 미확인")
   })
@@ -70,6 +79,24 @@ describe("segment-level map geometry", () => {
     expect(routeSegmentSummary(planned, "en")).toContain("11:29 → 12:10")
     expect(routeSegmentSummary(planned, "en")).toContain("41 min planned")
     expect(routeSegmentSummary(unknown, "en")).toContain("41 min status unknown")
+  })
+
+  it("plays a planned cursor only with a known forward line and bounded times", () => {
+    const line: [number, number][] = [[141, 43], [141.02, 43]]
+    const position = plannedPositionOnRoute(line, "10:00", "11:00", 630, true)
+    expect(position?.[0]).toBeCloseTo(141.01, 3)
+    expect(position?.[1]).toBeCloseTo(43, 3)
+    expect(plannedPositionOnRoute(line, "10:00", "11:00", 30, false)).toBeNull()
+    expect(plannedPositionOnRoute(line, "10:00", "11:00", 659, true)).not.toBeNull()
+    expect(plannedPositionOnRoute(line, "11:00", "10:00", 630, true)).toBeNull()
+    expect(plannedPositionOnRoute(line, "10:00", null, 630, true)).toBeNull()
+  })
+
+  it("keeps a date's route identity color when other days are filtered out", () => {
+    const otherDay = { ...day, id: "day-b", date: "2027-01-02", legs: [{ ...leg, id: "leg-b" }] }
+    const all = buildMapRouteFeatures([day, otherDay], null, null)
+    const filtered = buildMapRouteFeatures([otherDay], null, null, [day, otherDay])
+    expect(filtered.features[0].properties?.color).toBe(all.features.at(-1)?.properties?.color)
   })
 
   it("measures adjacent segment join evidence without claiming route continuity", () => {

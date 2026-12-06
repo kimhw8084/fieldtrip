@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Download, LocateFixed, RefreshCw } from "lucide-react"
-import { addProtocol, AttributionControl, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Point as MapPoint, setWorkerUrl, type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent, type StyleSpecification } from "maplibre-gl"
+import { addProtocol, AttributionControl, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Point as MapPoint, setWorkerUrl, type FilterSpecification, type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent, type StyleSpecification } from "maplibre-gl"
 import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
 import { PMTiles, Protocol } from "pmtiles"
 import type { Feature, FeatureCollection, Point as GeoJSONPoint } from "geojson"
 import type { DayPlan, Place } from "@/domain/model"
 import { selectedRouteCoordinates, type MapCoordinate } from "@/domain/map-camera"
-import { buildMapRouteFeatures, mapSegmentCoordinates, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
+import { buildMapRouteFeatures, mapSegmentCoordinates, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
 import { connectionTiming } from "@/domain/schedule"
 import type { OfflineMapPack } from "@/lib/database"
 import { IndexedDbPackSource } from "@/lib/offline-pmtiles"
@@ -15,10 +15,12 @@ import { label, type Locale } from "@/domain/labels"
 type Props = {
   day: DayPlan
   allDays?: DayPlan[]
+  comparisonDays?: DayPlan[]
   layoutKey: string
   places: Place[]
   selectedActivityId: string | null
   selectedLegId: string | null
+  playbackTime: number
   dark: boolean
   locale: Locale
   offlineMapPack: OfflineMapPack | null
@@ -26,8 +28,9 @@ type Props = {
   coordinatePicking: boolean
   previewCoordinate: [number, number] | null
   onOfflinePackError: (pack: OfflineMapPack, message: string) => void
-  onSelectActivity: (id: string) => void
-  onSelectLeg: (id: string) => void
+  onSelectActivity: (id: string, dayId?: string) => void
+  onSelectLeg: (id: string, dayId?: string) => void
+  onSelectDay: (dayId: string) => void
   onPickCoordinate: (coordinate: [number, number]) => void
   onMapCenterChange: (coordinate: [number, number]) => void
   onOpenOfflineMaps: () => void
@@ -38,13 +41,39 @@ const DARK_ONLINE_MAP_STYLE = "https://tiles.openfreemap.org/styles/dark"
 let offlineProtocol: Protocol | null = null
 setWorkerUrl(mapWorkerUrl)
 
-function routeLayers(dark: boolean): NonNullable<StyleSpecification["layers"]> {
+function routeModeFilter(modes: string[] | null): FilterSpecification | undefined {
+  if (modes === null) return undefined
+  if (modes.length === 0) return ["==", 1, 0]
+  return ["in", ["get", "mode"], ["literal", modes]]
+}
+
+function routeFilter(base: FilterSpecification, modes: string[] | null): FilterSpecification {
+  const modeFilter = routeModeFilter(modes)
+  return modeFilter ? ["all", base, modeFilter] as unknown as FilterSpecification : base
+}
+
+function modeLabel(mode: string, locale: Locale) {
+  const labels: Record<string, [string, string]> = {
+    walk: ["Walk", "도보"], rail: ["Rail", "철도"], metro: ["Metro", "지하철"], bus: ["Bus", "버스"], car: ["Car", "차량"], drive: ["Drive", "운전"], taxi: ["Taxi", "택시"], ferry: ["Ferry", "페리"], flight: ["Flight", "항공"], ropeway: ["Ropeway", "로프웨이"], shuttle: ["Shuttle", "셔틀"], bike: ["Bike", "자전거"], transfer: ["Transfer", "환승"], unknown: ["Unknown", "미확인"],
+  }
+  return labels[mode]?.[locale === "ko" ? 1 : 0] ?? mode
+}
+
+function routeLayers(dark: boolean, visibleModes: string[] | null = null): NonNullable<StyleSpecification["layers"]> {
+  const verified = ["==", ["get", "geometryQuality"], "verified"] as FilterSpecification
+  const reference = ["==", ["get", "geometryQuality"], "reference"] as FilterSpecification
+  const schematic = ["==", ["get", "geometryQuality"], "schematic"] as FilterSpecification
+  const routeQuality = ["any", verified, reference] as FilterSpecification
+  const directedQuality = ["all", ["==", ["get", "directional"], true], routeQuality] as FilterSpecification
+  const baselineQuality = ["any", verified, reference, schematic] as FilterSpecification
+  const activeFilter = (base: FilterSpecification) => ["all", ["!=", ["get", "scenarioRole"], "baseline"], base] as unknown as FilterSpecification
   return [
-    { id: "route-casing", type: "line", source: "routes", filter: ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]], paint: { "line-color": dark ? "#f0f1ef" : "#ffffff", "line-width": ["+", ["get", "weight"], 3], "line-offset": ["get", "offset"], "line-opacity": 0.9 } },
-    { id: "route-lines-verified", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "verified"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-opacity": 1 } },
-    { id: "route-lines-reference", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "reference"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [2, 1.4], "line-opacity": 0.88 } },
-    { id: "route-lines-schematic", type: "line", source: "routes", filter: ["==", ["get", "geometryQuality"], "schematic"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": dark ? "#9b9da0" : "#777a7c", "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [0.7, 2.2], "line-opacity": 0.76 } },
-    { id: "route-arrows", type: "symbol", source: "routes", filter: ["all", ["==", ["get", "directional"], true], ["any", ["==", ["get", "geometryQuality"], "verified"], ["==", ["get", "geometryQuality"], "reference"]]], layout: { "symbol-placement": "line", "symbol-spacing": 160, "icon-image": "fieldtrip-arrow", "icon-size": 0.72, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } },
+    { id: "route-baseline", type: "line", source: "routes", filter: routeFilter(["all", ["==", ["get", "scenarioRole"], "baseline"], baselineQuality] as unknown as FilterSpecification, visibleModes), layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": dark ? "#a8abad" : "#777b7e", "line-width": 2.5, "line-offset": ["get", "offset"], "line-dasharray": [1, 2], "line-opacity": 0.58 } },
+    { id: "route-casing", type: "line", source: "routes", filter: routeFilter(activeFilter(routeQuality), visibleModes), paint: { "line-color": dark ? "#f0f1ef" : "#ffffff", "line-width": ["+", ["get", "weight"], 3], "line-offset": ["get", "offset"], "line-opacity": 0.9 } },
+    { id: "route-lines-verified", type: "line", source: "routes", filter: routeFilter(activeFilter(verified), visibleModes), layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-opacity": 1 } },
+    { id: "route-lines-reference", type: "line", source: "routes", filter: routeFilter(activeFilter(reference), visibleModes), layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [2, 1.4], "line-opacity": 0.88 } },
+    { id: "route-lines-schematic", type: "line", source: "routes", filter: routeFilter(activeFilter(schematic), visibleModes), layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": dark ? "#9b9da0" : "#777a7c", "line-width": ["get", "weight"], "line-offset": ["get", "offset"], "line-dasharray": [0.7, 2.2], "line-opacity": 0.76 } },
+    { id: "route-arrows", type: "symbol", source: "routes", filter: routeFilter(activeFilter(directedQuality), visibleModes), layout: { "symbol-placement": "line", "symbol-spacing": 160, "icon-image": "fieldtrip-arrow", "icon-size": 0.72, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } },
   ]
 }
 
@@ -157,14 +186,22 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
   return map.unproject(new MapPoint(center.x + offset[0], center.y + offset[1])).toArray()
 }
 
-function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, selectedLegId: string | null, selectedActivityId: string | null, places: Place[] = [], locale: Locale = "en") {
+function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, selectedLegId: string | null, selectedActivityId: string | null, places: Place[] = [], locale: Locale = "en", visibleModes: string[] | null = null, paletteDays: DayPlan[] = days) {
   const features: Feature<GeoJSONPoint>[] = []
   const occupiedLabels: [number, number][] = []
+  const endpointLabel = (segment: DayPlan["legs"][number]["segments"][number]) => [segment.fromPlaceId, segment.toPlaceId]
+    .map((placeId) => placeId ? places.find((place) => place.id === placeId) : undefined)
+    .filter((place): place is Place => Boolean(place))
+    .map((place) => locale === "ko" && place.localName ? place.localName : place.name)
+    .join(" → ")
+  const boardingLabel = (segment: DayPlan["legs"][number]["segments"][number]) => [segment.boardAt ? `board ${segment.boardAt}` : "", segment.exitAt ? `exit ${segment.exitAt}` : ""].filter(Boolean).join(" · ")
   for (const day of days) {
+    const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
     for (const leg of day.legs) {
       if (!selectedLegId || leg.id !== selectedLegId) continue
       const timing = connectionTiming(day, leg)
       for (const [segmentIndex, segment] of leg.segments.entries()) {
+        if (visibleModes !== null && !visibleModes.includes(segment.mode)) continue
         const coordinates = mapSegmentCoordinates(segment)
         if (!coordinates) continue
         const coordinateIndex = Math.floor((coordinates.length - 1) / 2)
@@ -174,10 +211,12 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
         const duration = durationMinutes === null ? (locale === "ko" ? "소요 시간 미확인" : "duration unknown") : `${Math.round(durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " est.") : ""}`
         const timingLabel = departure && arrival ? `${departure} → ${arrival} · ${duration}` : `depart ${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
         const part = leg.segments.length > 1 ? ` · ${segmentIndex + 1}/${leg.segments.length}` : ""
+        const endpoints = endpointLabel(segment)
+        const boarding = boardingLabel(segment)
         const labelTitle = leg.segments.length > 1 ? `${segmentIndex + 1}/${leg.segments.length} · ${segment.mode}` : leg.label
-        const label = `${labelTitle}${part && leg.segments.length === 1 ? part : ""}\n${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}`
+        const label = `${labelTitle}${part && leg.segments.length === 1 ? part : ""}${endpoints ? ` · ${endpoints}` : ""}\n${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}${boarding ? `\n${boarding}` : ""}`
         let anchor: [number, number] | null = coordinates[coordinateIndex]
-        const lineOffset = (days.indexOf(day) - (days.length - 1) / 2) * 2.5 + (day.legs.indexOf(leg) - (day.legs.length - 1) / 2) * 1.4
+        const lineOffset = (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (day.legs.indexOf(leg) - (day.legs.length - 1) / 2) * 1.4
         if (map && coordinates.length > 1 && lineOffset !== 0) {
           const before = map.project(coordinates[Math.max(0, coordinateIndex - 1)])
           const after = map.project(coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)])
@@ -188,12 +227,13 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
         anchor = collisionSafeLabelAnchor(map, anchor, coordinates[Math.max(0, coordinateIndex - 1)], coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)], places, label, occupiedLabels)
         if (!anchor) continue
         occupiedLabels.push(anchor)
-        features.push({ type: "Feature", id: `label:${leg.id}:${segment.id}`, properties: { routeId: leg.id, label, color: routePalette[days.indexOf(day) % routePalette.length] }, geometry: { type: "Point", coordinates: anchor } })
+        features.push({ type: "Feature", id: `label:${leg.id}:${segment.id}`, properties: { routeId: leg.id, label, color: routePalette[paletteIndex % routePalette.length] }, geometry: { type: "Point", coordinates: anchor } })
       }
     }
     const activity = day.activities.find((item) => item.id === selectedActivityId)
     if (!activity) continue
     for (const [segmentIndex, segment] of (activity.segments ?? []).entries()) {
+      if (visibleModes !== null && !visibleModes.includes(segment.mode)) continue
       const coordinates = mapSegmentCoordinates(segment)
       if (!coordinates) continue
       const coordinateIndex = Math.floor((coordinates.length - 1) / 2)
@@ -202,7 +242,9 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
       const duration = segment.durationMinutes === null ? (locale === "ko" ? "소요 시간 미확인" : "duration unknown") : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " est.") : ""}`
       const part = activity.segments!.length > 1 ? ` · ${segmentIndex + 1}/${activity.segments!.length}` : ""
       const timingLabel = departure && arrival ? `${departure} → ${arrival} · ${duration}` : `depart ${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
-      const label = `${activity.title}${part}\n${segment.mode} · ${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}`
+      const endpoints = endpointLabel(segment)
+      const boarding = boardingLabel(segment)
+      const label = `${activity.title}${part}${endpoints ? ` · ${endpoints}` : ""}\n${segment.mode} · ${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}${boarding ? `\n${boarding}` : ""}`
       let anchor: [number, number] | null = coordinates[coordinateIndex]
       if (map && coordinates.length > 1) {
         const before = map.project(coordinates[Math.max(0, coordinateIndex - 1)])
@@ -214,7 +256,7 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
       anchor = collisionSafeLabelAnchor(map, anchor, coordinates[Math.max(0, coordinateIndex - 1)], coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)], places, label, occupiedLabels)
       if (!anchor) continue
       occupiedLabels.push(anchor)
-      features.push({ type: "Feature", id: `label:activity:${activity.id}:${segment.id}`, properties: { routeId: activity.id, label, color: routePalette[days.indexOf(day) % routePalette.length] }, geometry: { type: "Point", coordinates: anchor } })
+      features.push({ type: "Feature", id: `label:activity:${activity.id}:${segment.id}`, properties: { routeId: activity.id, label, color: routePalette[paletteIndex % routePalette.length] }, geometry: { type: "Point", coordinates: anchor } })
     }
   }
   return { type: "FeatureCollection", features } as FeatureCollection<GeoJSONPoint>
@@ -228,8 +270,10 @@ function syncRouteLabelMarker(
   selectedActivityId: string | null,
   places: Place[],
   locale: Locale,
+  visibleModes: string[] | null = null,
+  paletteDays: DayPlan[] = days,
 ) {
-  const features = routeLabelGeoJson(days, map, selectedLegId, selectedActivityId, places, locale).features
+  const features = routeLabelGeoJson(days, map, selectedLegId, selectedActivityId, places, locale, visibleModes, paletteDays).features
   markerRef.current.forEach((marker) => marker.remove())
   while (markerRef.current.length > features.length) markerRef.current.pop()?.remove()
   features.forEach((feature, index) => {
@@ -307,7 +351,8 @@ function fitMapCoordinates(
     frame.dataset.cameraTarget = target
     frame.dataset.cameraPadding = JSON.stringify(padding)
   }
-  map.fitBounds(bounds, { padding, maxZoom, duration: 500, ...(mobile && offsetAboveMobileOverlays ? { offset: [0, -27] as [number, number] } : {}) })
+  const options = { padding, maxZoom, ...(mobile && offsetAboveMobileOverlays ? { offset: [0, -27] as [number, number] } : {}) }
+  map.fitBounds(bounds, { ...options, duration: 500 })
 }
 
 function makeArrowImage() {
@@ -400,36 +445,57 @@ function collisionOffsets(map: MapLibreMap, places: Place[], clearance = 56): [n
   const clearsTargets = (x: number, y: number, index: number) => centers.every((other, otherIndex) =>
     otherIndex === index || Math.abs(other.x - x) >= targetSeparation || Math.abs(other.y - y) >= targetSeparation,
   )
+  const inMapBounds = (x: number, y: number) =>
+    x >= targetHalf + 4 && x <= mapBounds.width - targetHalf - 4 &&
+    y >= targetHalf + 4 && y <= mapBounds.height - targetHalf - 4
   centers.forEach((center, index) => {
-    if (clearsControls(center.x, center.y) && clearsTargets(center.x, center.y, index)) return
-    for (let radius = 48; radius <= 288; radius += 24) {
-      let replacement: { x: number; y: number } | undefined
-      for (let step = 0; step < 16; step += 1) {
-        const angle = (Math.PI * 2 * step) / 16
+    if (inMapBounds(center.x, center.y) && clearsControls(center.x, center.y) && clearsTargets(center.x, center.y, index)) return
+    let replacement: { x: number; y: number } | undefined
+    for (let radius = 48; radius <= 384 && !replacement; radius += 16) {
+      for (let step = 0; step < 32; step += 1) {
+        const angle = (Math.PI * 2 * step) / 32
         const x = center.x + Math.cos(angle) * radius
         const y = center.y + Math.sin(angle) * radius
-        if (x < targetHalf + 4 || x > mapBounds.width - targetHalf - 4 || y < targetHalf + 4 || y > mapBounds.height - targetHalf - 4) continue
+        if (!inMapBounds(x, y)) continue
         if (!clearsControls(x, y)) continue
         if (!clearsTargets(x, y, index)) continue
         replacement = { x, y }
         break
       }
-      if (!replacement) continue
-      centers[index] = replacement
-      offsets[index] = [Math.round(replacement.x - positions[index].x), Math.round(replacement.y - positions[index].y)]
-      return
     }
+    if (!replacement) {
+      let bestScore = Number.POSITIVE_INFINITY
+      for (let y = targetHalf + 4; y <= mapBounds.height - targetHalf - 4; y += 24) {
+        for (let x = targetHalf + 4; x <= mapBounds.width - targetHalf - 4; x += 24) {
+          const controlPenalty = clearsControls(x, y) ? 0 : 1_000_000
+          const overlapPenalty = centers.reduce((count, other, otherIndex) => count + Number(
+            otherIndex !== index && Math.abs(other.x - x) < targetSeparation && Math.abs(other.y - y) < targetSeparation,
+          ), 0) * 10_000
+          const distancePenalty = (x - center.x) ** 2 + (y - center.y) ** 2
+          const score = controlPenalty + overlapPenalty + distancePenalty
+          if (score < bestScore) {
+            bestScore = score
+            replacement = { x, y }
+          }
+        }
+      }
+    }
+    if (!replacement) return
+    centers[index] = replacement
+    offsets[index] = [Math.round(replacement.x - positions[index].x), Math.round(replacement.y - positions[index].y)]
   })
   return offsets
 }
 
-export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId, selectedLegId, dark, locale, offlineMapPack, onlineBasemap, coordinatePicking, previewCoordinate, onOfflinePackError, onSelectActivity, onSelectLeg, onPickCoordinate, onMapCenterChange, onOpenOfflineMaps }: Props) {
+export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, selectedActivityId, selectedLegId, playbackTime, dark, locale, offlineMapPack, onlineBasemap, coordinatePicking, previewCoordinate, onOfflinePackError, onSelectActivity, onSelectLeg, onSelectDay, onPickCoordinate, onMapCenterChange, onOpenOfflineMaps }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null)
   const markerRefs = useRef<Marker[]>([])
   const routeLabelMarkerRef = useRef<Marker[]>([])
   const previewMarkerRef = useRef<Marker | null>(null)
+  const playbackMarkerRef = useRef<Marker | null>(null)
+  const mapLoadReadyRef = useRef(false)
   const selectedLegIdRef = useRef(selectedLegId)
   const selectedActivityIdRef = useRef(selectedActivityId)
   const localeRef = useRef(locale)
@@ -439,13 +505,37 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   const [retryVersion, setRetryVersion] = useState(0)
   const [mapViewport, setMapViewport] = useState<{ center: string; zoom: string }>({ center: "", zoom: "" })
   const [mapDimensions, setMapDimensions] = useState("")
-  const [expandedRouteDayId, setExpandedRouteDayId] = useState<string | null>(null)
-  const shownDays = useMemo(() => allDays?.length ? allDays : [day], [allDays, day])
+  const [dayFilterState, setDayFilterState] = useState<{ sourceKey: string; ids: string[] | null }>({ sourceKey: "", ids: null })
+  const [visibleModes, setVisibleModes] = useState<string[] | null>(null)
+  const visibleModesRef = useRef(visibleModes)
+  const [showAllRoutes, setShowAllRoutes] = useState(false)
+  const routeTrayRef = useRef<HTMLDivElement>(null)
+  const sourceDays = useMemo(() => allDays?.length ? allDays : [day], [allDays, day])
+  const sourceDayKey = sourceDays.map((item) => item.id).join("|")
+  const visibleMapDayIds = dayFilterState.sourceKey === sourceDayKey ? dayFilterState.ids : null
+  const setVisibleMapDayIds = (next: string[] | null | ((current: string[] | null) => string[] | null)) => setDayFilterState((current) => {
+    const currentIds = current.sourceKey === sourceDayKey ? current.ids : null
+    return { sourceKey: sourceDayKey, ids: typeof next === "function" ? next(currentIds) : next }
+  })
+  const shownDays = useMemo(() => sourceDays.filter((item) => visibleMapDayIds === null || visibleMapDayIds.includes(item.id)), [sourceDays, visibleMapDayIds])
+  const comparisonVisibleDays = useMemo(() => comparisonDays?.filter((baseDay) => sourceDays.some((item) => item.id === baseDay.id) && (visibleMapDayIds === null || visibleMapDayIds.includes(baseDay.id))) ?? [], [comparisonDays, sourceDays, visibleMapDayIds])
+  const visibleModeNames = useMemo(() => {
+    const segments = [...sourceDays, ...comparisonVisibleDays].flatMap((item) => [
+      ...item.legs.flatMap((leg) => leg.segments),
+      ...item.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => activity.segments ?? []),
+    ])
+    return [...new Set(segments.map((segment) => segment.mode))].sort()
+  }, [sourceDays, comparisonVisibleDays])
   const shownDaysRef = useRef(shownDays)
+  const sourceDaysRef = useRef(sourceDays)
   const activePlaces = useMemo(() => {
-    const ids = new Set(shownDays.flatMap((shownDay) => shownDay.activities.flatMap((activity) => activity.status !== "skipped" ? [activity.placeId, activity.transport?.fromPlaceId, activity.transport?.toPlaceId].filter((placeId): placeId is string => Boolean(placeId)) : [])))
+    const mappedDays = [...shownDays, ...comparisonVisibleDays]
+    const ids = new Set(mappedDays.flatMap((shownDay) => [
+      ...shownDay.activities.flatMap((activity) => activity.status !== "skipped" ? [activity.placeId, activity.transport?.fromPlaceId, activity.transport?.toPlaceId, ...(activity.segments ?? []).flatMap((segment) => [segment.fromPlaceId, segment.toPlaceId])].filter((placeId): placeId is string => Boolean(placeId)) : []),
+      ...shownDay.legs.flatMap((leg) => leg.segments.flatMap((segment) => [segment.fromPlaceId, segment.toPlaceId].filter((placeId): placeId is string => Boolean(placeId)))),
+    ]))
     return places.filter((place) => ids.has(place.id) && place.coordinate)
-  }, [places, shownDays])
+  }, [places, shownDays, comparisonVisibleDays])
   const activePlacesRef = useRef(activePlaces)
   const layoutKeyRef = useRef(layoutKey)
   const selectedActivity = shownDays.flatMap((shownDay) => shownDay.activities).find((activity) => activity.id === selectedActivityId) ?? null
@@ -456,13 +546,33 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   const offlineDisplayZoomCap = offlineMapPack?.maxZoom ?? 19
   const selectedPlaceZoom = selectedPlace?.coordinate ? Math.min(selectedCoordinateIsVerified ? selectedPlace.coordinateKind === "venue_entrance" ? 17 : 15.5 : 13.5, offlineDisplayZoomCap) : null
   const selectedRoute = useMemo(() => selectedRouteCoordinates(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
-  const geojson = useMemo(() => buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
+  const baselineGeojson = useMemo(() => comparisonVisibleDays.length ? buildMapRouteFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline") : null, [comparisonDays, comparisonVisibleDays])
+  const visibleBaselineGeometryCount = baselineGeojson?.features.filter((feature) => visibleModes === null || (typeof feature.properties?.mode === "string" && visibleModes.includes(feature.properties.mode))).length ?? 0
+  const geojson = useMemo(() => {
+    const active = buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays)
+    return baselineGeojson ? { ...active, features: [...baselineGeojson.features, ...active.features] } : active
+  }, [shownDays, selectedLegId, selectedActivityId, sourceDays, baselineGeojson])
   const geojsonRef = useRef(geojson)
-  const transportActivities = day.activities.filter((activity) => activity.status !== "skipped" && activity.transport)
-    .sort((left, right) => Number(right.id === selectedActivityId) - Number(left.id === selectedActivityId))
-  const routeCount = day.legs.length + transportActivities.length
-  const expandedRouteList = expandedRouteDayId === day.id
-  const routeCoverage = routeGeometryCoverage([day])
+  const routeEntries = useMemo(() => shownDays.flatMap((shownDay) => {
+    const visibleSegments = (segments: DayPlan["legs"][number]["segments"]) => visibleModes === null ? segments : segments.filter((segment) => visibleModes.includes(segment.mode))
+    const legs = shownDay.legs.flatMap((leg) => {
+      const segments = visibleSegments(leg.segments)
+      if (visibleModes !== null && segments.length === 0 && !visibleModes.includes(leg.mode)) return []
+      return [{ day: shownDay, id: leg.id, title: leg.label, segmentCount: segments.length, modes: [...new Set(segments.map((segment) => segment.mode).concat(segments.length === 0 ? [leg.mode] : []))], summary: segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown"), time: segments.find((segment) => segment.departure)?.departure ?? connectionTiming(shownDay, leg).departure, kind: "leg" as const }]
+    })
+    const activities = shownDay.activities.flatMap((activity) => {
+      if (activity.status === "skipped" || !activity.transport) return []
+      const segments = visibleSegments(activity.segments ?? [])
+      if (visibleModes !== null && segments.length === 0 && !visibleModes.includes(activity.transport.mode)) return []
+      return [{ day: shownDay, id: activity.id, title: activity.title, segmentCount: segments.length, modes: [...new Set(segments.map((segment) => segment.mode).concat(segments.length === 0 ? [activity.transport.mode] : []))], summary: segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown"), time: activity.targetStart, kind: "activity" as const }]
+    })
+    return [...legs, ...activities]
+  }).sort((left, right) => sourceDays.indexOf(left.day) - sourceDays.indexOf(right.day) || (left.time ?? "99:99").localeCompare(right.time ?? "99:99")), [shownDays, locale, sourceDays, visibleModes])
+  useEffect(() => {
+    if (routeTrayRef.current) routeTrayRef.current.scrollTop = 0
+  }, [sourceDayKey, visibleMapDayIds, visibleModes])
+  const routeCount = routeEntries.length
+  const routeCoverage = routeGeometryCoverage(shownDays, visibleModes === null ? null : new Set(visibleModes))
   const routeGeometrySummary = locale === "ko"
     ? `구간 ${routeCoverage.mapped}/${routeCoverage.total} · 확인 ${routeCoverage.verified} · 참고 ${routeCoverage.reference} · 도식 ${routeCoverage.schematic} · 미확인 ${routeCoverage.unknown}`
     : `${routeCoverage.mapped}/${routeCoverage.total} segments · ${routeCoverage.verified} verified · ${routeCoverage.reference} reference · ${routeCoverage.schematic} schematic · ${routeCoverage.unknown} unknown`
@@ -488,10 +598,12 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
             : (locale === "ko" ? "배경 지도 없음" : "No basemap")
 
   useEffect(() => { shownDaysRef.current = shownDays }, [shownDays])
+  useEffect(() => { sourceDaysRef.current = sourceDays }, [sourceDays])
   useEffect(() => { selectedLegIdRef.current = selectedLegId }, [selectedLegId])
   useEffect(() => { selectedActivityIdRef.current = selectedActivityId }, [selectedActivityId])
   useEffect(() => { localeRef.current = locale }, [locale])
   useEffect(() => { coordinatePickingRef.current = coordinatePicking }, [coordinatePicking])
+  useEffect(() => { visibleModesRef.current = visibleModes }, [visibleModes])
   useEffect(() => { activePlacesRef.current = activePlaces }, [activePlaces])
   useEffect(() => { geojsonRef.current = geojson }, [geojson])
 
@@ -575,6 +687,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       style: usesOnlineBasemap ? (dark ? DARK_ONLINE_MAP_STYLE : ONLINE_MAP_STYLE) : inlineStyle,
     })
     mapRef.current = map
+    mapLoadReadyRef.current = Boolean(map.isStyleLoaded())
     let resizeFrame = 0
     const resizeMap = () => {
       cancelAnimationFrame(resizeFrame)
@@ -591,7 +704,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
     map.addControl(new NavigationControl({ showCompass: false }), "top-right")
     map.addControl(new AttributionControl({ compact: true }), "bottom-right")
     const updateRouteLabel = () => {
-      syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current, localeRef.current)
+      syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current, localeRef.current, visibleModesRef.current, sourceDaysRef.current)
     }
     const updateViewport = () => {
       const center = map.getCenter()
@@ -600,6 +713,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       onMapCenterChange([center.lng, center.lat])
     }
     map.on("load", () => {
+      mapLoadReadyRef.current = true
       if (usesOnlineBasemap) addOnlineRouteOverlay(map, geojsonRef.current, dark)
       else if (!map.hasImage("fieldtrip-arrow")) map.addImage("fieldtrip-arrow", makeArrowImage(), { pixelRatio: 2 })
       const routes = map.getSource("routes") as GeoJSONSource | undefined
@@ -610,8 +724,8 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       const handleRouteClick = (event: MapLayerMouseEvent) => {
         if (coordinatePickingRef.current) return
         const properties = event.features?.[0]?.properties
-        if (typeof properties?.legId === "string") onSelectLeg(properties.legId)
-        else if (typeof properties?.activityId === "string") onSelectActivity(properties.activityId)
+        if (typeof properties?.legId === "string") onSelectLeg(properties.legId, typeof properties.dayId === "string" ? properties.dayId : undefined)
+        else if (typeof properties?.activityId === "string") onSelectActivity(properties.activityId, typeof properties.dayId === "string" ? properties.dayId : undefined)
       }
       map.on("click", "route-lines-verified", handleRouteClick)
       map.on("click", "route-lines-reference", handleRouteClick)
@@ -652,6 +766,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       routeLabelMarkerRef.current = []
       map.remove()
       mapRef.current = null
+      mapLoadReadyRef.current = false
     }
     // Map creation owns a stable instance. Data and callbacks update in separate effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -698,16 +813,67 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    if (map.loaded()) syncRouteLabelMarker(map, routeLabelMarkerRef, shownDays, selectedLegId, selectedActivityId, activePlaces, locale)
-  }, [selectedLegId, selectedActivityId, shownDays, activePlaces, locale])
+    const verified = ["==", ["get", "geometryQuality"], "verified"] as FilterSpecification
+    const reference = ["==", ["get", "geometryQuality"], "reference"] as FilterSpecification
+    const schematic = ["==", ["get", "geometryQuality"], "schematic"] as FilterSpecification
+    const quality = ["any", verified, reference] as FilterSpecification
+    const directional = ["all", ["==", ["get", "directional"], true], quality] as FilterSpecification
+    const filters: [string, FilterSpecification][] = [
+      ["route-casing", routeFilter(quality, visibleModes)],
+      ["route-lines-verified", routeFilter(verified, visibleModes)],
+      ["route-lines-reference", routeFilter(reference, visibleModes)],
+      ["route-lines-schematic", routeFilter(schematic, visibleModes)],
+      ["route-arrows", routeFilter(directional, visibleModes)],
+    ]
+    for (const [id, filter] of filters) if (map.getLayer(id)) map.setFilter(id, filter)
+  }, [visibleModes, status])
 
   useEffect(() => {
     const map = mapRef.current
-    const points = activePlaces.flatMap((place) => place.coordinate ? [place.coordinate] : [])
+    if (!map) return
+    const timedSegments = [
+      ...day.legs.flatMap((leg) => {
+        const timing = connectionTiming(day, leg)
+        return leg.segments.map((segment) => ({ segment, departure: segment.departure ?? (leg.segments.length === 1 ? timing.departure : null), arrival: segment.arrival ?? (leg.segments.length === 1 ? timing.arrival : null) }))
+      }),
+      ...day.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => (activity.segments ?? []).map((segment) => ({ segment, departure: segment.departure ?? activity.targetStart, arrival: segment.arrival ?? activity.targetEnd }))),
+    ]
+    const position = timedSegments.map(({ segment, departure, arrival }) => plannedPositionOnRoute(
+      mapSegmentCoordinates(segment), departure, arrival, playbackTime,
+      segment.geometryQuality === "verified" || (segment.geometryQuality === "reference" && segment.geometryDirection === "forward"),
+    )).find((coordinate) => coordinate !== null) ?? null
+    playbackMarkerRef.current?.remove()
+    playbackMarkerRef.current = null
+    if (!position) return
+    const cursor = document.createElement("div")
+    cursor.className = "map-plan-playhead"
+    cursor.setAttribute("role", "img")
+    cursor.setAttribute("aria-label", `${locale === "ko" ? "계획 경로 위치" : "Planned route position"} · ${String(Math.floor(playbackTime / 60)).padStart(2, "0")}:${String(playbackTime % 60).padStart(2, "0")} · ${locale === "ko" ? "실시간 위치 아님" : "not live location"}`)
+    cursor.title = cursor.getAttribute("aria-label") ?? "Planned route position"
+    playbackMarkerRef.current = new Marker({ element: cursor, anchor: "center" }).setLngLat(position).addTo(map)
+    return () => { playbackMarkerRef.current?.remove(); playbackMarkerRef.current = null }
+  }, [day, playbackTime, locale, mapViewport.center, status])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    if (mapLoadReadyRef.current || map.isStyleLoaded()) syncRouteLabelMarker(map, routeLabelMarkerRef, shownDays, selectedLegId, selectedActivityId, activePlaces, locale, visibleModes, sourceDays)
+  }, [selectedLegId, selectedActivityId, shownDays, activePlaces, locale, visibleModes, sourceDays])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const shownRouteDays = [...shownDays, ...comparisonVisibleDays]
+    const routePoints = shownRouteDays.flatMap((shownDay) => [
+      ...shownDay.legs.flatMap((leg) => leg.segments),
+      ...shownDay.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => activity.segments ?? []),
+    ]).filter((segment) => visibleModes === null || visibleModes.includes(segment.mode)).flatMap((segment) => mapSegmentCoordinates(segment) ?? [])
+    const points = [...activePlaces.flatMap((place) => place.coordinate ? [place.coordinate] : []), ...routePoints]
     const layoutChanged = layoutKeyRef.current !== layoutKey
     layoutKeyRef.current = layoutKey
     if (!map || selectedRoute || points.length === 0) return
+    let cancelled = false
     const fitActivePlaces = () => {
+      if (cancelled) return
       map.resize()
       if (selectedPlace?.coordinate && selectedPlaceZoom !== null) {
         map.flyTo({ center: selectedPlace.coordinate, zoom: selectedPlaceZoom, duration: 500 })
@@ -720,15 +886,18 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       fitMapCoordinates(map, points, layoutKey, 14, "places", true)
     }
     const fitWhenReady = () => {
-      if (map.loaded()) fitActivePlaces()
-      else map.once("idle", fitWhenReady)
+      if (cancelled) return
+      if (mapLoadReadyRef.current || map.isStyleLoaded()) fitActivePlaces()
+      else {
+        map.once("load", fitWhenReady)
+      }
     }
     const mobile = window.matchMedia("(max-width: 720px)").matches
     const sheet = mobile && layoutChanged ? document.getElementById("plan-pane") : null
     if (sheet) {
       let completed = false
       const finish = () => {
-        if (completed) return
+        if (completed || cancelled) return
         completed = true
         sheet.removeEventListener("transitionend", onTransitionEnd)
         fitWhenReady()
@@ -739,14 +908,18 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       sheet.addEventListener("transitionend", onTransitionEnd)
       const fallback = window.setTimeout(finish, 240)
       return () => {
+        cancelled = true
         sheet.removeEventListener("transitionend", onTransitionEnd)
         window.clearTimeout(fallback)
-        map.off("idle", fitWhenReady)
+        map.off("load", fitWhenReady)
       }
     }
     fitWhenReady()
-    return () => { map.off("idle", fitWhenReady) }
-  }, [activePlaces, day.id, layoutKey, offlineMapPack?.maxZoom, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute])
+    return () => {
+      cancelled = true
+      map.off("load", fitWhenReady)
+    }
+  }, [activePlaces, comparisonVisibleDays, day.id, layoutKey, offlineMapPack?.maxZoom, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute, shownDays, visibleModes])
 
   useEffect(() => {
     const map = mapRef.current
@@ -790,16 +963,23 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
       const point = document.createElement("span")
       point.className = `map-place-dot${place.id === day.activities.find((activity) => activity.id === selectedActivityId)?.placeId ? " is-selected" : ""}`
       const placeDayIndex = shownDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
-      point.style.setProperty("--day-accent", routePalette[Math.max(0, placeDayIndex) % routePalette.length])
+      const stableDayIndex = sourceDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
+      point.style.setProperty("--day-accent", routePalette[Math.max(0, stableDayIndex >= 0 ? stableDayIndex : placeDayIndex) % routePalette.length])
       point.setAttribute("aria-hidden", "true")
       element.append(point)
       element.addEventListener("click", () => {
-        const activity = shownDays.flatMap((shownDay) => shownDay.activities).find((item) => item.placeId === place.id && item.status !== "skipped")
-        if (activity) onSelectActivity(activity.id)
+        const owningDay = shownDays.find((shownDay) => shownDay.id === day.id && shownDay.activities.some((activity) => activity.placeId === place.id && activity.status !== "skipped"))
+          ?? shownDays.find((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id && activity.status !== "skipped"))
+        const activity = owningDay?.activities.find((item) => item.placeId === place.id && item.status !== "skipped")
+        if (activity && owningDay) onSelectActivity(activity.id, owningDay.id)
+        else {
+          const routeOwner = shownDays.flatMap((shownDay) => shownDay.legs.map((leg) => ({ shownDay, leg }))).find(({ leg }) => leg.segments.some((segment) => segment.fromPlaceId === place.id || segment.toPlaceId === place.id))
+          if (routeOwner) onSelectLeg(routeOwner.leg.id, routeOwner.shownDay.id)
+        }
       })
       return new Marker({ element, anchor: "center", offset: new MapPoint(offsetX, offsetY) }).setLngLat(place.coordinate!).addTo(map)
     })
-  }, [activePlaces, day.activities, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, selectedActivityId, shownDays])
+  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, selectedActivityId, shownDays, sourceDays])
 
   useEffect(() => {
     const map = mapRef.current
@@ -840,7 +1020,7 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
   }, [dark])
 
   return (
-    <section className="map-frame" aria-label="Trip map" data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length} data-has-route-tray={day.activities.length > 0 || day.legs.length > 0} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
+    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
       <div ref={container} className="map-canvas" />
       {selectedPlace?.coordinate && selectedPlaceZoom !== null && <button
         type="button"
@@ -865,25 +1045,55 @@ export function MapCanvas({ day, allDays, layoutKey, places, selectedActivityId,
         {showOfflineMapAction && <button type="button" className="map-status-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={14} aria-hidden="true" /><span>{label(locale, "offlineMaps")}</span></button>}
         {showMapRetryAction && <button type="button" className="map-status-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={14} aria-hidden="true" /><span>{label(locale, "retryMap")}</span></button>}
       </div>
-      {(day.activities.length > 0 || day.legs.length > 0) && <div className="map-route-tray" aria-label="Route references for this day">
-        <div className="map-tray-title"><span>{day.label}</span><small data-testid="map-route-geometry-status" aria-label={routeGeometrySummary}><span className="map-route-geometry-full">{routeGeometrySummary}</span><span className="map-route-geometry-compact" aria-hidden="true">{compactRouteGeometrySummary}</span></small>{showOfflineMapAction && <button type="button" className="map-tray-offline-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={15} aria-hidden="true" /></button>}{showMapRetryAction && <button type="button" className="map-tray-retry-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={15} aria-hidden="true" /></button>}</div>
+      {(routeEntries.length > 0 || day.activities.length > 0 || day.legs.length > 0) && <div ref={routeTrayRef} className="map-route-tray" aria-label={allDays?.length ? (locale === "ko" ? "여행 지도 경로" : "Trip map routes") : (locale === "ko" ? "오늘 경로" : "Day routes")}>
+        <div className="map-tray-title"><span>{allDays?.length ? (locale === "ko" ? `전체 여행 · ${shownDays.length}/${allDays.length}일` : `Trip · ${shownDays.length}/${allDays.length} days`) : day.label}</span><small data-testid="map-route-geometry-status" aria-label={routeGeometrySummary}><span className="map-route-geometry-full">{routeGeometrySummary}</span><span className="map-route-geometry-compact" aria-hidden="true">{compactRouteGeometrySummary}</span></small>{showOfflineMapAction && <button type="button" className="map-tray-offline-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={15} aria-hidden="true" /></button>}{showMapRetryAction && <button type="button" className="map-tray-retry-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={15} aria-hidden="true" /></button>}</div>
+        {comparisonDays && visibleBaselineGeometryCount === 0 && <div className="map-tray-empty baseline-map-empty" role="status" data-testid="baseline-map-empty">{locale === "ko" ? "선택한 날짜와 교통수단의 기준안 경로 참조가 없습니다." : "No baseline route geometry for these dates and modes."}</div>}
+        {allDays && allDays.length > 1 && <div className="map-filter-strip" role="group" aria-label={locale === "ko" ? "표시할 날짜" : "Days shown"}>
+          <button type="button" className={`map-filter-chip${visibleMapDayIds === null ? " active" : ""}`} aria-pressed={visibleMapDayIds === null} onClick={() => { setShowAllRoutes(false); setVisibleMapDayIds(null) }}>{locale === "ko" ? "전체" : "All"}</button>
+          {allDays.map((mapDay, index) => {
+            const active = visibleMapDayIds === null || visibleMapDayIds.includes(mapDay.id)
+            const dateLabel = mapDay.date.slice(5).replace("-", "/")
+            return <button type="button" key={mapDay.id} className={`map-filter-chip map-day-chip${active ? " active" : ""}`} aria-pressed={active} title={`${mapDay.label} · ${mapDay.date}`} onClick={() => {
+              setShowAllRoutes(false)
+              const shown = visibleMapDayIds ?? allDays.map((item) => item.id)
+              const removing = shown.includes(mapDay.id)
+              const next = removing ? shown.filter((id) => id !== mapDay.id) : [...shown, mapDay.id]
+              if (next.length === 0) {
+                setVisibleMapDayIds(null)
+                onSelectDay(day.id)
+                return
+              }
+              const nextIds = next.length === allDays.length ? null : next
+              setVisibleMapDayIds(nextIds)
+              const remaining = nextIds ?? allDays.map((item) => item.id)
+              const preferred = !removing ? mapDay.id : day.id
+              onSelectDay(remaining.includes(preferred) ? preferred : remaining[0])
+            }}><i style={{ backgroundColor: routePalette[index % routePalette.length] }} aria-hidden="true" />{dateLabel}</button>
+          })}
+        </div>}
+        {visibleModeNames.length > 1 && <div className="map-filter-strip mode-filter-strip" role="group" aria-label={locale === "ko" ? "표시할 교통수단" : "Travel modes shown"}>
+          <button type="button" className={`map-filter-chip${visibleModes === null ? " active" : ""}`} aria-pressed={visibleModes === null} onClick={() => { setShowAllRoutes(false); setVisibleModes(null) }}>{locale === "ko" ? "전체" : "All modes"}</button>
+          {visibleModeNames.map((mode) => {
+            const active = visibleModes === null || visibleModes.includes(mode)
+            return <button type="button" key={mode} data-mode={mode} className={`map-filter-chip${active ? " active" : ""}`} aria-pressed={active} onClick={() => {
+              setShowAllRoutes(false)
+              setVisibleModes((current) => {
+                const next = current === null ? visibleModeNames.filter((item) => item !== mode) : current.includes(mode) ? current.filter((item) => item !== mode) : [...current, mode]
+                return next.length === visibleModeNames.length ? null : next
+              })
+            }}>{modeLabel(mode, locale)}</button>
+          })}
+        </div>}
         {routeCount ? <>
-          {(expandedRouteList ? day.legs : day.legs.slice(0, 3)).map((leg) => {
-          const segmentSummary = leg.segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown")
-          return <button type="button" className={`route-tray-row${leg.id === selectedLegId ? " active" : ""}`} data-leg-id={leg.id} key={leg.id} onClick={() => onSelectLeg(leg.id)}>
-            <span className="route-tray-mark" aria-hidden="true">↗</span>
-            <span className="route-tray-copy"><strong>{leg.label}</strong><small>{segmentSummary}</small></span>
-          </button>
+          {(showAllRoutes ? routeEntries : routeEntries.slice(0, 3)).map((entry, index) => {
+            const shortDate = entry.day.date.slice(5).replace("-", "/")
+            const common = <><span className="route-tray-mark" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><span className="route-tray-copy"><small className="route-tray-day">{allDays?.length ? `${shortDate} · ` : ""}{entry.time ?? "—"}</small><strong>{entry.title}</strong><small>{entry.summary}</small></span></>
+            return entry.kind === "leg"
+              ? <button type="button" className={`route-tray-row${entry.id === selectedLegId ? " active" : ""}`} data-leg-id={entry.id} data-day-id={entry.day.id} data-modes={entry.modes.join(",")} data-segment-count={entry.segmentCount} key={`${entry.day.id}:${entry.id}`} title={`${entry.day.label} · ${entry.title}`} onClick={() => onSelectLeg(entry.id, entry.day.id)}>{common}</button>
+              : <button type="button" className={`route-tray-row${entry.id === selectedActivityId ? " active" : ""}`} data-activity-id={entry.id} data-day-id={entry.day.id} data-modes={entry.modes.join(",")} data-segment-count={entry.segmentCount} key={`${entry.day.id}:${entry.id}`} title={`${entry.day.label} · ${entry.title}`} onClick={() => onSelectActivity(entry.id, entry.day.id)}>{common}</button>
           })}
-          {(expandedRouteList ? transportActivities : transportActivities.slice(0, Math.max(0, 3 - day.legs.length))).map((activity) => {
-            const segmentSummary = activity.segments?.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown")
-            return <button type="button" className={`route-tray-row${activity.id === selectedActivityId ? " active" : ""}`} data-activity-id={activity.id} key={activity.id} onClick={() => onSelectActivity(activity.id)}>
-              <span className="route-tray-mark" aria-hidden="true">↗</span>
-              <span className="route-tray-copy"><strong>{activity.title}</strong><small>{segmentSummary}</small></span>
-            </button>
-          })}
-        </> : <div className="map-tray-empty">No route references are attached to this date.</div>}
-          {routeCount > 3 && <button type="button" className="map-tray-more" aria-expanded={expandedRouteList} onClick={() => setExpandedRouteDayId(expandedRouteList ? null : day.id)}>{expandedRouteList ? (locale === "ko" ? "경로 접기" : "Show fewer routes") : locale === "ko" ? `경로 ${routeCount - 3}개 더 보기` : `Show all ${routeCount} route references`}</button>}
+        </> : <div className="map-tray-empty">{locale === "ko" ? "선택한 날짜에 경로가 없습니다." : "No routes in the selected dates."}</div>}
+          {routeCount > 3 && <button type="button" className="map-tray-more" aria-expanded={showAllRoutes} onClick={() => setShowAllRoutes((shown) => !shown)}>{showAllRoutes ? (locale === "ko" ? "경로 접기" : "Show fewer routes") : locale === "ko" ? `경로 ${routeCount - 3}개 더 보기` : `Show all ${routeCount} routes`}</button>}
       </div>}
     </section>
   )

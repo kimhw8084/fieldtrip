@@ -86,6 +86,7 @@ const activity = z.object({
   localTitle: z.string().max(500).nullable(),
   kind: z.enum(["place", "meal", "rest", "transport", "logistics", "event", "other"]),
   priority: z.enum(["core", "strong", "optional", "recovery"]),
+  priorityEvidenceStatus: z.enum(["verified", "planned", "estimate", "unverified", "stale", "conflict", "unknown"]).optional(),
   status: z.enum(["planned", "done", "skipped"]),
   targetStart: time,
   targetEnd: time,

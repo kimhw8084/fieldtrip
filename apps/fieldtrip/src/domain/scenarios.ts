@@ -26,7 +26,7 @@ export function createConditionalScenario(trip: Trip, plan: ConditionalPlan, ski
   for (const activityId of new Set(skippedActivityIds)) {
     const activity = scenario.days.flatMap((day) => day.activities).find((item) => item.id === activityId)
     if (!activity || activity.status !== "planned") throw new Error("Choose an active planned stop from this trip.")
-    if (activity.fixed || activity.priority === "core") throw new Error("Fixed and core activities need a separate confirmation before skipping.")
+    if (activity.fixed || activity.priority === "core" || activity.priorityEvidenceStatus === "unknown") throw new Error("Fixed, core, and unknown-priority activities need a separate confirmation before skipping.")
     scenario = setActivityStatus(scenario, activityId, "skipped", `Conditional alternative: ${plan.trigger}`)
   }
   return scenario
@@ -43,8 +43,8 @@ export function setActivityStatus(scenarioInput: Scenario, activityId: string, s
   if (!day) throw new Error("Activity was not found.")
   const index = day.activities.findIndex((item) => item.id === activityId)
   const target = day.activities[index]
-  if (status === "skipped" && (target.fixed || target.priority === "core") && !options.allowProtectedSkip) {
-    throw new Error("Fixed and core activities need a separate confirmation before skipping.")
+  if (status === "skipped" && (target.fixed || target.priority === "core" || target.priorityEvidenceStatus === "unknown") && !options.allowProtectedSkip) {
+    throw new Error("Fixed, core, and unknown-priority activities need a separate confirmation before skipping.")
   }
   const before = day.activities[index].status
   if (before === status) return scenario

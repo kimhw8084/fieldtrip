@@ -76,6 +76,7 @@ export interface Activity {
   localTitle: string | null
   kind: ActivityKind
   priority: Priority
+  priorityEvidenceStatus?: EvidenceStatus
   status: ActivityStatus
   targetStart: string | null
   targetEnd: string | null

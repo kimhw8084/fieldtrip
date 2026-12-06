@@ -2,7 +2,7 @@ import { Component, Suspense, lazy, useEffect, useRef, useState, type ChangeEven
 import {
   ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, CloudSun, Footprints,
   Compass, Flag, Heart, MapPin, Moon, MoreHorizontal, Plus, RefreshCw, RotateCcw,
-  Search, Settings2, Sun, Trash2, Undo2, WalletCards, X,
+  Pause, Play, Search, Settings2, Sun, Trash2, Undo2, WalletCards, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { MlitRailReference } from "@/components/MlitRailReference"
@@ -34,7 +34,7 @@ import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weathe
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
 import { buildOperatorSchedule, operatorScheduleInputFor, type OperatorScheduleInput } from "@/domain/operator-schedule"
 import { buildDirectionsUrl } from "@/domain/directions"
-import { routeContinuitySummary, routeSegmentGeometryLabel } from "@/domain/map-routes"
+import { routeContinuitySummary, routeJourneyLabel, routeSegmentGeometryLabel } from "@/domain/map-routes"
 
 type Section = "map" | "plan" | "today" | "bookings" | "more"
 type Sheet = "compact" | "expanded" | "full"
@@ -179,6 +179,7 @@ function statusLabel(activity: Activity, locale: Locale) {
   if (activity.priority === "core") return label(locale, "core")
   if (activity.priority === "strong") return label(locale, "strong")
   if (activity.priority === "recovery") return label(locale, "recovery")
+  if (activity.priorityEvidenceStatus === "unknown") return locale === "ko" ? "우선순위 미확인" : "Priority unknown"
   return label(locale, "optional")
 }
 
@@ -252,8 +253,11 @@ export default function App() {
   const [mapCenter, setMapCenter] = useState<[number, number] | null>(null)
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [mapAllDates, setMapAllDates] = useState(false)
+  const [showBaselineOverlay, setShowBaselineOverlay] = useState(false)
   const [onlineBasemap, setOnlineBasemap] = useState(false)
   const [scrubTime, setScrubTime] = useState(9 * 60)
+  const [isTimePlaying, setIsTimePlaying] = useState(false)
+  const playbackTimeRef = useRef(scrubTime)
   const [diffOpen, setDiffOpen] = useState(false)
   const [modal, setModal] = useState<Modal>(null)
   const [pendingSkip, setPendingSkip] = useState<string | null>(null)
@@ -283,6 +287,7 @@ export default function App() {
     try { return window.localStorage.getItem(autoRefreshWalkRoutesStorageKey) === "true" }
     catch { return false }
   })
+  useEffect(() => { playbackTimeRef.current = scrubTime }, [scrubTime])
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"))
   const undoStack = useRef<AppStore[]>([])
   const undoPersistence = useRef(Promise.resolve())
@@ -367,6 +372,8 @@ export default function App() {
 
   const activeTrip = store?.trips.find((trip) => trip.id === store.activeTripId) ?? null
   const scenario = activeTrip?.scenarios.find((item) => item.id === activeTrip.activeScenarioId) ?? null
+  const baselineScenario = activeTrip?.scenarios.find((item) => item.id === activeTrip.baseScenarioId) ?? null
+  const comparisonDays = showBaselineOverlay && scenario && baselineScenario && scenario.id !== baselineScenario.id ? baselineScenario.days : undefined
   const days = scenario?.days ?? []
   const selectedDay = days.find((day) => day.id === selectedDayId) ?? days[0] ?? null
   const selectedActivity = selectedDay?.activities.find((activity) => activity.id === selectedActivityId) ?? null
@@ -374,6 +381,24 @@ export default function App() {
   const selectedLeg = selectedDay?.legs.find((leg) => leg.id === selectedLegId) ?? null
   const activeDateIndex = Math.max(0, days.findIndex((day) => day.id === selectedDay?.id))
   const shownDays = mapAllDates ? days : []
+  useEffect(() => {
+    if (!isTimePlaying) return
+    const interval = window.setInterval(() => {
+      const next = Math.min(1439, playbackTimeRef.current + 5)
+      playbackTimeRef.current = next
+      setScrubTime(next)
+      if (selectedDay) {
+        const timed = selectedDay.activities.flatMap((activity) => activity.targetStart ? [{ activity, minute: Number(activity.targetStart.slice(0, 2)) * 60 + Number(activity.targetStart.slice(3, 5)) }] : [])
+        const nearest = timed.sort((left, right) => Math.abs(left.minute - next) - Math.abs(right.minute - next))[0]
+        if (nearest && nearest.activity.id !== selectedActivityId) {
+          setSelectedActivityId(nearest.activity.id)
+          setSelectedLegId(null)
+        }
+      }
+      if (next >= 1439) setIsTimePlaying(false)
+    }, 350)
+    return () => window.clearInterval(interval)
+  }, [isTimePlaying, selectedDay, selectedActivityId])
   const schedule = selectedDay ? calculateDay(selectedDay) : { rows: [], issues: [] }
   const readinessFocusOrder: Record<string, number> = { planned_window_buffer_unknown: 0, last_departure_unknown: 1, last_departure_unverified: 1, transport_endpoint_mismatch: 2, reconnect_required: 2, route_unknown: 3 }
   const readinessIssues = [...schedule.issues].sort((left, right) => {
@@ -1400,100 +1425,122 @@ export default function App() {
     return true
   }
 
-  const saveMlitRailReference = (dayId: string, target: RouteReferenceTarget, candidate: MlitRailRouteCandidate) => {
-    if (!store || !activeTrip || candidate.sourceUrl !== MLIT_RAIL_SOURCE_URL || candidate.licenseUrl !== MLIT_RAIL_LICENSE_URL || candidate.attribution !== MLIT_RAIL_ATTRIBUTION || candidate.archiveSha256 !== "aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f" || candidate.geometry.length < 2 || !Number.isFinite(candidate.distanceKm) || candidate.distanceKm <= 0) return false
-    if (candidate.geometry.some(([longitude, latitude]) => !Number.isFinite(longitude) || !Number.isFinite(latitude) || longitude < 139 || longitude > 143 || latitude < 41 || latitude > 45)) return false
-
-    const next = cloneStore(store)
+  const saveMlitRailReferencesBatch = (requests: { dayId: string; target: RouteReferenceTarget; candidate: MlitRailRouteCandidate }[]) => {
+    const currentStore = storeRef.current ?? store
+    if (!currentStore || !activeTrip || requests.length === 0) return { appliedKeys: [], failed: requests.length }
+    const next = cloneStore(currentStore)
     const trip = next.trips.find((item) => item.id === activeTrip.id)
-    if (!trip) return false
+    if (!trip) return { appliedKeys: [], failed: requests.length }
     let working = trip.scenarios.find((item) => item.id === trip.activeScenarioId)
-    if (!working) return false
+    if (!working) return { appliedKeys: [], failed: requests.length }
     if (working.immutable) {
       working = createScenario(trip, "Working plan")
       trip.scenarios.push(working)
       trip.activeScenarioId = working.id
     }
-    const day = working.days.find((item) => item.id === dayId)
-    if (!day) return false
-
-    let mode: TransportMode
-    let targetId: string
-    let originPlaceId: string
-    let destinationPlaceId: string
-    let activity: Activity | undefined
-    let routeLeg: RouteLeg | undefined
-    if (target.kind === "activity") {
-      targetId = target.activity.id
-      activity = day.activities.find((item) => item.id === targetId)
-      if (!activity?.transport) return false
-      mode = activity.transport.mode
-      originPlaceId = activity.transport.fromPlaceId
-      destinationPlaceId = activity.transport.toPlaceId
-    } else {
-      targetId = target.leg.id
-      routeLeg = day.legs.find((item) => item.id === targetId)
-      if (!routeLeg || routeLeg.segments.length !== 1) return false
-      mode = routeLeg.mode
-      if (routeLeg.segments[0].mode !== "unknown" && routeLeg.segments[0].mode !== mode) return false
-      const endpoints = resolveMlitRailRouteEndpointPlaces(day, routeLeg, trip.places)
-      if (!endpoints) return false
-      originPlaceId = endpoints.origin.id
-      destinationPlaceId = endpoints.destination.id
-    }
-    if (mode !== "rail" && mode !== "metro") return false
-    const originPlace = trip.places.find((item) => item.id === originPlaceId)
-    const destinationPlace = trip.places.find((item) => item.id === destinationPlaceId)
-    if (!originPlace || !destinationPlace) return false
-    if (normalizeMlitStationName(originPlace.localName ?? originPlace.name) !== normalizeMlitStationName(candidate.originName) || normalizeMlitStationName(destinationPlace.localName ?? destinationPlace.name) !== normalizeMlitStationName(candidate.destinationName)) return false
-    if ((mode === "rail" && !["11", "12"].includes(candidate.category)) || (mode === "metro" && candidate.category !== "16")) return false
-
     const checkedAt = new Date().toISOString()
-    const referenceId = `mlit-rail-reference:${targetId}`
-    const pathEvidenceId = `mlit-rail-path:${id()}`
-    const licenseEvidenceId = `mlit-rail-license:${id()}`
-    const railSourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
-    const evidenceNote = `${candidate.note} Source archive SHA-256: ${candidate.archiveSha256}. ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`
-    const pathEvidence: Evidence = {
-      id: pathEvidenceId, field: "transport_geometry", sourceUrl: candidate.sourceUrl, sourceName: railSourceName,
-      observedAt: checkedAt, validUntil: null, status: "unverified", note: evidenceNote,
-    }
-    const licenseEvidence: Evidence = {
-      id: licenseEvidenceId, field: "transport_geometry_license", sourceUrl: candidate.licenseUrl, sourceName: "CC BY 4.0 · National Land Numerical Information",
-      observedAt: checkedAt, validUntil: null, status: "unverified",
-      note: `Public railway infrastructure geometry filtered to the selected region and matched locally by exact station name, line and operator. ${candidate.attribution} Source archive SHA-256: ${candidate.archiveSha256}.`,
-    }
-    const previousGeometryQuality = routeLeg?.geometryQuality ?? activity?.transport?.geometryQuality ?? "unknown"
-    const existing = activity?.segments?.find((item) => [referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)) ?? routeLeg?.segments[0]
-    const reference: Segment = attachMlitRailCorridorReference(existing, {
-      id: referenceId, fromPlaceId: originPlaceId, toPlaceId: destinationPlaceId, mode,
-    }, candidate)
-    reference.note = `${reference.note} ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`.slice(0, 2400)
+    const appliedKeys: string[] = []
+    for (const { dayId, target, candidate } of requests) {
+      if (candidate.sourceUrl !== MLIT_RAIL_SOURCE_URL || candidate.licenseUrl !== MLIT_RAIL_LICENSE_URL || candidate.attribution !== MLIT_RAIL_ATTRIBUTION || candidate.archiveSha256 !== "aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f" || candidate.geometry.length < 2 || !Number.isFinite(candidate.distanceKm) || candidate.distanceKm <= 0) continue
+      if (candidate.geometry.some(([longitude, latitude]) => !Number.isFinite(longitude) || !Number.isFinite(latitude) || longitude < 139 || longitude > 143 || latitude < 41 || latitude > 45)) continue
+      const day = working.days.find((item) => item.id === dayId)
+      if (!day) continue
 
-    if (activity?.transport) {
-      activity.segments = [...(activity.segments ?? []).filter((item) => ![referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)), reference]
-      activity.transport.geometryQuality = "reference"
-      activity.transport.sourceUrl = activity.transport.sourceUrl ?? candidate.sourceUrl
-      activity.transport.sourceName = activity.transport.sourceName ?? railSourceName
-      activity.transport.boardAt = activity.transport.boardAt ?? candidate.originName
-      activity.transport.exitAt = activity.transport.exitAt ?? candidate.destinationName
-      activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId])]
-    } else if (routeLeg) {
-      routeLeg.segments = [reference]
-      routeLeg.geometryQuality = "reference"
-      routeLeg.reconnectRequired = false
-    } else return false
+      let mode: TransportMode
+      let targetId: string
+      let originPlaceId: string
+      let destinationPlaceId: string
+      let activity: Activity | undefined
+      let routeLeg: RouteLeg | undefined
+      if (target.kind === "activity") {
+        targetId = target.activity.id
+        activity = day.activities.find((item) => item.id === targetId)
+        if (!activity?.transport) continue
+        mode = activity.transport.mode
+        originPlaceId = activity.transport.fromPlaceId
+        destinationPlaceId = activity.transport.toPlaceId
+      } else {
+        targetId = target.leg.id
+        routeLeg = day.legs.find((item) => item.id === targetId)
+        if (!routeLeg || routeLeg.segments.length !== 1) continue
+        mode = routeLeg.mode
+        if (routeLeg.segments[0].mode !== "unknown" && routeLeg.segments[0].mode !== mode) continue
+        const endpoints = resolveMlitRailRouteEndpointPlaces(day, routeLeg, trip.places)
+        if (!endpoints) continue
+        originPlaceId = endpoints.origin.id
+        destinationPlaceId = endpoints.destination.id
+      }
+      if (mode !== "rail" && mode !== "metro") continue
+      const originPlace = trip.places.find((item) => item.id === originPlaceId)
+      const destinationPlace = trip.places.find((item) => item.id === destinationPlaceId)
+      if (!originPlace || !destinationPlace) continue
+      if (normalizeMlitStationName(originPlace.localName ?? originPlace.name) !== normalizeMlitStationName(candidate.originName) || normalizeMlitStationName(destinationPlace.localName ?? destinationPlace.name) !== normalizeMlitStationName(candidate.destinationName)) continue
+      if ((mode === "rail" && !["11", "12"].includes(candidate.category)) || (mode === "metro" && candidate.category !== "16")) continue
 
-    trip.evidence.push(pathEvidence, licenseEvidence)
-    working.edits.push({
-      id: id(), action: "evidence", activityId: targetId,
-      before: { geometryQuality: previousGeometryQuality, geometryDirection: existing?.geometryDirection ?? null, sourceUrl: existing?.sourceUrl ?? null },
-      after: { geometryQuality: "reference", geometryDirection: "unknown", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
-      at: checkedAt, reason: "Added a locally matched official rail infrastructure corridor reference.",
-    })
+      const referenceId = `mlit-rail-reference:${targetId}`
+      const pathEvidenceId = `mlit-rail-path:${id()}`
+      const licenseEvidenceId = `mlit-rail-license:${id()}`
+      const railSourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
+      const evidenceNote = `${candidate.note} Source archive SHA-256: ${candidate.archiveSha256}. ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`
+      const pathEvidence: Evidence = {
+        id: pathEvidenceId, field: "transport_geometry", sourceUrl: candidate.sourceUrl, sourceName: railSourceName,
+        observedAt: checkedAt, validUntil: null, status: "unverified", note: evidenceNote,
+      }
+      const licenseEvidence: Evidence = {
+        id: licenseEvidenceId, field: "transport_geometry_license", sourceUrl: candidate.licenseUrl, sourceName: "CC BY 4.0 · National Land Numerical Information",
+        observedAt: checkedAt, validUntil: null, status: "unverified",
+        note: `Public railway infrastructure geometry filtered to the selected region and matched locally by exact station name, line and operator. ${candidate.attribution} Source archive SHA-256: ${candidate.archiveSha256}.`,
+      }
+      const previousGeometryQuality = routeLeg?.geometryQuality ?? activity?.transport?.geometryQuality ?? "unknown"
+      const existing = activity?.segments?.find((item) => [referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)) ?? routeLeg?.segments[0]
+      const reference: Segment = attachMlitRailCorridorReference(existing, {
+        id: referenceId, fromPlaceId: originPlaceId, toPlaceId: destinationPlaceId, mode,
+      }, candidate)
+      reference.note = `${reference.note} ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`.slice(0, 2400)
+
+      if (activity?.transport) {
+        activity.segments = [...(activity.segments ?? []).filter((item) => ![referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)), reference]
+        activity.transport.geometryQuality = "reference"
+        activity.transport.sourceUrl = activity.transport.sourceUrl ?? candidate.sourceUrl
+        activity.transport.sourceName = activity.transport.sourceName ?? railSourceName
+        activity.transport.boardAt = activity.transport.boardAt ?? candidate.originName
+        activity.transport.exitAt = activity.transport.exitAt ?? candidate.destinationName
+        activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId])]
+      } else if (routeLeg) {
+        routeLeg.segments = [reference]
+        routeLeg.geometryQuality = "reference"
+        routeLeg.reconnectRequired = false
+      } else continue
+
+      trip.evidence.push(pathEvidence, licenseEvidence)
+      working.edits.push({
+        id: id(), action: "evidence", activityId: targetId,
+        before: { geometryQuality: previousGeometryQuality, geometryDirection: existing?.geometryDirection ?? null, sourceUrl: existing?.sourceUrl ?? null },
+        after: { geometryQuality: "reference", geometryDirection: "unknown", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
+        at: checkedAt, reason: "Added a locally matched official rail infrastructure corridor reference.",
+      })
+      appliedKeys.push(`${dayId}:${targetId}`)
+    }
+    if (!appliedKeys.length) return { appliedKeys, failed: requests.length }
     commit(next)
-    announce(activeTrip.locale === "ko" ? "공식 선로 참조를 시나리오에 저장했습니다. 소요 시간과 실시간 운행은 미확인입니다." : "Official corridor reference saved to this scenario. Duration and live service remain unknown.")
-    return true
+    announce(activeTrip.locale === "ko" ? `${appliedKeys.length}개 공식 선로 참조를 시나리오에 저장했습니다. 소요 시간과 실시간 운행은 미확인입니다.` : `${appliedKeys.length} official corridor references saved to this scenario. Duration and live service remain unknown.`)
+    return { appliedKeys, failed: requests.length - appliedKeys.length }
+  }
+
+  const saveMlitRailReference = (dayId: string, target: RouteReferenceTarget, candidate: MlitRailRouteCandidate) => {
+    return saveMlitRailReferencesBatch([{ dayId, target, candidate }]).appliedKeys.length === 1
+  }
+
+  const saveMlitRailTripBatch = (references: { dayId: string; legId: string; candidate: MlitRailRouteCandidate }[]) => {
+    const currentStore = storeRef.current ?? store
+    const trip = currentStore?.trips.find((item) => item.id === activeTrip?.id)
+    const scenario = trip?.scenarios.find((item) => item.id === trip.activeScenarioId)
+    const requests = references.flatMap(({ dayId, legId, candidate }) => {
+      const leg = scenario?.days.find((day) => day.id === dayId)?.legs.find((item) => item.id === legId)
+      return leg ? [{ dayId, target: { kind: "leg" as const, leg }, candidate }] : []
+    })
+    const result = saveMlitRailReferencesBatch(requests)
+    return { ...result, failed: result.failed + references.length - requests.length }
   }
 
   const undo = async () => {
@@ -1575,7 +1622,7 @@ export default function App() {
   }
 
   const handleActivityStatus = (activity: Activity, status: Activity["status"]) => {
-    if (status === "skipped" && (activity.fixed || activity.priority === "core")) {
+    if (status === "skipped" && (activity.fixed || activity.priority === "core" || activity.priorityEvidenceStatus === "unknown")) {
       setPendingSkip(activity.id)
       setModal("skip")
       return
@@ -1670,6 +1717,7 @@ export default function App() {
     if (place) activity.placeId = place.id
     activity.kind = String(form.get("kind") || "place") as ActivityKind
     activity.priority = String(form.get("priority") || "optional") as Activity["priority"]
+    activity.priorityEvidenceStatus = "planned"
     activity.targetStart = String(form.get("targetStart") || "") || null
     activity.targetEnd = String(form.get("targetEnd") || "") || null
     activity.targetTimeText = activity.targetStart && activity.targetEnd ? `${activity.targetStart}–${activity.targetEnd}` : null
@@ -2158,6 +2206,7 @@ export default function App() {
   }
 
   const scrubToTime = (value: number) => {
+    setIsTimePlaying(false)
     setScrubTime(value)
     if (!selectedDay) return
     const timed = selectedDay.activities.flatMap((activity) => activity.targetStart ? [{ activity, value: Number(activity.targetStart.slice(0, 2)) * 60 + Number(activity.targetStart.slice(3)) }] : [])
@@ -2253,10 +2302,6 @@ export default function App() {
               <div><strong>{selectedDay.legs.filter((leg) => leg.segments.some((segment) => segment.geometry)).length}</strong><span>{activeTrip.locale === "ko" ? "경로 참조" : "route refs"}</span></div>
               <div><strong>{schedule.issues.filter((issue) => issue.severity === "blocking").length + schedule.issues.filter((issue) => issue.severity === "unknown").length}</strong><span>{t("gaps")}</span></div>
             </div>
-            <MlitRailDayReview day={selectedDay} places={activeTrip.places} locale={activeTrip.locale} immutable={scenario.immutable} onApply={(legId, candidate) => {
-              const leg = selectedDay.legs.find((item) => item.id === legId)
-              return leg ? saveMlitRailReference(selectedDay.id, { kind: "leg", leg }, candidate) : false
-            }} />
             <details className="readiness-panel">
               <summary>
                 <span className="readiness-title"><CircleHelp size={14} /> {t("issues")}</span>
@@ -2280,6 +2325,7 @@ export default function App() {
               <Button size="sm" variant="outline" aria-label={t("reviewChanges")} onClick={() => setDiffOpen((value) => !value)}><span className="diff-dot" /> {activeTrip.locale === "ko" ? "변경" : "Changes"}</Button>
             </div>
             </>}
+            <MlitRailDayReview days={days} places={activeTrip.places} locale={activeTrip.locale} immutable={scenario.immutable} onApplyBatch={saveMlitRailTripBatch} />
             {diffOpen && <section className="diff-panel" aria-label={t("reviewChanges")}>
               <div className="section-head"><h3>{t("reviewChanges")}</h3><button className="text-button" onClick={() => setDiffOpen(false)}>{t("close")}</button></div>
               <p>{scenario.immutable ? t("baseline") : `${scenario.name} · ${[
@@ -2323,21 +2369,21 @@ export default function App() {
                     leg?.reconnectRequired && "is-unknown",
                   ].filter(Boolean).join(" ")} data-leg-id={leg?.id} type="button" onClick={() => { setSelectedLegId(leg?.id ?? null); setSelectedActivityId(activity.id); setInspectorOpen(true) }}>
                     <span className="route-glyph" aria-hidden="true">{leg?.segments.some((item) => item.kind === "walk") ? <Footprints size={16} strokeWidth={1.8} /> : <ArrowUpRight size={16} strokeWidth={1.8} />}</span>
-                    <span><strong>{leg?.segments.map((item) => `${item.mode} · ${item.kind}`).join(" + ") || "unknown · transfer"}</strong><small>{routeTiming?.departure && routeTiming.arrival ? `${routeTiming.timingSource === "planned" ? "Plan " : ""}${routeTiming.departure} → ${routeTiming.arrival}` : `${segment?.departure ?? "—"} → ${segment?.arrival ?? "—"}`} · {routeTiming?.durationMinutes === null || !routeTiming ? t("unknown") : `${Math.round(routeTiming.durationMinutes)} min ${leg?.segments.some((item) => item.durationStatus === "estimate") ? "ref" : ""}`}</small></span>
+                    <span><strong>{routeJourneyLabel(leg?.segments ?? [], activeTrip.locale)}</strong><small>{routeTiming?.departure && routeTiming.arrival ? `${routeTiming.timingSource === "planned" ? "Plan " : ""}${routeTiming.departure} → ${routeTiming.arrival}` : `${segment?.departure ?? "—"} → ${segment?.arrival ?? "—"}`} · {routeTiming?.durationMinutes === null || !routeTiming ? t("unknown") : `${Math.round(routeTiming.durationMinutes)} min ${leg?.segments.some((item) => item.durationStatus === "estimate") ? "ref" : ""}`}</small></span>
                     <span className="route-evidence">{leg?.reconnectRequired ? t("routeUnknown") : routeEvidence || t("unsourced")}</span>
                   </button>}
-                  <article className={["activity-card", selected && "is-selected", activity.status === "skipped" && "is-skipped"].filter(Boolean).join(" ")} data-activity-id={activity.id} data-priority={activity.priority} data-status={activity.status}>
+                  <article className={["activity-card", selected && "is-selected", activity.status === "skipped" && "is-skipped"].filter(Boolean).join(" ")} data-activity-id={activity.id} data-priority={activity.priorityEvidenceStatus === "unknown" ? "unknown" : activity.priority} data-status={activity.status}>
                     <button className="activity-main" type="button" onClick={() => openSelectedActivity(activity)} aria-expanded={selected}>
                       <span className="activity-index" style={{ "--day-accent": routePaletteColor(activeDateIndex) } as CSSProperties}>{String(index + 1).padStart(2, "0")}</span>
                       <span className="activity-copy"><span className="activity-time">{itineraryTime(activity, activeTrip.locale)}</span><strong>{activityName(activity, activeTrip.locale)}</strong><span className="activity-meta"><span>{statusLabel(activity, activeTrip.locale)}</span><i /> <span>{durationSummary(activity, activeTrip.locale)}</span></span></span>
-                      <span className={`priority-mark priority-${activity.priority}`} aria-label={statusLabel(activity, activeTrip.locale)} />
+                      <span className={`priority-mark priority-${activity.priorityEvidenceStatus === "unknown" ? "unknown" : activity.priority}`} aria-label={statusLabel(activity, activeTrip.locale)} />
                     </button>
                     <div className="activity-actions">
                       {activity.status === "skipped" ? <button type="button" className="text-button" onClick={() => handleActivityStatus(activity, "planned")}><RotateCcw size={13} /> {t("restore")}</button> : <>
                         <button type="button" className="icon-button tiny" aria-label={t("moveUp")} title={t("moveUp")} disabled={activity.fixed || index === 0} onClick={() => handleMove(activity, -1)}><ArrowUp size={14} /></button>
                         <button type="button" className="icon-button tiny" aria-label={t("moveDown")} title={t("moveDown")} disabled={activity.fixed || index === selectedDay.activities.length - 1} onClick={() => handleMove(activity, 1)}><ArrowDown size={14} /></button>
                         <button type="button" className="text-button" onClick={() => handleActivityStatus(activity, "skipped")}>{t("skip")}</button>
-                        {activity.priority === "optional" && !activity.fixed && <button type="button" className="text-button" onClick={() => { setPendingReplace(activity.id); setModal("replace") }}>{activeTrip.locale === "ko" ? "대체" : "Replace"}</button>}
+                        {activity.priority === "optional" && activity.priorityEvidenceStatus !== "unknown" && !activity.fixed && <button type="button" className="text-button" onClick={() => { setPendingReplace(activity.id); setModal("replace") }}>{activeTrip.locale === "ko" ? "대체" : "Replace"}</button>}
                         <button type="button" className="icon-button tiny done-action" aria-label={t("done")} title={t("done")} onClick={() => handleActivityStatus(activity, "done")}><Check size={14} /></button>
                       </>}
                     </div>
@@ -2363,7 +2409,7 @@ export default function App() {
       </aside>
 
       <main className="map-region" aria-label={t("map")}>
-        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} allDays={mapAllDates ? mapDays : undefined} layoutKey={section} places={activeTrip.places} selectedActivityId={selectedActivityId} selectedLegId={selectedLegId} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectActivity={(activityId) => { setSelectedActivityId(activityId); setSelectedLegId(null); setInspectorOpen(true) }} onSelectLeg={(legId) => { setSelectedLegId(legId); const leg = selectedDay.legs.find((item) => item.id === legId); if (leg) setSelectedActivityId(leg.toActivityId); setInspectorOpen(true) }} /></Suspense>
+        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} allDays={mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={selectedActivityId} selectedLegId={selectedLegId} playbackTime={scrubTime} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectDay={(dayId) => { setSelectedDayId(dayId); setSelectedLegId(null); setSelectedActivityId(null) }} onSelectActivity={(activityId, ownerDayId) => { if (ownerDayId) setSelectedDayId(ownerDayId); setSelectedActivityId(activityId); setSelectedLegId(null); setInspectorOpen(true) }} onSelectLeg={(legId, ownerDayId) => { if (ownerDayId) setSelectedDayId(ownerDayId); setSelectedLegId(legId); const leg = (ownerDayId ? days.find((item) => item.id === ownerDayId) : selectedDay)?.legs.find((item) => item.id === legId); if (leg) setSelectedActivityId(leg.toActivityId); setInspectorOpen(true) }} /></Suspense>
         {damagedOfflineMapPack && (section === "map" || section === "plan") && <div className="map-pack-alert" role="alert" data-testid="offline-map-recovery"><span>{activeTrip.locale === "ko" ? "오프라인 지도를 복구해야 합니다. 여행 일정은 계속 사용할 수 있습니다." : "Offline map needs repair. Your itinerary remains available."}</span><Button size="sm" variant="outline" onClick={() => navigateToSection("more")}>{activeTrip.locale === "ko" ? "복구" : "Repair"}</Button><Button size="sm" variant="outline" onClick={() => void uninstallOfflineMapPack()}>{activeTrip.locale === "ko" ? "지도 제거" : "Remove map"}</Button></div>}
         {coordinatePickPlaceId && <section className="map-pick-banner" role="region" aria-label={activeTrip.locale === "ko" ? "지도 점 선택" : "Pick a map point"}>
           <div className="map-pick-copy"><strong>{pendingMapCoordinate ? (activeTrip.locale === "ko" ? "이 점을 저장할까요?" : "Save this point?") : (activeTrip.locale === "ko" ? "지도에서 점 선택" : "Choose a point on the map")}</strong><span>{pendingMapCoordinate ? (activeTrip.locale === "ko" ? "추정 대표 지점 · 장소 입구 확인 안 됨" : "Estimated representative point · entrance not confirmed") : offlineMapPack || onlineBasemap ? (activeTrip.locale === "ko" ? "눌러 위치를 선택하거나 지도 중심 사용을 누르세요. 저장 시 추정치로 표시됩니다." : "Tap the map, or choose its center with the button. The point is saved as an estimate.") : (activeTrip.locale === "ko" ? "오프라인 팩을 설치하거나 온라인 지도를 불러오세요. 온라인 지도는 보이는 영역을 지도 제공자와 공유하며 일정은 기기에 남습니다." : "Install an offline pack or load an online map. The online map provider receives the visible map area; trip records stay on this device.")}</span>
@@ -2378,13 +2424,14 @@ export default function App() {
         <div className="map-top-controls">
           <div className="map-scope-switch"><button type="button" className={!mapAllDates ? "active" : ""} onClick={() => setMapAllDates(false)}>{t("dayMap")}</button><button type="button" className={mapAllDates ? "active" : ""} onClick={() => setMapAllDates(true)}>{t("tripMap")}</button></div>
           <div className="map-status-pills">
+            {baselineScenario && scenario && scenario.id !== baselineScenario.id && <button type="button" className={`map-provider-pill baseline-toggle${showBaselineOverlay ? " active" : ""}`} data-testid="baseline-map-toggle" aria-pressed={showBaselineOverlay} onClick={() => setShowBaselineOverlay((enabled) => !enabled)}><i aria-hidden="true" />{showBaselineOverlay ? (activeTrip.locale === "ko" ? "기준안 표시 중" : "Baseline on") : (activeTrip.locale === "ko" ? "기준안 비교" : "Compare baseline")}</button>}
             {offlineMapPack ? <span className="map-provider-pill"><Compass size={13} /> {activeTrip.locale === "ko" ? "오프라인 지역 팩" : "Offline regional pack"}</span> : <button type="button" className="map-provider-pill" aria-describedby="map-provider-note" onClick={() => setOnlineBasemap((enabled) => !enabled)}><Compass size={13} /> {onlineBasemap ? "OpenFreeMap · online" : (activeTrip.locale === "ko" ? "온라인 지도 불러오기" : "Load online map")}</button>}
             <span className="route-day-legend"><i style={{ backgroundColor: routePaletteColor(activeDateIndex) }} /> {shortDate(selectedDay.date, activeTrip.locale)}</span>
           </div>
         </div>
         {!offlineMapPack && <div className="map-provider-note" id="map-provider-note" role="note">{onlineBasemap ? activeTrip.locale === "ko" ? <>OpenFreeMap이 현재 지도 영역의 요청을 받습니다. 여행 기록은 기기에 남습니다. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">개인정보 및 이용 약관 ↗</a></> : <>OpenFreeMap receives requests for the map area in view. Trip records stay on this device. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">Privacy and terms ↗</a></> : activeTrip.locale === "ko" ? <>지도와 여행 정보는 이 기기에 남습니다. 온라인 지도를 불러오면 현재 보이는 영역이 타일 서버에 전달됩니다. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">개인정보 및 이용 약관 ↗</a></> : <>Map and trip details stay on this device. Loading the online map shares the visible area with its tile provider. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">Privacy and terms ↗</a></>}</div>}
         {selectedDay.activities.length > 0 && <div className="time-scrubber">
-          <div className="scrubber-heading"><span><Clock3 size={14} /><span className="scrubber-label-full">{t("timeScrub")}</span><span className="scrubber-label-short">{t("timeShort")}</span></span><strong>{clockValue(scrubTime)}</strong></div>
+          <div className="scrubber-heading"><span><Clock3 size={14} /><span className="scrubber-label-full">{t("timeScrub")}</span><span className="scrubber-label-short">{t("timeShort")}</span></span><strong>{clockValue(scrubTime)}</strong><button type="button" className="scrubber-play" aria-label={isTimePlaying ? (activeTrip.locale === "ko" ? "재생 일시정지" : "Pause route playback") : (activeTrip.locale === "ko" ? "계획 경로 재생" : "Play planned route")} title={isTimePlaying ? (activeTrip.locale === "ko" ? "일시정지" : "Pause") : (activeTrip.locale === "ko" ? "재생" : "Play")} onClick={() => { if (!isTimePlaying && scrubTime >= 1439) { playbackTimeRef.current = 0; setScrubTime(0) } if (!isTimePlaying) setSelectedLegId(null); setIsTimePlaying((playing) => !playing) }}>{isTimePlaying ? <Pause size={13} /> : <Play size={13} />}</button></div>
           <input type="range" min={0} max={1439} step={15} value={scrubTime} aria-label={t("timeScrub")} onChange={(event) => scrubToTime(Number(event.target.value))} />
           <small>{t("plannedOnly")}</small>
         </div>}
@@ -2474,11 +2521,11 @@ export default function App() {
             if (!candidates.length) return null
             return <fieldset className="alternative-day" key={dayPlan.id}><legend>{dayPlan.label || `Day ${dayIndex + 1}`} · {shortDate(dayPlan.date, activeTrip.locale)}</legend>
               {candidates.map((activity) => {
-                const protectedItem = activity.fixed || activity.priority === "core"
+                const protectedItem = activity.fixed || activity.priority === "core" || activity.priorityEvidenceStatus === "unknown"
                 return <label className={["alternative-stop", protectedItem && "protected"].filter(Boolean).join(" ")} key={activity.id}>
                   <input type="checkbox" name="skipActivity" value={activity.id} disabled={protectedItem} />
                   <span>{activityName(activity, activeTrip.locale)}</span>
-                  <small>{protectedItem ? (activity.fixed ? t("fixed") : t("core")) : activity.priority}</small>
+                  <small>{activity.fixed ? t("fixed") : activity.priority === "core" ? t("core") : activity.priorityEvidenceStatus === "unknown" ? (activeTrip.locale === "ko" ? "우선순위 미확인" : "Priority unknown") : activity.priority}</small>
                 </label>
               })}
             </fieldset>

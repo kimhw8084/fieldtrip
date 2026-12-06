@@ -35,6 +35,29 @@ describe("interchange trip package import", () => {
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [trip] }).success).toBe(true)
   })
 
+  it("keeps source addresses and multilingual place references attached through route matching", () => {
+    const trip = importV11TripZip(packageBytes({
+      "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [
+        { id: "start", mode: "stay", from_place: "1 Example Street", to_place: "1 Example Street", title_ko: "Origin" },
+        { id: "end", mode: "stay", from_place: "Terminal B", to_place: "Terminal B", title_ko: "Destination" },
+      ] } },
+      "places.json": [
+        { id: "station-a", name_ko: "Station A", name_ja: "駅A", address_ja: "1 Example Street", coordinate_status: "not_sourced" },
+        { id: "station-b", name_ko: "Station B", name_ja: "駅B", aliases: ["Terminal B"], coordinate_status: "not_sourced" },
+      ],
+      "routes.json": [{ id: "address-route", from_place: "1 Example Street", to_place: "Terminal B", mode: "jr", geometry_status: "not_measured" }],
+      "place_guides.json": [{ place_id: "station-a", address_en: "1 Example Street", source_ids: ["address-source"] }],
+      "evidence.json": [{ id: "address-source", scope: "Fixture address", url: "https://example.com/address", status: "reference" }],
+    }))
+
+    expect(trip.places.find((place) => place.id === "station-a")).toMatchObject({ address: "1 Example Street" })
+    expect(trip.places.find((place) => place.id === "station-a")?.evidence.map((item) => item.id)).toContain("address-source")
+    expect(trip.scenarios[0].days[0].legs[0]).toMatchObject({
+      fromActivityId: "start", toActivityId: "end", mode: "rail",
+      segments: [{ fromPlaceId: "station-a", toPlaceId: "station-b", geometry: null, geometryQuality: "unknown" }],
+    })
+  })
+
   it("labels route legs with geographic endpoints and carries source route timing", () => {
     const trip = importV11TripZip(packageBytes({
       "itinerary.json": { "2030-03-14": { date: "2030-03-14", activities: [

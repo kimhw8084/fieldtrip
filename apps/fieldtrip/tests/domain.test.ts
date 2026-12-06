@@ -146,8 +146,8 @@ describe("scenario re-planning", () => {
     ])], true)
     const plan = { id: "weather-plan", day: "Day 1", trigger: "Heavy rain", action: "Use an indoor day", preserve: ["Timed anchor"], replacementPath: null, sourceIds: [] }
     const trip = { ...tripWith([base]), conditionalPlans: [plan] }
-    expect(() => createConditionalScenario(trip, plan, ["anchor"])).toThrow(/fixed and core/i)
-    expect(() => createConditionalScenario(trip, plan, ["core"])).toThrow(/fixed and core/i)
+    expect(() => createConditionalScenario(trip, plan, ["anchor"])).toThrow(/fixed, core, and unknown-priority/i)
+    expect(() => createConditionalScenario(trip, plan, ["core"])).toThrow(/fixed, core, and unknown-priority/i)
 
     const branch = createConditionalScenario(trip, plan, ["optional"])
     const reconnection = branch.days[0].legs.find((leg) => leg.fromActivityId === "core" && leg.toActivityId === "next")
@@ -211,7 +211,7 @@ describe("scenario re-planning", () => {
   it("requires explicit confirmation before skipping a fixed optional activity", () => {
     const anchor = activity("anchor", { fixed: true, fixedReason: "Timed reservation", priority: "optional" })
     const working = scenario([day([anchor])])
-    expect(() => setActivityStatus(working, "anchor", "skipped", "User skip")).toThrow(/fixed and core activities need a separate confirmation/i)
+    expect(() => setActivityStatus(working, "anchor", "skipped", "User skip")).toThrow(/fixed, core, and unknown-priority activities need a separate confirmation/i)
     const confirmed = setActivityStatus(working, "anchor", "skipped", "User confirmed skip", { allowProtectedSkip: true })
     expect(confirmed.days[0].activities[0].status).toBe("skipped")
     expect(working.days[0].activities[0].status).toBe("planned")
@@ -226,7 +226,7 @@ describe("scenario re-planning", () => {
     expect(working.days[0].activities[0].fixed).toBe(false)
     expect(fixed.days[0].activities[0]).toMatchObject({ fixed: true, fixedReason: "Reserved departure" })
     expect(fixed.edits.at(-1)).toMatchObject({ action: "fix", activityId: "shuttle", reason: "Reserved departure" })
-    expect(() => setActivityStatus(fixed, "shuttle", "skipped", "Try to skip")).toThrow(/fixed and core activities/i)
+    expect(() => setActivityStatus(fixed, "shuttle", "skipped", "Try to skip")).toThrow(/fixed, core, and unknown-priority activities/i)
     const unlocked = setActivityFixed(fixed, "shuttle", false, "")
     expect(unlocked.days[0].activities[0]).toMatchObject({ fixed: false, fixedReason: null })
   })
