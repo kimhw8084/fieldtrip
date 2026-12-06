@@ -115,7 +115,18 @@ export interface Activity {
 
 export type SegmentKind = "ride" | "walk" | "wait" | "transfer" | "buffer" | "unknown"
 export type GeometryQuality = "verified" | "reference" | "schematic" | "unknown"
-export type GeometryReferenceModel = "pedestrian" | "auto" | "bicycle" | "multimodal"
+export type GeometryReferenceModel = "pedestrian" | "auto" | "bicycle" | "multimodal" | "transit"
+
+export interface RouteRelationReference {
+  id: string
+  name: string
+  ref: string | null
+  operator: string
+  routeType: string
+  directionInItinerary: string
+  orderedStops: string[]
+  sourceUrl: string
+}
 
 export interface OperatorSchedule {
   departure: string | null
@@ -143,7 +154,14 @@ export interface Segment {
   geometryDirection?: "forward" | "unknown"
   geometrySourceUrl?: string | null
   geometrySourceName?: string | null
+  geometrySourcePackageUrl?: string | null
   geometrySourceModel?: GeometryReferenceModel | null
+  geometrySourceRevision?: string | null
+  routeRelation?: RouteRelationReference | null
+  routeGuidanceSourceUrl?: string | null
+  routeGuidanceSourceName?: string | null
+  routeGuidanceObservedAt?: string | null
+  routeGuidanceSourceRevision?: string | null
   geometryDistanceKm?: number | null
   geometryDurationMinutes?: number | null
   geometryEndpointSnapMeters?: { from: number; to: number } | null

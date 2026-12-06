@@ -1,4 +1,5 @@
 import type { Place } from "./model"
+import { sha256 } from "@noble/hashes/sha2.js"
 
 export type PlaceCoordinate = [longitude: number, latitude: number]
 
@@ -12,13 +13,29 @@ export interface PlaceResolutionCandidate {
   sourceUrl: string
 }
 
+export type PlaceResolutionMatch = "strong" | "possible" | "weak"
+export interface PlaceResolutionJob {
+  key: string
+  placeIds: string[]
+  place: Pick<Place, "id" | "name" | "localName" | "address"> & { aliases: string[] }
+  queries: string[]
+  geographicBias: PlaceCoordinate | null
+}
+
+export interface CachedPlaceResolution {
+  fetchedAt: number
+  candidates: PlaceResolutionCandidate[]
+}
+
+export const placeResolutionCacheTtlMs = 30 * 24 * 60 * 60 * 1000
+
 function validCoordinate(coordinate: PlaceCoordinate) {
   return Number.isFinite(coordinate[0]) && Number.isFinite(coordinate[1])
     && coordinate[0] >= -180 && coordinate[0] <= 180
     && coordinate[1] >= -90 && coordinate[1] <= 90
 }
 
-export function placeResolverSearchUrl(endpointValue: string, query: string, language = "en"): string {
+export function placeResolverSearchUrl(endpointValue: string, query: string, language = "en", geographicBias: PlaceCoordinate | null = null): string {
   const endpointText = endpointValue.trim()
   if (!endpointText) throw new Error("Configure a place resolver you trust first.")
   let endpoint: URL
@@ -35,11 +52,23 @@ export function placeResolverSearchUrl(endpointValue: string, query: string, lan
   endpoint.searchParams.set("limit", "5")
   endpoint.searchParams.set("addressdetails", "0")
   endpoint.searchParams.set("accept-language", language.slice(0, 40))
+  if (geographicBias && validCoordinate(geographicBias)) {
+    const [longitude, latitude] = geographicBias
+    const span = 0.25
+    endpoint.searchParams.set("viewbox", `${longitude - span},${latitude + span},${longitude + span},${latitude - span}`)
+  }
   return endpoint.toString()
 }
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function parseCoordinateComponent(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null
+  if (typeof value !== "string" || !value.trim() || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
 }
 
 export function parsePlaceResolutionCandidates(value: unknown): PlaceResolutionCandidate[] {
@@ -49,10 +78,11 @@ export function parsePlaceResolutionCandidates(value: unknown): PlaceResolutionC
     const entry = record(item)
     if (!entry || !(entry.osm_type === "node" || entry.osm_type === "way" || entry.osm_type === "relation")) continue
     const osmId = typeof entry.osm_id === "number" ? entry.osm_id : Number(entry.osm_id)
-    const longitude = typeof entry.lon === "number" ? entry.lon : Number(entry.lon)
-    const latitude = typeof entry.lat === "number" ? entry.lat : Number(entry.lat)
+    const longitude = parseCoordinateComponent(entry.lon)
+    const latitude = parseCoordinateComponent(entry.lat)
     const displayName = typeof entry.display_name === "string" ? entry.display_name.trim().slice(0, 500) : ""
     if (!Number.isSafeInteger(osmId) || osmId < 1 || !displayName) continue
+    if (longitude === null || latitude === null) continue
     const coordinate: PlaceCoordinate = [longitude, latitude]
     if (!validCoordinate(coordinate)) continue
     candidates.push({
@@ -73,14 +103,155 @@ export async function findPlaceResolutionCandidates(
   place: Pick<Place, "name" | "localName" | "address">,
   language: string,
   fetcher: typeof fetch = fetch,
+  options: { geographicBias?: PlaceCoordinate | null; signal?: AbortSignal } = {},
 ): Promise<PlaceResolutionCandidate[]> {
   const query = [place.name, place.localName, place.address].filter((value): value is string => Boolean(value?.trim())).join(" ").slice(0, 500)
-  const response = await fetcher(placeResolverSearchUrl(endpoint, query, language), { headers: { accept: "application/json" } })
+  return findPlaceResolutionCandidatesForQuery(endpoint, query, language, fetcher, options)
+}
+
+export async function findPlaceResolutionCandidatesForQuery(
+  endpoint: string,
+  query: string,
+  language: string,
+  fetcher: typeof fetch = fetch,
+  options: { geographicBias?: PlaceCoordinate | null; signal?: AbortSignal } = {},
+): Promise<PlaceResolutionCandidate[]> {
+  const response = await fetcher(placeResolverSearchUrl(endpoint, query, language, options.geographicBias), {
+    headers: { accept: "application/json" },
+    signal: options.signal,
+  })
   if (!response.ok) throw new Error(`Place resolver returned HTTP ${response.status}.`)
   let body: unknown
   try { body = await response.json() }
   catch { throw new Error("Place resolver returned unreadable results.") }
   return parsePlaceResolutionCandidates(body)
+}
+
+function normalizeAlias(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "")
+}
+
+function placeSearchAliases(place: Place): string[] {
+  const aliases = new Set([place.name, place.localName, place.address].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim()))
+  const legacy = record(place.legacySource)
+  const source = record(legacy?.source)
+  const aliasField = /^(?:map_query|aliases?|alt_name|official_name|alternative_names?|search_aliases|name_[a-z]{2,3}(?:-[a-z0-9]+)?)$/i
+  for (const item of [legacy, source]) {
+    if (!item) continue
+    for (const [key, value] of Object.entries(item)) {
+      if (!aliasField.test(key)) continue
+      const values = Array.isArray(value) ? value : [value]
+      for (const candidate of values) {
+        if (typeof candidate === "string" && candidate.trim().length > 0 && candidate.trim().length <= 240) aliases.add(candidate.trim())
+      }
+    }
+  }
+  return [...aliases]
+}
+
+export function placeResolutionRevision(place: Pick<Place, "id" | "name" | "localName" | "address" | "coordinate" | "coordinateKind" | "evidence">): string {
+  return JSON.stringify({
+    id: place.id,
+    name: place.name,
+    localName: place.localName,
+    address: place.address,
+    coordinate: place.coordinate,
+    coordinateKind: place.coordinateKind ?? null,
+    coordinateEvidence: place.evidence.filter((item) => item.field === "coordinate").map((item) => ({ id: item.id, status: item.status, sourceUrl: item.sourceUrl, observedAt: item.observedAt, validUntil: item.validUntil })),
+  })
+}
+
+export function buildPlaceResolutionJobs(
+  places: Place[],
+  geographicBiases: ReadonlyMap<string, PlaceCoordinate> = new Map(),
+): PlaceResolutionJob[] {
+  const jobsByKey = new Map<string, PlaceResolutionJob>()
+  for (const place of places) {
+    if (place.coordinate) continue
+    const aliases = placeSearchAliases(place)
+    const names = aliases.filter((value) => value !== place.address)
+    const address = place.address?.trim() ?? ""
+    const queries = [...new Set([
+      ...names.map((name) => [name, address].filter(Boolean).join(" ")),
+      ...names,
+    ].map((query) => query.trim()).filter(Boolean))]
+    if (!queries.length) continue
+    const geographicBias = geographicBiases.get(place.id) ?? null
+    const biasKey = geographicBias ? geographicBias.map((value) => value.toFixed(2)).join(",") : ""
+    const aliasesKey = aliases.map(normalizeAlias).sort().join("|")
+    const key = `${aliasesKey}\u001f${normalizeAlias(address)}\u001f${biasKey}`
+    const existing = jobsByKey.get(key)
+    if (existing) {
+      existing.placeIds.push(place.id)
+      existing.queries = [...new Set([...existing.queries, ...queries])]
+    } else {
+      jobsByKey.set(key, { key, placeIds: [place.id], place: { id: place.id, name: place.name, localName: place.localName, address: place.address, aliases }, queries, geographicBias })
+    }
+  }
+  return [...jobsByKey.values()]
+}
+
+export function placeResolutionMatch(place: Pick<Place, "name" | "localName"> & { aliases?: string[] }, candidate: PlaceResolutionCandidate): PlaceResolutionMatch {
+  const aliases = [...new Set([place.name, place.localName, ...("aliases" in place && Array.isArray(place.aliases) ? place.aliases : [])].filter((value): value is string => Boolean(value?.trim())).map(normalizeAlias).filter(Boolean))]
+  const primaryName = normalizeAlias(candidate.displayName.split(",", 1)[0])
+  if (aliases.some((alias) => alias === primaryName)) return "strong"
+  const display = normalizeAlias(candidate.displayName)
+  if (aliases.some((alias) => alias.length >= 4 && display.includes(alias))) return "possible"
+  const words = aliases.flatMap((alias) => alias.match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+  const uniqueWords = [...new Set(words)]
+  const matchingWords = uniqueWords.filter((word) => display.includes(word)).length
+  return uniqueWords.length && matchingWords / uniqueWords.length >= 0.6 ? "possible" : "weak"
+}
+
+function distanceMeters(left: PlaceCoordinate, right: PlaceCoordinate): number {
+  const radians = Math.PI / 180
+  const latitudeDelta = (right[1] - left[1]) * radians
+  const longitudeDelta = (right[0] - left[0]) * radians
+  const haversine = Math.min(1, Math.max(0,
+    Math.sin(latitudeDelta / 2) ** 2
+      + Math.cos(left[1] * radians) * Math.cos(right[1] * radians) * Math.sin(longitudeDelta / 2) ** 2,
+  ))
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
+}
+
+export function automaticPlaceResolutionCandidate(
+  job: PlaceResolutionJob,
+  candidates: PlaceResolutionCandidate[],
+  maxDistanceMeters = 2_500,
+): PlaceResolutionCandidate | null {
+  if (!job.geographicBias || !Number.isFinite(maxDistanceMeters) || maxDistanceMeters < 0) return null
+  const exactMatches = candidates.filter((candidate) => placeResolutionMatch(job.place, candidate) === "strong")
+  if (exactMatches.length !== 1) return null
+  const [candidate] = exactMatches
+  return distanceMeters(job.geographicBias, candidate.coordinate) <= maxDistanceMeters ? candidate : null
+}
+
+export function placeResolutionCacheKey(endpoint: string, query: string, language: string, geographicBias: PlaceCoordinate | null = null): string {
+  const context = geographicBias?.map((value) => value.toFixed(4)).join(",") ?? ""
+  const digest = Array.from(sha256(new TextEncoder().encode(`${endpoint}\u0000${query}\u0000${language}\u0000${context}`)), (byte) => byte.toString(16).padStart(2, "0")).join("")
+  return `fieldtrip.place-resolution-cache.v1:${digest}`
+}
+
+export function readPlaceResolutionCache(storage: Pick<Storage, "getItem">, endpoint: string, query: string, language: string, geographicBias: PlaceCoordinate | null = null, now = Date.now()): CachedPlaceResolution | null {
+  let value: unknown
+  try { value = JSON.parse(storage.getItem(placeResolutionCacheKey(endpoint, query, language, geographicBias)) ?? "null") }
+  catch { return null }
+  const item = record(value)
+  if (!item || typeof item.fetchedAt !== "number" || !Number.isFinite(item.fetchedAt) || now < item.fetchedAt || now - item.fetchedAt > placeResolutionCacheTtlMs || !Array.isArray(item.candidates)) return null
+  try {
+    const candidates = item.candidates.map((candidate) => {
+      const entry = record(candidate)
+      if (!entry || !(entry.osmType === "node" || entry.osmType === "way" || entry.osmType === "relation") || typeof entry.osmId !== "number" || !Number.isSafeInteger(entry.osmId) || !Array.isArray(entry.coordinate) || typeof entry.displayName !== "string" || typeof entry.sourceUrl !== "string") throw new Error()
+      const coordinate = entry.coordinate as unknown[]
+      if (coordinate.length !== 2 || typeof coordinate[0] !== "number" || typeof coordinate[1] !== "number" || !validCoordinate([coordinate[0], coordinate[1]])) throw new Error()
+      return { osmType: entry.osmType as PlaceResolutionCandidate["osmType"], osmId: entry.osmId, coordinate: [coordinate[0], coordinate[1]] as PlaceCoordinate, displayName: entry.displayName, category: typeof entry.category === "string" ? entry.category : null, type: typeof entry.type === "string" ? entry.type : null, sourceUrl: entry.sourceUrl }
+    })
+    return { fetchedAt: item.fetchedAt, candidates }
+  } catch { return null }
+}
+
+export function writePlaceResolutionCache(storage: Pick<Storage, "setItem">, endpoint: string, query: string, language: string, candidates: PlaceResolutionCandidate[], geographicBias: PlaceCoordinate | null = null, now = Date.now()): void {
+  storage.setItem(placeResolutionCacheKey(endpoint, query, language, geographicBias), JSON.stringify({ fetchedAt: now, candidates }))
 }
 
 export function applyPlaceCoordinateCandidate(place: Place, candidate: PlaceResolutionCandidate, observedAt = new Date().toISOString()): Place {

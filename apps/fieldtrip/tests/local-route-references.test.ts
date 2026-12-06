@@ -154,8 +154,36 @@ describe("local route reference imports", () => {
     const first = applyLocalRouteReferencePackage(mutableScenario(), bundle)
     const second = applyLocalRouteReferencePackage(first.scenario, bundle)
     expect(second.added).toBe(0)
+    expect(second.updated).toBe(0)
     expect(second.alreadyApplied).toBe(1)
     expect(second.scenario.edits).toHaveLength(1)
     expect(() => applyLocalRouteReferencePackage(mutableScenario({ immutable: true }), bundle)).toThrow("working scenario")
+  })
+
+  it("matches a unique endpoint pair after source route identity and order change", () => {
+    const scenario = mutableScenario()
+    const leg = scenario.days[0].legs[0]
+    leg.legacySource = { sourceRouteId: "new-source-route-id", sourceRouteIndex: 12 }
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+    expect(result.added).toBe(1)
+    expect(result.unmatched).toBe(0)
+    expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
+  it("refreshes the same source when the routing graph revision changes", () => {
+    const first = applyLocalRouteReferencePackage(mutableScenario(), bundle)
+    const updatedBundle = localRouteReferencePackageSchema.parse({
+      ...bundle,
+      source: { ...source, pbfSha256: "c".repeat(64) },
+      references: [{ ...reference, coordinates: [[10.1, 10.1], [10.11, 10.11]] }],
+    })
+    const refreshed = applyLocalRouteReferencePackage(first.scenario, updatedBundle)
+    expect(refreshed.added).toBe(0)
+    expect(refreshed.updated).toBe(1)
+    expect(refreshed.scenario.days[0].legs[0].segments[0].geometry).toEqual([[10.1, 10.1], [10.11, 10.11]])
+    expect(refreshed.scenario.edits.at(-1)?.reason).toContain("newer routing graph")
+    const reapplied = applyLocalRouteReferencePackage(refreshed.scenario, updatedBundle)
+    expect(reapplied.updated).toBe(0)
+    expect(reapplied.alreadyApplied).toBe(1)
   })
 })

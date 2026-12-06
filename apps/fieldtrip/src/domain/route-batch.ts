@@ -9,6 +9,9 @@ export interface WalkRouteWorkItem {
   toPlaceId: string
   fromCoordinate: [number, number]
   toCoordinate: [number, number]
+  fromCoordinateRevision: string
+  toCoordinateRevision: string
+  legRevision: string
 }
 
 export interface WalkRouteBlocker {
@@ -22,6 +25,20 @@ export interface WalkRouteBatchPlan {
   omittedCount: number
 }
 
+export function isWalkRouteWorkItemCurrent(expected: WalkRouteWorkItem, current: WalkRouteWorkItem | undefined): boolean {
+  return Boolean(current
+    && expected.legId === current.legId
+    && expected.fromActivityId === current.fromActivityId
+    && expected.toActivityId === current.toActivityId
+    && expected.fromPlaceId === current.fromPlaceId
+    && expected.toPlaceId === current.toPlaceId
+    && expected.legRevision === current.legRevision
+    && expected.fromCoordinateRevision === current.fromCoordinateRevision
+    && expected.toCoordinateRevision === current.toCoordinateRevision
+    && JSON.stringify(expected.fromCoordinate) === JSON.stringify(current.fromCoordinate)
+    && JSON.stringify(expected.toCoordinate) === JSON.stringify(current.toCoordinate))
+}
+
 function validCoordinate(coordinate: Place["coordinate"]): coordinate is [number, number] {
   return coordinate !== null
     && Number.isFinite(coordinate[0])
@@ -30,6 +47,24 @@ function validCoordinate(coordinate: Place["coordinate"]): coordinate is [number
     && coordinate[0] <= 180
     && coordinate[1] >= -90
     && coordinate[1] <= 90
+}
+
+export function placeCoordinateRevision(place: Place): string {
+  return JSON.stringify({
+    coordinate: place.coordinate,
+    coordinateKind: place.coordinateKind ?? null,
+    evidence: place.evidence.filter((item) => item.field === "coordinate").map((item) => ({
+      id: item.id,
+      sourceUrl: item.sourceUrl,
+      observedAt: item.observedAt,
+      validUntil: item.validUntil,
+      status: item.status,
+    })),
+  })
+}
+
+export function routeLegRevision(leg: RouteLeg): string {
+  return JSON.stringify(leg)
 }
 
 function isUnresolvedWalk(leg: RouteLeg) {
@@ -63,7 +98,7 @@ function needsRouteReview(leg: RouteLeg) {
   return leg.segments.some((segment) => segment.mode === "unknown" && !isEmptyReconnectPlaceholder(segment, leg))
 }
 
-export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = 20): WalkRouteBatchPlan {
+export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = Number.MAX_SAFE_INTEGER): WalkRouteBatchPlan {
   const activityById = new Map(day.activities.map((activity) => [activity.id, activity]))
   const placeById = new Map(places.map((place) => [place.id, place]))
   const eligible: WalkRouteWorkItem[] = []
@@ -80,8 +115,9 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = 20): 
       continue
     }
 
-    const fromPlaceId = fromActivity.placeId
-    const toPlaceId = toActivity.placeId
+    const explicitEndpointSegment = leg.segments.find((segment) => segment.fromPlaceId != null || segment.toPlaceId != null)
+    const fromPlaceId = explicitEndpointSegment?.fromPlaceId ?? fromActivity.placeId
+    const toPlaceId = explicitEndpointSegment?.toPlaceId ?? toActivity.placeId
     const fromPlace = fromPlaceId ? placeById.get(fromPlaceId) : undefined
     const toPlace = toPlaceId ? placeById.get(toPlaceId) : undefined
     if (!fromPlace?.coordinate) {
@@ -106,6 +142,9 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = 20): 
       toPlaceId: toPlace.id,
       fromCoordinate: [...fromPlace.coordinate],
       toCoordinate: [...toPlace.coordinate],
+      fromCoordinateRevision: placeCoordinateRevision(fromPlace),
+      toCoordinateRevision: placeCoordinateRevision(toPlace),
+      legRevision: routeLegRevision(leg),
     })
   }
 
@@ -131,7 +170,7 @@ export function makeWalkReferenceSegment(item: WalkRouteWorkItem, route: Valhall
     exitAt: null,
     operatorPolicy: null,
     sourceUrl: route.endpointUrl,
-    sourceName: "Valhalla route engine",
+    sourceName: route.sourceName ?? "Valhalla route engine",
     note: locale === "ko"
       ? "저장된 장소 좌표 사이의 보행 경로 참조입니다. 경로와 시간은 제공자 추정치이며 좌표 정확도, 실제 입구, 겨울 길 상태, 폐쇄 여부, 유모차 접근성 및 현재 상황은 확인되지 않았습니다."
       : "Requested walking-network reference between the saved place points. The route and duration are provider estimates; endpoint precision, venue entrances, winter conditions, closures, stroller access and current conditions are not confirmed.",

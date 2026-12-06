@@ -12,21 +12,29 @@ function connectionKey(item: {
   toActivityId: string
   fromPlaceId: string
   toPlaceId: string
+  fromCoordinateRevision: string
+  toCoordinateRevision: string
+  fromCoordinate: [number, number]
+  toCoordinate: [number, number]
 }) {
-  return [item.legId, item.fromActivityId, item.toActivityId, item.fromPlaceId, item.toPlaceId].join("\u001f")
+  return [
+    item.legId, item.fromActivityId, item.toActivityId, item.fromPlaceId, item.toPlaceId,
+    item.fromCoordinateRevision, item.toCoordinateRevision,
+    item.fromCoordinate.join(","), item.toCoordinate.join(","),
+  ].join("\u001f")
 }
 
 export function newlyEligibleWalkRouteJobs(previous: Scenario | null, next: Scenario, previousPlaces: Place[], nextPlaces = previousPlaces): AffectedWalkRouteJob[] {
   const previousConnections = new Set<string>()
   for (const day of previous?.days ?? []) {
-    for (const item of buildWalkRouteBatch(day, previousPlaces).eligible) {
+    for (const item of buildWalkRouteBatch(day, previousPlaces, Number.MAX_SAFE_INTEGER).eligible) {
       previousConnections.add(`${day.id}\u001e${connectionKey(item)}`)
     }
   }
 
   const jobs = new Map<string, Set<string>>()
   for (const day of next.days) {
-    for (const item of buildWalkRouteBatch(day, nextPlaces).eligible) {
+    for (const item of buildWalkRouteBatch(day, nextPlaces, Number.MAX_SAFE_INTEGER).eligible) {
       if (previousConnections.has(`${day.id}\u001e${connectionKey(item)}`)) continue
       const legIds = jobs.get(day.id) ?? new Set<string>()
       legIds.add(item.legId)
@@ -61,8 +69,8 @@ export function invalidateRoutesForPlaceCoordinateChange(scenario: Scenario, pla
   const days = scenario.days.map((day) => {
     const activityById = new Map(day.activities.map((activity) => [activity.id, activity]))
     const legs = day.legs.map((leg) => {
-      const fromPlaceId = activityById.get(leg.fromActivityId)?.placeId
-      const toPlaceId = activityById.get(leg.toActivityId)?.placeId
+      const fromPlaceId = leg.segments.find((segment) => segment.fromPlaceId != null)?.fromPlaceId ?? activityById.get(leg.fromActivityId)?.placeId
+      const toPlaceId = leg.segments.find((segment) => segment.toPlaceId != null)?.toPlaceId ?? activityById.get(leg.toActivityId)?.placeId
       const touchesPlace = fromPlaceId === placeId
         || toPlaceId === placeId
         || leg.segments.some((segment) => segment.fromPlaceId === placeId || segment.toPlaceId === placeId)

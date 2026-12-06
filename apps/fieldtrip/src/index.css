@@ -562,6 +562,13 @@ a { color: inherit; }
 .route-auto-refresh strong { font-size: var(--ft-type-caption); font-weight: 620; }
 .route-auto-refresh small { color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.45; }
 .place-resolution-results { display: grid; border-top: 1px solid var(--line); }
+.place-resolution-group { display: grid; gap: 7px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.place-resolution-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.place-resolution-group-heading > strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--ft-type-caption); font-weight: 620; }
+.match-confidence { flex: 0 0 auto; color: var(--soft-text); font-size: var(--ft-type-micro); }
+.match-confidence.ambiguous { color: var(--foreground); font-weight: 620; }
+.provider-presets { flex-wrap: wrap; }
+.place-lookup-consent { margin: 2px 0; }
 .place-resolution-candidate { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .place-resolution-candidate > div { display: grid; gap: 3px; min-width: 0; }
 .place-resolution-candidate strong { overflow-wrap: anywhere; font-size: var(--ft-type-caption); font-weight: 580; }
@@ -914,6 +921,7 @@ a { color: inherit; }
   .tool-row button, .tool-actions button, .theme-options button { min-height: 40px; height: auto; }
   .walking-route-batch > button, .place-resolution-candidate button { min-height: 44px; }
   .place-resolution-candidate { grid-template-columns: minmax(0, 1fr); }
+  .place-resolution-group-heading { align-items: flex-start; flex-direction: column; }
   .walking-route-batch > button { width: 100%; }
   .reference-attach-button { min-height: 44px; }
   .operator-schedule-form input, .operator-schedule-form select { min-height: 44px; }

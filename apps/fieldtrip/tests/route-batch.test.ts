@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, Place, RouteLeg } from "../src/domain/model"
-import { buildWalkRouteBatch, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry } from "../src/domain/route-batch"
+import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry } from "../src/domain/route-batch"
 
 function place(id: string, coordinate: Place["coordinate"]): Place {
   return {
@@ -50,10 +50,28 @@ describe("walking route batch planner", () => {
     ])
 
     expect(plan.blocked).toEqual([])
-    expect(plan.eligible).toEqual([{
+    expect(plan.eligible).toHaveLength(1)
+    expect(plan.eligible[0]).toMatchObject({
       legId: "gap", fromActivityId: "a", toActivityId: "b", fromPlaceId: "place-a", toPlaceId: "place-b",
       fromCoordinate: [-122.6, 45.5], toCoordinate: [-122.7, 45.6],
-    }])
+    })
+    expect(plan.eligible[0].fromCoordinateRevision).toContain("-122.6")
+    expect(plan.eligible[0].legRevision).toContain('"mode":"unknown"')
+  })
+
+  it("prefers explicit segment endpoints over activity place links", () => {
+    const leg = reconnect("a", "b")
+    leg.segments[0].fromPlaceId = "platform"
+    leg.segments[0].toPlaceId = "entrance"
+    const day = fixtureDay([leg])
+    const plan = buildWalkRouteBatch(day, [
+      place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]),
+      place("platform", [-122.61, 45.51]), place("entrance", [-122.71, 45.61]),
+    ])
+    expect(plan.eligible[0]).toMatchObject({
+      fromPlaceId: "platform", toPlaceId: "entrance",
+      fromCoordinate: [-122.61, 45.51], toCoordinate: [-122.71, 45.61],
+    })
   })
 
   it("reports missing or invalid endpoints and skips transit, completed, and skipped edges", () => {
@@ -86,10 +104,32 @@ describe("walking route batch planner", () => {
     expect(plan.omittedCount).toBe(1)
   })
 
+  it("does not truncate route discovery by default", () => {
+    const legs = Array.from({ length: 27 }, (_, index) => reconnect("a", "b", `gap-${index}`))
+    const plan = buildWalkRouteBatch(fixtureDay(legs), [
+      place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]),
+    ])
+    expect(plan.eligible).toHaveLength(27)
+    expect(plan.omittedCount).toBe(0)
+  })
+
+  it("discards a route response when the mode, segment, endpoint, coordinate evidence, or leg revision changes", () => {
+    const day = fixtureDay([reconnect("a", "b")])
+    const places = [place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6])]
+    const item = buildWalkRouteBatch(day, places).eligible[0]
+    expect(isWalkRouteWorkItemCurrent(item, { ...item })).toBe(true)
+    expect(isWalkRouteWorkItemCurrent(item, { ...item, legRevision: `${item.legRevision}changed` })).toBe(false)
+    expect(isWalkRouteWorkItemCurrent(item, { ...item, fromPlaceId: "wrong-place" })).toBe(false)
+    expect(isWalkRouteWorkItemCurrent(item, { ...item, fromCoordinateRevision: "new-revision" })).toBe(false)
+    expect(isWalkRouteWorkItemCurrent(item, { ...item, toCoordinate: [-122.71, 45.6] })).toBe(false)
+    expect(isWalkRouteWorkItemCurrent(item, undefined)).toBe(false)
+  })
+
   it("replaces schematic lines while keeping timing and records estimate-only route evidence", () => {
     const item = {
       legId: "gap", fromActivityId: "a", toActivityId: "b", fromPlaceId: "place-a", toPlaceId: "place-b",
       fromCoordinate: [-122.6, 45.5] as [number, number], toCoordinate: [-122.7, 45.6] as [number, number],
+      fromCoordinateRevision: "a", toCoordinateRevision: "b", legRevision: "c",
     }
     const reference = makeWalkReferenceSegment(item, {
       geometry: [[-122.6, 45.5], [-122.65, 45.55], [-122.7, 45.6]],

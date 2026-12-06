@@ -64,6 +64,19 @@ describe("route recalculation after edits", () => {
     expect(newlyEligibleWalkRouteJobs(before, after, places)).toEqual([{ dayId: "day-1", legIds: ["reconnect:a:c"] }])
   })
 
+  it("requeues an unresolved edge when the actual endpoint coordinate revision changes", () => {
+    const unresolved = scenario([{ ...leg("a-b", "a", "b", "place-a", "place-b", segment("place-a", "place-b", null)), geometryQuality: "unknown" }])
+    const movedPlaces = places.map((place) => place.id === "place-b" ? { ...place, coordinate: [-122.65, 45.53] as [number, number] } : place)
+    expect(newlyEligibleWalkRouteJobs(unresolved, unresolved, places, movedPlaces)).toEqual([{ dayId: "day-1", legIds: ["a-b"] }])
+
+    const revisedEvidence = movedPlaces.map((place) => place.id === "place-b" ? {
+      ...place,
+      coordinate: places.find((candidate) => candidate.id === "place-b")!.coordinate,
+      evidence: [{ id: "new-coordinate-source", field: "coordinate", sourceUrl: "https://map.example/place-b", sourceName: "Map source", observedAt: "2026-12-05T12:00:00.000Z", validUntil: null, status: "unverified" as const, note: "Reviewed again." }],
+    } : place)
+    expect(newlyEligibleWalkRouteJobs(unresolved, unresolved, places, revisedEvidence)).toEqual([{ dayId: "day-1", legIds: ["a-b"] }])
+  })
+
   it("clears stale geometry and exposes the affected walk for rerouting", () => {
     const before = scenario([
       leg("a-b", "a", "b", "place-a", "place-b", segment("place-a", "place-b", [[-122.68, 45.52], [-122.67, 45.52]])),
@@ -78,5 +91,13 @@ describe("route recalculation after edits", () => {
     expect(after.days[0].legs[0].reconnectRequired).toBe(true)
     expect(after.days[0].legs[1].reconnectRequired).toBe(true)
     expect(newlyEligibleWalkRouteJobs(before, after, places)).toEqual([{ dayId: "day-1", legIds: ["a-b", "b-c"] }])
+  })
+
+  it("invalidates a line when a changed place is an explicit segment endpoint", () => {
+    const route = leg("platform-to-entrance", "a", "b", "place-a", "place-b", segment("platform", "entrance", [[-122.6, 45.5], [-122.61, 45.51]]))
+    const before = scenario([route])
+    const after = invalidateRoutesForPlaceCoordinateChange(before, "platform")
+    expect(after.days[0].legs[0].segments[0].geometry).toBeNull()
+    expect(after.days[0].legs[0].reconnectRequired).toBe(true)
   })
 })

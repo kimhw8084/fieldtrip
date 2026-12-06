@@ -3,12 +3,65 @@ import type { Scenario, Segment } from "./model"
 
 const mapCoordinate = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)])
 const endpointSource = z.object({
-  kind: z.enum(["package_sourced_point", "unique_exact_osm_node_name_match_not_entrance"]),
+  kind: z.enum(["package_sourced_point", "unique_exact_osm_node_name_match_not_entrance", "osm_route_relation_stop"]),
   coordinateStatus: z.string().max(80).optional(),
-  osmNodeId: z.string().max(32).optional(),
+  placeCoordinateStatus: z.string().max(80).optional(),
+  osmNodeId: z.union([z.string().max(32), z.number().int().min(1)]).optional(),
   osmVersion: z.number().int().min(1).max(2_000_000_000).optional(),
   osmTimestamp: z.string().max(40).nullable().optional(),
   matchedNameTag: z.string().max(40).optional(),
+  routeRelationId: z.string().max(80).optional(),
+  routeStopRole: z.string().max(80).optional(),
+})
+
+const routeRelation = z.object({
+  id: z.string().min(1).max(160),
+  name: z.string().max(500),
+  ref: z.string().max(120).nullable(),
+  operator: z.string().max(500),
+  routeType: z.string().max(80),
+  directionInItinerary: z.string().max(120),
+  orderedStops: z.array(z.string().max(200)).max(200),
+  sourceUrl: z.string().url().max(2048),
+}).strict()
+
+const routeGuidance = z.object({
+  boardAt: z.string().max(1000).nullable(),
+  exitAt: z.string().max(1000).nullable(),
+  note: z.string().max(3000),
+  observedAt: z.string().max(40),
+  operatorPolicy: z.string().max(3000).nullable().optional(),
+  sourceName: z.string().max(240),
+  sourceUrl: z.string().url().max(2048),
+}).strict()
+
+const routeReference = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  sourceRouteIndex: z.number().int().min(0).max(5000),
+  sourceRouteId: z.string().min(1).max(160),
+  fromPlaceId: z.string().min(1).max(160),
+  toPlaceId: z.string().min(1).max(160),
+  mode: z.enum(["walk", "rail", "metro", "bus", "ropeway", "shuttle", "ferry"]),
+  geometryQuality: z.literal("reference").nullable().optional(),
+  geometryDirection: z.enum(["forward", "unknown"]).nullable().optional(),
+  geometryModel: z.enum(["pedestrian", "transit"]).nullable().optional(),
+  coordinates: z.array(mapCoordinate).min(2).max(100_000).optional(),
+  geometryDistanceKm: z.number().min(0).max(100_000).nullable().optional(),
+  geometryDurationMinutes: z.number().min(0).max(2880).nullable().optional(),
+  endpointSnapMeters: z.object({ from: z.number().min(0).max(120), to: z.number().min(0).max(120) }).optional(),
+  endpointSources: z.object({ from: endpointSource, to: endpointSource }).optional(),
+  routeRelation: routeRelation.nullable().optional(),
+  guidance: routeGuidance.nullable().optional(),
+}).strict().superRefine((reference, context) => {
+  if (reference.coordinates && (!reference.geometryQuality || !reference.geometryModel || !reference.endpointSnapMeters)) {
+    context.addIssue({ code: "custom", message: "Route geometry requires quality, model, and endpoint snap evidence." })
+  }
+  if (reference.coordinates && !reference.endpointSources) {
+    context.addIssue({ code: "custom", message: "Route geometry requires endpoint provenance." })
+  }
+  if (!reference.coordinates && !reference.guidance) {
+    context.addIssue({ code: "custom", message: "A route reference needs geometry or sourced guidance." })
+  }
 })
 
 export const localRouteReferencePackageSchema = z.object({
@@ -24,25 +77,11 @@ export const localRouteReferencePackageSchema = z.object({
     pbfSha256: z.string().regex(/^[a-f0-9]{64}$/),
     routingGraphManifestSha256: z.string().regex(/^[a-f0-9]{64}$/),
     routingEngine: z.string().min(1).max(120),
-    profile: z.literal("pedestrian"),
+    profile: z.enum(["pedestrian", "foot", "mixed"]),
     method: z.string().min(1).max(500),
     limits: z.string().min(1).max(1000),
   }),
-  references: z.array(z.object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    sourceRouteIndex: z.number().int().min(0).max(5000),
-    sourceRouteId: z.string().min(1).max(160),
-    fromPlaceId: z.string().min(1).max(160),
-    toPlaceId: z.string().min(1).max(160),
-    mode: z.literal("walk"),
-    geometryQuality: z.literal("reference"),
-    geometryModel: z.literal("pedestrian"),
-    coordinates: z.array(mapCoordinate).min(2).max(100_000),
-    geometryDistanceKm: z.number().min(0).max(100_000).nullable(),
-    geometryDurationMinutes: z.number().min(0).max(2880).nullable(),
-    endpointSnapMeters: z.object({ from: z.number().min(0).max(120), to: z.number().min(0).max(120) }),
-    endpointSources: z.object({ from: endpointSource, to: endpointSource }),
-  }).strict()).max(1000),
+  references: z.array(routeReference).max(1000),
   rejectedCounts: z.record(z.string().max(100), z.number().int().min(0)).optional(),
 }).strict()
 
@@ -51,9 +90,11 @@ export type LocalRouteReferencePackage = z.infer<typeof localRouteReferencePacka
 export interface AppliedLocalRouteReferences {
   scenario: Scenario
   added: number
+  updated: number
   alreadyApplied: number
   unmatched: number
   protected: number
+  guidanceAdded: number
 }
 
 function sourceRouteIdentity(value: unknown): { sourceRouteId: string; sourceRouteIndex: number } | null {
@@ -63,81 +104,157 @@ function sourceRouteIdentity(value: unknown): { sourceRouteId: string; sourceRou
   return { sourceRouteId: source.sourceRouteId, sourceRouteIndex: source.sourceRouteIndex }
 }
 
+function sourceRouteId(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null
+  const source = value as Record<string, unknown>
+  return typeof source.sourceRouteId === "string" ? source.sourceRouteId : null
+}
+
 export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: LocalRouteReferencePackage): AppliedLocalRouteReferences {
   if (scenario.immutable) throw new Error("Local route references can only be applied to a working scenario.")
 
   const next = structuredClone(scenario)
-  const result: AppliedLocalRouteReferences = { scenario: next, added: 0, alreadyApplied: 0, unmatched: 0, protected: 0 }
+  const result: AppliedLocalRouteReferences = { scenario: next, added: 0, updated: 0, alreadyApplied: 0, unmatched: 0, protected: 0, guidanceAdded: 0 }
   const appliedAt = new Date().toISOString()
 
   for (const reference of bundle.references) {
+    const sourceRevision = [
+      bundle.source.pbfSha256,
+      bundle.source.routingGraphManifestSha256,
+      bundle.source.routingEngine,
+      bundle.source.profile,
+    ].join(":")
     const day = next.days.find((item) => item.date === reference.date)
-    const leg = day?.legs.find((item) => {
+    const endpointMatches = day?.legs.filter((item) => item.segments.some((segment) =>
+      segment.fromPlaceId === reference.fromPlaceId
+        && segment.toPlaceId === reference.toPlaceId
+        && segment.mode === reference.mode)) ?? []
+    const exactSourceMatches = endpointMatches.filter((item) => sourceRouteId(item.legacySource) === reference.sourceRouteId)
+    const matchingRouteLegs = exactSourceMatches.length ? exactSourceMatches : endpointMatches
+    const exactLeg = matchingRouteLegs.find((item) => {
       const identity = sourceRouteIdentity(item.legacySource)
-      return identity?.sourceRouteId === reference.sourceRouteId && identity.sourceRouteIndex === reference.sourceRouteIndex
+      return identity?.sourceRouteIndex === reference.sourceRouteIndex
     })
-    const segment = leg?.segments.find((item) => item.fromPlaceId === reference.fromPlaceId && item.toPlaceId === reference.toPlaceId)
+    const leg = exactLeg ?? (matchingRouteLegs.length === 1 ? matchingRouteLegs[0] : undefined)
+    const segment = leg?.segments.find((item) => item.fromPlaceId === reference.fromPlaceId && item.toPlaceId === reference.toPlaceId && item.mode === reference.mode)
 
-    if (!leg || !segment || segment.mode !== "walk" || reference.mode !== "walk") {
+    if (!leg || !segment || segment.mode !== reference.mode) {
       result.unmatched++
       continue
     }
-    if (segment.geometryQuality === "verified" || (segment.geometryQuality === "reference" && segment.geometrySourceUrl !== bundle.source.url)) {
-      result.protected++
-      continue
-    }
-    if (segment.geometryQuality === "reference" && segment.geometrySourceUrl === bundle.source.url && segment.geometrySourceModel === reference.geometryModel) {
-      result.alreadyApplied++
-      continue
-    }
+    const hasGeometry = Boolean(reference.coordinates && reference.geometryQuality && reference.geometryModel && reference.endpointSnapMeters)
+    const sameSourceReference = segment.geometryQuality === "reference"
+      && (segment.geometrySourcePackageUrl === bundle.source.url
+        || (segment.geometrySourcePackageUrl == null && segment.geometrySourceUrl === bundle.source.url && segment.geometrySourceName === bundle.source.name))
+    const protectedGeometry = hasGeometry && (segment.geometryQuality === "verified" || (segment.geometryQuality === "reference" && !sameSourceReference))
+    if (protectedGeometry) result.protected++
+    const geometryAlreadyApplied = hasGeometry && sameSourceReference
+      && segment.geometrySourceModel === reference.geometryModel
+      && segment.geometrySourceRevision === sourceRevision
+      && JSON.stringify(segment.geometry) === JSON.stringify(reference.coordinates)
+    if (geometryAlreadyApplied) result.alreadyApplied++
+    const geometryChanged = hasGeometry && !protectedGeometry && !geometryAlreadyApplied
+    const geometryRefresh = geometryChanged && sameSourceReference
+    const geometrySourceUrl = reference.routeRelation?.sourceUrl ?? bundle.source.url
+    const geometrySourceName = reference.routeRelation ? "OpenStreetMap route relation" : bundle.source.name
+    const guidance = reference.guidance ?? null
+    const guidanceAlreadyApplied = Boolean(guidance
+      && segment.routeGuidanceSourceUrl === guidance.sourceUrl
+      && segment.routeGuidanceSourceRevision === sourceRevision)
+    const guidanceChanged = Boolean(guidance && !guidanceAlreadyApplied)
+    const relationChanged = Boolean(reference.routeRelation && JSON.stringify(segment.routeRelation ?? null) !== JSON.stringify(reference.routeRelation))
+    if (guidanceAlreadyApplied && !geometryAlreadyApplied) result.alreadyApplied++
+    if (guidanceChanged) result.guidanceAdded++
+    if (!geometryChanged && !guidanceChanged && !relationChanged) continue
 
     const before = {
       geometryQuality: segment.geometryQuality,
       geometrySourceUrl: segment.geometrySourceUrl ?? null,
       geometrySourceModel: segment.geometrySourceModel ?? null,
+      geometrySourceRevision: segment.geometrySourceRevision ?? null,
       geometryEndpointSnapMeters: segment.geometryEndpointSnapMeters ?? null,
       geometryDirection: segment.geometryDirection ?? null,
+      boardAt: segment.boardAt,
+      exitAt: segment.exitAt,
+      operatorPolicy: segment.operatorPolicy,
+      routeGuidanceSourceUrl: segment.routeGuidanceSourceUrl ?? null,
+      routeRelation: segment.routeRelation ?? null,
+    }
+    let note = segment.note
+    if (guidanceChanged && guidance) {
+      const marker = `[Local route guidance: ${guidance.note}]`
+      if (!note.includes(marker)) note = [note, marker].filter(Boolean).join(" ")
     }
     const updated: Segment = {
       ...segment,
-      geometry: reference.coordinates,
-      geometryQuality: "reference",
-      geometryDirection: "forward",
-      geometrySourceUrl: bundle.source.url,
-      geometrySourceName: bundle.source.name,
-      geometrySourceModel: reference.geometryModel,
-      geometryDistanceKm: reference.geometryDistanceKm,
-      geometryDurationMinutes: reference.geometryDurationMinutes,
-      geometryEndpointSnapMeters: reference.endpointSnapMeters,
+      ...(geometryChanged ? {
+        geometry: reference.coordinates!,
+        geometryQuality: "reference" as const,
+        geometryDirection: reference.geometryDirection ?? "forward",
+        geometrySourceUrl,
+        geometrySourceName,
+        geometrySourcePackageUrl: bundle.source.url,
+        geometrySourceModel: reference.geometryModel!,
+        geometrySourceRevision: sourceRevision,
+        geometryDistanceKm: reference.geometryDistanceKm ?? null,
+        geometryDurationMinutes: reference.geometryDurationMinutes ?? null,
+        geometryEndpointSnapMeters: reference.endpointSnapMeters!,
+      } : {}),
+      ...(guidanceChanged && guidance ? {
+        boardAt: segment.boardAt ?? guidance.boardAt,
+        exitAt: segment.exitAt ?? guidance.exitAt,
+        operatorPolicy: segment.operatorPolicy ?? guidance.operatorPolicy ?? null,
+        routeGuidanceSourceUrl: guidance.sourceUrl,
+        routeGuidanceSourceName: guidance.sourceName,
+        routeGuidanceObservedAt: guidance.observedAt,
+        routeGuidanceSourceRevision: sourceRevision,
+      } : {}),
+      ...(relationChanged && reference.routeRelation ? { routeRelation: reference.routeRelation } : {}),
+      note,
     }
     leg.segments = leg.segments.map((item) => item.id === segment.id ? updated : item)
-    if (leg.segments.length === 1) leg.geometryQuality = "reference"
+    if (geometryChanged && leg.segments.length === 1) leg.geometryQuality = "reference"
     next.edits.push({
-      id: `local-route-reference:${reference.sourceRouteIndex}:${reference.date}`,
+      id: `local-route-reference:${reference.sourceRouteIndex}:${reference.date}:${bundle.source.pbfSha256.slice(0, 12)}-${bundle.source.routingGraphManifestSha256.slice(0, 12)}`,
       action: "evidence",
       activityId: leg.toActivityId,
       before,
       after: {
-        geometryQuality: "reference",
-        geometryDirection: "forward",
+        geometryQuality: geometryChanged ? "reference" : segment.geometryQuality,
+        geometryDirection: geometryChanged ? reference.geometryDirection ?? "forward" : segment.geometryDirection ?? null,
         sourceRouteId: reference.sourceRouteId,
         sourceRouteIndex: reference.sourceRouteIndex,
-        geometrySourceUrl: bundle.source.url,
+        geometrySourceUrl: geometryChanged ? geometrySourceUrl : segment.geometrySourceUrl ?? null,
         dataUrl: bundle.source.dataUrl,
-        geometrySourceName: bundle.source.name,
-        geometrySourceModel: reference.geometryModel,
-        geometryDistanceKm: reference.geometryDistanceKm,
-        geometryDurationMinutes: reference.geometryDurationMinutes,
-        geometryEndpointSnapMeters: reference.endpointSnapMeters,
+        geometrySourceName: geometryChanged ? geometrySourceName : segment.geometrySourceName ?? null,
+        geometrySourcePackageUrl: geometryChanged ? bundle.source.url : segment.geometrySourcePackageUrl ?? null,
+        geometrySourceModel: geometryChanged ? reference.geometryModel : segment.geometrySourceModel ?? null,
+        geometrySourceRevision: geometryChanged ? sourceRevision : segment.geometrySourceRevision ?? null,
+        geometryDistanceKm: geometryChanged ? reference.geometryDistanceKm ?? null : segment.geometryDistanceKm ?? null,
+        geometryDurationMinutes: geometryChanged ? reference.geometryDurationMinutes ?? null : segment.geometryDurationMinutes ?? null,
+        geometryEndpointSnapMeters: geometryChanged ? reference.endpointSnapMeters ?? null : segment.geometryEndpointSnapMeters ?? null,
         pbfSha256: bundle.source.pbfSha256,
+        routingGraphManifestSha256: bundle.source.routingGraphManifestSha256,
+        routingEngine: bundle.source.routingEngine,
+        profile: bundle.source.profile,
         osmReplicationTimestamp: bundle.source.osmReplicationTimestamp,
-        endpointSnapMeters: reference.endpointSnapMeters,
-        endpointSources: reference.endpointSources,
+        endpointSnapMeters: geometryChanged ? reference.endpointSnapMeters ?? null : segment.geometryEndpointSnapMeters ?? null,
+        endpointSources: reference.endpointSources ?? null,
+        routeRelation: reference.routeRelation ?? null,
+        operatorGuidance: guidance ? structuredClone(guidance) : null,
+        routeGuidanceSourceUrl: guidanceChanged ? guidance?.sourceUrl ?? null : segment.routeGuidanceSourceUrl ?? null,
       },
       at: appliedAt,
-      reason: "Added a local OpenStreetMap walking-network shape reference. It does not change travel time, departure, service, or entrance facts.",
+      reason: geometryRefresh
+        ? "Refreshed a local OpenStreetMap walking-network shape reference from a newer routing graph. It does not change travel time, departure, service, or entrance facts."
+        : geometryChanged
+          ? `Added a local OpenStreetMap ${reference.mode} route shape reference. It does not change travel time, departure, service, or entrance facts.`
+          : "Added sourced local route relation or operator guidance without changing timetable facts.",
     })
-    result.added++
+    if (geometryChanged) {
+      if (geometryRefresh) result.updated++
+      else result.added++
+    }
   }
 
   return result

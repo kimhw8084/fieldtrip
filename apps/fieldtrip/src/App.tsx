@@ -21,12 +21,12 @@ import { createConditionalScenario, createScenario, diffFromBaseline, moveActivi
 import { appStoreSchema } from "@/domain/schema"
 import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers } from "@/domain/offline-map-limit"
 import type { Activity, ActivityKind, AppStore, CostLine, DayPlan, Evidence, EvidenceStatus, Place, PlaceCoordinateKind, RouteLeg, Scenario, Segment, SegmentKind, TransportMode, Trip, TripPhoto } from "@/domain/model"
-import { addTrip, loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
+import { loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
 import { sha256Blob } from "@/lib/hash"
-import { attachValhallaGeometryReference, requestValhallaRouteReference, valhallaRouteUrl, type ValhallaTravelModel } from "@/domain/valhalla"
+import { attachValhallaGeometryReference, requestRouteReference, routeProviderUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
-import type { PlaceResolutionCandidate } from "@/domain/place-resolution"
-import { buildWalkRouteBatch, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry } from "@/domain/route-batch"
+import { placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
+import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, routeLegRevision } from "@/domain/route-batch"
 import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
 import { MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import { MlitRailDayReview } from "@/components/MlitRailDayReview"
@@ -256,8 +256,11 @@ export default function App() {
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"))
   const undoStack = useRef<AppStore[]>([])
   const undoPersistence = useRef(Promise.resolve())
+  const storePersistence = useRef(Promise.resolve())
+  const latestSaveRevision = useRef(0)
   const storeRef = useRef<AppStore | null>(null)
   const routeSelectionRef = useRef({ tripId: "", dayId: "", targetId: "" })
+  const routeProviderEndpointRef = useRef(routeProviderEndpoint)
   const routeBatchInFlight = useRef(new Set<string>())
   const routeBatchQueue = useRef(new Map<string, RouteBatchScope[]>())
   const dragStart = useRef<number | null>(null)
@@ -281,6 +284,7 @@ export default function App() {
         setSection("map")
         setSheet("compact")
       }
+      storeRef.current = initialStore
       setStore(initialStore)
     }).catch((error: unknown) => setBootError(error instanceof Error ? error.message : "Unable to load local trip data."))
     loadOfflineMapPack().then((pack) => {
@@ -367,7 +371,6 @@ export default function App() {
   const unknownCostCount = activeTrip?.costs.filter((line) => line.amountMinor === null || (line.status !== "paid" && line.status !== "booked")).length ?? 0
 
   useEffect(() => {
-    storeRef.current = store
     routeSelectionRef.current = { tripId: activeTrip?.id ?? "", dayId: selectedDay?.id ?? "", targetId: selectedLeg?.id ?? (selectedActivity?.transport ? selectedActivity.id : "") }
   }, [store, activeTrip?.id, selectedDay?.id, selectedLeg?.id, selectedActivity?.id, selectedActivity?.transport])
 
@@ -405,6 +408,18 @@ export default function App() {
     return pending
   }
 
+  const queueStorePersistence = (next: AppStore) => {
+    const pending = storePersistence.current.catch(() => undefined).then(() => saveStore(next))
+    storePersistence.current = pending
+    return pending
+  }
+
+  const queueStoreReplacement = (next: AppStore) => {
+    const pending = storePersistence.current.catch(() => undefined).then(() => replaceStore(next))
+    storePersistence.current = pending
+    return pending
+  }
+
   const pushUndoState = (previous: AppStore) => {
     const snapshot = withoutPrivatePhotoAssets(previous)
     undoStack.current.push(snapshot)
@@ -412,28 +427,34 @@ export default function App() {
     queueUndoPersistence(() => saveUndoSnapshot(snapshot))
   }
 
-  const commit = (next: AppStore, recordUndo = true, previousStore = store) => {
-    if (recordUndo && previousStore) pushUndoState(previousStore)
+  const commit = (next: AppStore, recordUndo = true, previousStore?: AppStore) => {
+    const previous = previousStore ?? storeRef.current ?? store
+    if (recordUndo && previous) pushUndoState(previous)
     storeRef.current = next
     setStore(next)
+    const revision = ++latestSaveRevision.current
     setIsSaving(true)
-    saveStore(next).then(() => setIsSaving(false)).catch((error: unknown) => {
-      setIsSaving(false)
+    queueStorePersistence(next).then(() => {
+      if (revision === latestSaveRevision.current) setIsSaving(false)
+    }).catch((error: unknown) => {
+      if (revision === latestSaveRevision.current) setIsSaving(false)
       announce(error instanceof Error ? error.message : "Save failed. Export your trip before continuing.")
     })
   }
 
   const updateTrip = (edit: (trip: Trip) => void, recordUndo = true) => {
-    if (!store || !activeTrip) return
-    const next = cloneStore(store)
-    const trip = next.trips.find((item) => item.id === activeTrip.id)
+    const currentStore = storeRef.current ?? store
+    if (!currentStore) return
+    const next = cloneStore(currentStore)
+    const trip = next.trips.find((item) => item.id === currentStore.activeTripId)
     if (!trip) return
     edit(trip)
     commit(next, recordUndo)
   }
 
-  const requestWalkRouteBatch = async (tripId: string, scenarioId: string, scopes: RouteBatchScope[], limit = 20): Promise<RouteBatchResult> => {
+  const requestWalkRouteBatch = async (tripId: string, scenarioId: string, scopes: RouteBatchScope[], limit = Number.MAX_SAFE_INTEGER): Promise<RouteBatchResult> => {
     if (!routeProviderEndpoint) return { saved: 0, failed: 0, blocked: 0, omitted: 0, message: "Configure a Valhalla endpoint in More before requesting routes." }
+    const providerAtRequest = routeProviderEndpoint
     const initialStore = storeRef.current
     const initialTrip = initialStore?.trips.find((trip) => trip.id === tripId)
     const initialScenario = initialTrip?.scenarios.find((item) => item.id === scenarioId)
@@ -472,17 +493,27 @@ export default function App() {
       return { saved: 0, failed: 0, blocked, omitted, message }
     }
 
-    const succeeded: Array<RouteBatchWork & { route: Awaited<ReturnType<typeof requestValhallaRouteReference>> }> = []
+    const succeeded: Array<RouteBatchWork & { route: Awaited<ReturnType<typeof requestRouteReference>> }> = []
     let failed = 0
     let cursor = 0
-    await Promise.all(Array.from({ length: Math.min(3, eligible.length) }, async () => {
+    let lastPublicRequestAt = 0
+    const publicDemo = (() => {
+      try { return /(^|\.)valhalla(?:\d+)?\.openstreetmap\.de$/i.test(new URL(routeProviderEndpoint).hostname) }
+      catch { return false }
+    })()
+    await Promise.all(Array.from({ length: Math.min(publicDemo ? 1 : 3, eligible.length) }, async () => {
       while (cursor < eligible.length) {
+        if (publicDemo && lastPublicRequestAt) {
+          const wait = Math.max(0, 1100 - (Date.now() - lastPublicRequestAt))
+          if (wait) await new Promise((resolve) => window.setTimeout(resolve, wait))
+        }
         const work = eligible[cursor++]
+        if (publicDemo) lastPublicRequestAt = Date.now()
         const { item } = work
         const controller = new AbortController()
         const timeout = window.setTimeout(() => controller.abort(), 20_000)
         try {
-          const route = await requestValhallaRouteReference(
+          const route = await requestRouteReference(
             routeProviderEndpoint,
             item.fromCoordinate,
             item.toCoordinate,
@@ -506,7 +537,10 @@ export default function App() {
     const latestStore = storeRef.current
     const latestTrip = latestStore?.trips.find((trip) => trip.id === tripId)
     const latestScenario = latestTrip?.scenarios.find((item) => item.id === scenarioId)
-    if (!latestStore || !latestTrip || !latestScenario || latestTrip.activeScenarioId !== scenarioId) {
+    if (routeProviderEndpointRef.current !== providerAtRequest) {
+      return { saved: 0, failed: failed + succeeded.length, blocked, omitted, message: "Route results were discarded because the configured provider changed." }
+    }
+    if (!latestStore || !latestTrip || !latestScenario || latestStore.activeTripId !== tripId || latestTrip.activeScenarioId !== scenarioId) {
       const message = "Route results were discarded because the selected trip or plan changed."
       return { saved: 0, failed, blocked, omitted, message }
     }
@@ -523,17 +557,13 @@ export default function App() {
     for (const scope of scopes) {
       const day = working.days.find((candidate) => candidate.id === scope.dayId)
       if (!day) continue
-      const activityById = new Map(day.activities.map((activity) => [activity.id, activity]))
+      const currentPlan = buildWalkRouteBatch(day, nextTrip.places, Number.MAX_SAFE_INTEGER)
+      const currentItems = new Map(currentPlan.eligible.map((item) => [item.legId, item]))
       day.legs = day.legs.map((leg) => {
         const result = succeeded.find((entry) => entry.dayId === scope.dayId && entry.item.legId === leg.id)
         if (!result) return leg
-        const fromPlaceId = activityById.get(leg.fromActivityId)?.placeId
-        const toPlaceId = activityById.get(leg.toActivityId)?.placeId
-        const fromPlace = nextTrip.places.find((place) => place.id === fromPlaceId)
-        const toPlace = nextTrip.places.find((place) => place.id === toPlaceId)
-        if (fromPlaceId !== result.item.fromPlaceId || toPlaceId !== result.item.toPlaceId
-          || JSON.stringify(fromPlace?.coordinate) !== JSON.stringify(result.item.fromCoordinate)
-          || JSON.stringify(toPlace?.coordinate) !== JSON.stringify(result.item.toCoordinate)) return leg
+        const currentItem = currentItems.get(leg.id)
+        if (!currentItem || routeLegRevision(leg) !== result.item.legRevision || !isWalkRouteWorkItemCurrent(result.item, currentItem)) return leg
         const reference = makeWalkReferenceSegment(result.item, result.route, nextTrip.locale)
         const updated = replaceUnresolvedWalkGeometry(leg, reference)
         if (updated === leg) return leg
@@ -591,13 +621,14 @@ export default function App() {
     })()
   }
 
-  const buildSelectedDayWalkRoutes = async (dayId: string): Promise<string> => {
+  const buildSelectedWalkRoutes = async (dayId: string | null): Promise<string> => {
     const currentStore = storeRef.current
     const currentTrip = currentStore?.trips.find((trip) => trip.id === currentStore.activeTripId)
     const currentScenario = currentTrip?.scenarios.find((item) => item.id === currentTrip.activeScenarioId)
     if (!currentTrip || !currentScenario) return "Open a trip plan before building routes."
     if (routeBatchInFlight.current.has(`${currentTrip.id}:${currentScenario.id}`)) return "Automatic route refresh is already processing affected connections."
-    const result = await requestWalkRouteBatch(currentTrip.id, currentScenario.id, [{ dayId }], 20)
+    const scopes = dayId ? [{ dayId }] : currentScenario.days.map((day) => ({ dayId: day.id }))
+    const result = await requestWalkRouteBatch(currentTrip.id, currentScenario.id, scopes, Number.MAX_SAFE_INTEGER)
     return result.message
   }
 
@@ -631,10 +662,12 @@ export default function App() {
   }
 
   const changeScenario = (edit: (scenario: Scenario) => Scenario | void, reason: string, editTrip?: (trip: Trip) => void) => {
-    if (!store || !activeTrip) return
-    const next = cloneStore(store)
-    const trip = next.trips.find((item) => item.id === activeTrip.id)
-    if (!trip) return
+    const currentStore = storeRef.current ?? store
+    if (!currentStore) return
+    const next = cloneStore(currentStore)
+    const trip = next.trips.find((item) => item.id === currentStore.activeTripId)
+    const previousTrip = currentStore.trips.find((item) => item.id === currentStore.activeTripId)
+    if (!trip || !previousTrip) return
     let working = trip.scenarios.find((item) => item.id === trip.activeScenarioId)
     if (!working) return
     const previousWorking = structuredClone(working)
@@ -649,7 +682,7 @@ export default function App() {
     if (index >= 0) trip.scenarios[index] = working
     editTrip?.(trip)
     commit(next)
-    scheduleAffectedWalkRoutes(previousWorking, working, activeTrip.places, trip.places, trip.id)
+    scheduleAffectedWalkRoutes(previousWorking, working, previousTrip.places, trip.places, trip.id)
     if (reason) announce(reason)
   }
 
@@ -760,12 +793,15 @@ export default function App() {
   }
 
   const savePlaceCoordinate = (placeId: string, values: PlaceCoordinateInput) => {
-    if (!store || !activeTrip) return false
+    const currentStore = storeRef.current ?? store
+    const targetTrip = currentStore?.trips.find((item) => item.id === currentStore.activeTripId)
+    if (!currentStore || !targetTrip || typeof values.longitude !== "string" || typeof values.latitude !== "string") return false
     const longitudeText = values.longitude.trim()
     const latitudeText = values.latitude.trim()
     if (Boolean(longitudeText) !== Boolean(latitudeText)) return false
     let coordinate: Place["coordinate"] = null
     if (longitudeText && latitudeText) {
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(longitudeText) || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(latitudeText)) return false
       const longitude = Number(longitudeText)
       const latitude = Number(latitudeText)
       if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180 || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !values.kind) return false
@@ -784,11 +820,10 @@ export default function App() {
     if (values.checkedOn && values.validUntil && values.validUntil < values.checkedOn) return false
     let saved = false
     let coordinateChanged = false
-    const previousScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId) ?? null
+    const previousScenario = targetTrip.scenarios.find((item) => item.id === targetTrip.activeScenarioId) ?? null
     updateTrip((trip) => {
       const place = trip.places.find((item) => item.id === placeId)
       if (!place) return
-      coordinateChanged = JSON.stringify(place.coordinate) !== JSON.stringify(coordinate)
       const kindLabel = values.kind === "venue_entrance" ? "venue entrance" : values.kind === "facility_proxy" ? "facility point" : values.kind === "representative_point" ? "representative point" : "unknown point"
       const note = coordinate
         ? values.evidenceNote ?? `${kindLabel} coordinate saved with ${values.status} status.${values.kind === "venue_entrance" && values.status === "verified" ? " The cited source identifies this entrance; recheck before visiting." : " This point is not confirmed as a venue entrance."}`
@@ -801,9 +836,16 @@ export default function App() {
         status: coordinate ? values.status : "unknown",
         note,
       }
+      const revisedPlace = {
+        ...place,
+        coordinate,
+        coordinateKind: coordinate ? values.kind || null : null,
+        evidence: [...place.evidence.filter((item) => item.field !== "coordinate"), evidence],
+      }
+      coordinateChanged = placeCoordinateRevision(place) !== placeCoordinateRevision(revisedPlace)
       place.coordinate = coordinate
       place.coordinateKind = coordinate ? values.kind || null : null
-      place.evidence = [...place.evidence.filter((item) => item.field !== "coordinate"), evidence]
+      place.evidence = revisedPlace.evidence
       trip.evidence.push(evidence)
       if (coordinateChanged) {
         const activeScenario = trip.scenarios.find((scenario) => scenario.id === trip.activeScenarioId)
@@ -817,11 +859,11 @@ export default function App() {
       saved = true
     })
     if (saved && coordinateChanged && previousScenario) {
-      const currentTrip = storeRef.current?.trips.find((item) => item.id === activeTrip.id)
-      const currentScenario = currentTrip?.scenarios.find((item) => item.id === currentTrip.activeScenarioId)
-      if (currentTrip && currentScenario) scheduleAffectedWalkRoutes(previousScenario, currentScenario, activeTrip.places, currentTrip.places, activeTrip.id)
+      const latestTrip = storeRef.current?.trips.find((item) => item.id === targetTrip.id)
+      const latestScenario = latestTrip?.scenarios.find((item) => item.id === latestTrip.activeScenarioId)
+      if (latestTrip && latestScenario) scheduleAffectedWalkRoutes(previousScenario, latestScenario, targetTrip.places, latestTrip.places, targetTrip.id)
     }
-    if (saved && !values.evidenceNote) announce(activeTrip.locale === "ko" ? "장소 좌표와 근거를 이 기기에 저장했습니다." : "Place coordinate and evidence saved on this device.")
+    if (saved && !values.evidenceNote) announce(targetTrip.locale === "ko" ? "장소 좌표와 근거를 이 기기에 저장했습니다." : "Place coordinate and evidence saved on this device.")
     return saved
   }
 
@@ -868,15 +910,17 @@ export default function App() {
       try { window.localStorage.removeItem(routeProviderStorageKey) }
       catch { return "This browser could not update its local settings." }
       setRouteProviderEndpoint("")
+      routeProviderEndpointRef.current = ""
       return null
     }
     let endpoint: string
-    try { endpoint = valhallaRouteUrl(input) }
+    try { endpoint = routeProviderUrl(input) }
     catch (error) { return error instanceof Error ? error.message : "Enter a valid route endpoint." }
     try { window.localStorage.setItem(routeProviderStorageKey, endpoint) }
     catch { return "This browser could not save the endpoint locally." }
     setRouteProviderEndpoint(endpoint)
-    announce("Valhalla endpoint saved on this device. No route has been requested.")
+    routeProviderEndpointRef.current = endpoint
+    announce("Route provider saved on this device. No route has been requested.")
     return null
   }
 
@@ -887,21 +931,57 @@ export default function App() {
     announce(enabled ? "Affected walking routes will refresh after plan changes." : "Automatic walking route refresh is off.")
   }
 
-  const saveResolvedPlaceCandidate = (placeId: string, candidate: PlaceResolutionCandidate) => {
-    const place = activeTrip?.places.find((item) => item.id === placeId)
-    if (!place || place.coordinate) return false
-    const saved = savePlaceCoordinate(placeId, {
-      longitude: String(candidate.coordinate[0]),
-      latitude: String(candidate.coordinate[1]),
-      kind: "representative_point",
-      status: "unverified",
-      sourceUrl: candidate.sourceUrl,
-      checkedOn: new Date().toISOString().slice(0, 10),
-      validUntil: "",
-      evidenceNote: `Selected place match: ${candidate.displayName}. Unverified representative point; confirm the exact venue entrance, winter path and family access before relying on it.`,
-    })
-    if (saved) announce("Place match saved as an unverified representative point. Affected routes are queued if automatic refresh is on.")
-    return saved
+  const saveResolvedPlaceCandidates = (tripId: string, selections: Array<{ placeId: string; expectedRevision: string; candidate: PlaceResolutionCandidate }>) => {
+    const currentStore = storeRef.current
+    const currentTrip = currentStore?.trips.find((item) => item.id === tripId)
+    if (!currentStore || currentStore.activeTripId !== tripId || !currentTrip || !selections.length) return []
+    const nextStore = cloneStore(currentStore)
+    const nextTrip = nextStore.trips.find((item) => item.id === tripId)
+    if (!nextTrip) return []
+    const previousScenario = nextTrip.scenarios.find((scenario) => scenario.id === nextTrip.activeScenarioId) ?? null
+    const observedAt = new Date().toISOString()
+    const savedPlaceIds: string[] = []
+    const seenPlaceIds = new Set<string>()
+    for (const selection of selections) {
+      if (seenPlaceIds.has(selection.placeId)) continue
+      seenPlaceIds.add(selection.placeId)
+      const place = nextTrip.places.find((item) => item.id === selection.placeId)
+      const { candidate } = selection
+      if (!place || place.coordinate || placeResolutionRevision(place) !== selection.expectedRevision
+        || candidate.sourceUrl !== `https://www.openstreetmap.org/${candidate.osmType}/${candidate.osmId}`
+        || !Number.isSafeInteger(candidate.osmId) || candidate.osmId < 1
+        || !Number.isFinite(candidate.coordinate[0]) || candidate.coordinate[0] < -180 || candidate.coordinate[0] > 180
+        || !Number.isFinite(candidate.coordinate[1]) || candidate.coordinate[1] < -90 || candidate.coordinate[1] > 90) continue
+      const evidence: Evidence = {
+        id: `coordinate:${id()}`, field: "coordinate", sourceUrl: candidate.sourceUrl, sourceName: "www.openstreetmap.org",
+        observedAt, validUntil: null, status: "unverified",
+        note: `Selected place match: ${candidate.displayName}. Unverified representative point; confirm the exact venue entrance, winter path and family access before relying on it.`,
+      }
+      place.coordinate = [...candidate.coordinate]
+      place.coordinateKind = "representative_point"
+      place.evidence = [...place.evidence.filter((item) => item.field !== "coordinate"), evidence]
+      nextTrip.evidence.push(evidence)
+      savedPlaceIds.push(place.id)
+    }
+    if (!savedPlaceIds.length) return []
+    const activeScenario = nextTrip.scenarios.find((scenario) => scenario.id === nextTrip.activeScenarioId)
+    if (activeScenario?.immutable) {
+      const working = createScenario(nextTrip, "Working plan")
+      nextTrip.scenarios.push(working)
+      nextTrip.activeScenarioId = working.id
+    }
+    nextTrip.scenarios = nextTrip.scenarios.map((scenario) => savedPlaceIds.reduce(
+      (current, placeId) => current.immutable ? current : invalidateRoutesForPlaceCoordinateChange(current, placeId),
+      scenario,
+    ))
+    commit(nextStore, true, currentStore)
+    const latestTrip = storeRef.current?.trips.find((item) => item.id === tripId)
+    const latestScenario = latestTrip?.scenarios.find((item) => item.id === latestTrip.activeScenarioId)
+    if (latestTrip && latestScenario && previousScenario) {
+      scheduleAffectedWalkRoutes(previousScenario, latestScenario, currentTrip.places, latestTrip.places, tripId)
+    }
+    announce(`${savedPlaceIds.length} place match${savedPlaceIds.length === 1 ? "" : "es"} saved as unverified representative points.`)
+    return savedPlaceIds
   }
 
   const importLocalRouteReferences = async (file: File) => {
@@ -914,7 +994,7 @@ export default function App() {
     const activeScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId)
     if (!activeScenario) throw new Error("The active scenario could not be found.")
     const preview = applyLocalRouteReferencePackage({ ...structuredClone(activeScenario), immutable: false }, bundle)
-    if (preview.added === 0) {
+    if (preview.added + preview.updated + preview.guidanceAdded === 0) {
       const outcomes = [
         preview.alreadyApplied ? `${preview.alreadyApplied} already applied` : "",
         preview.protected ? `${preview.protected} existing routes protected` : "",
@@ -928,9 +1008,11 @@ export default function App() {
       applied = applyLocalRouteReferencePackage(working, bundle)
       return applied.scenario
     }, "")
-    announce(`${applied.added} local walking route reference${applied.added === 1 ? "" : "s"} added to a working scenario. Baseline, schedule and transit facts are unchanged.`)
+    announce(`${applied.added + applied.updated} local route geometries added or refreshed${applied.guidanceAdded ? `; ${applied.guidanceAdded} operator guidance records added` : ""} in a working scenario. Baseline and timetable facts are unchanged.`)
     const outcomes = [
       `${applied.added} added`,
+      applied.updated ? `${applied.updated} refreshed` : "",
+      applied.guidanceAdded ? `${applied.guidanceAdded} operator guidance records added` : "",
       applied.alreadyApplied ? `${applied.alreadyApplied} already applied` : "",
       applied.protected ? `${applied.protected} existing routes protected` : "",
       applied.unmatched ? `${applied.unmatched} unmatched` : "",
@@ -949,12 +1031,13 @@ export default function App() {
     const fromActivity = leg ? selectedDay.activities.find((activity) => activity.id === leg.fromActivityId) : null
     const toActivity = leg ? selectedDay.activities.find((activity) => activity.id === leg.toActivityId) : null
     const singleSegmentFallback = target.kind === "segment" && target.leg.segments.length === 1
+    const explicitEndpointSegment = leg?.segments.find((segment) => segment.fromPlaceId != null || segment.toPlaceId != null)
     const fromPlaceId = target.kind === "segment"
       ? target.segment.fromPlaceId ?? (singleSegmentFallback ? fromActivity?.placeId : null) ?? null
-      : target.kind === "leg" ? fromActivity?.placeId ?? null : target.activity.transport?.fromPlaceId ?? null
+      : target.kind === "leg" ? explicitEndpointSegment?.fromPlaceId ?? fromActivity?.placeId ?? null : target.activity.transport?.fromPlaceId ?? null
     const toPlaceId = target.kind === "segment"
       ? target.segment.toPlaceId ?? (singleSegmentFallback ? toActivity?.placeId : null) ?? null
-      : target.kind === "leg" ? toActivity?.placeId ?? null : target.activity.transport?.toPlaceId ?? null
+      : target.kind === "leg" ? explicitEndpointSegment?.toPlaceId ?? toActivity?.placeId ?? null : target.activity.transport?.toPlaceId ?? null
     const fromPlace = activeTrip.places.find((place) => place.id === fromPlaceId)
     const toPlace = activeTrip.places.find((place) => place.id === toPlaceId)
     if (!fromPlace?.coordinate || !toPlace?.coordinate) {
@@ -965,14 +1048,53 @@ export default function App() {
     const tripId = activeTrip.id
     const dayId = selectedDay.id
     const storeAtRequest = store
+    const scenarioId = activeTrip.activeScenarioId
+    const routeLegAtRequest = leg ? routeLegRevision(leg) : null
+    const activityAtRequest = target.kind === "activity" ? JSON.stringify(target.activity) : null
+    const fromRevisionAtRequest = placeCoordinateRevision(fromPlace)
+    const toRevisionAtRequest = placeCoordinateRevision(toPlace)
+    const providerAtRequest = routeProviderEndpoint
     const selectedAtRequest = { tripId, dayId, targetId: target.kind === "segment" ? target.leg.id : targetId }
     setRouteLookup({ targetId, status: "loading", message: "Requesting route reference…" })
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 20_000)
     try {
-      const result = await requestValhallaRouteReference(routeProviderEndpoint, fromPlace.coordinate, toPlace.coordinate, model, (input, init) => fetch(input, { ...init, signal: controller.signal }))
+      const result = await requestRouteReference(routeProviderEndpoint, fromPlace.coordinate, toPlace.coordinate, model, (input, init) => fetch(input, { ...init, signal: controller.signal }))
       const currentSelection = routeSelectionRef.current
-      if (storeRef.current !== storeAtRequest || currentSelection.tripId !== selectedAtRequest.tripId || currentSelection.dayId !== selectedAtRequest.dayId || currentSelection.targetId !== selectedAtRequest.targetId) {
+      const latestStore = storeRef.current
+      const latestTrip = latestStore?.trips.find((trip) => trip.id === tripId)
+      const latestScenario = latestTrip?.scenarios.find((scenario) => scenario.id === scenarioId)
+      const latestDay = latestScenario?.days.find((item) => item.id === dayId)
+      const latestLeg = leg ? latestDay?.legs.find((item) => item.id === leg.id) : null
+      const latestSegment = target.kind === "segment" ? latestLeg?.segments.find((item) => item.id === target.segment.id) : null
+      const latestActivity = target.kind === "activity" ? latestDay?.activities.find((item) => item.id === target.activity.id) : null
+      const latestFromActivity = latestLeg ? latestDay?.activities.find((item) => item.id === latestLeg.fromActivityId) : null
+      const latestToActivity = latestLeg ? latestDay?.activities.find((item) => item.id === latestLeg.toActivityId) : null
+      const latestExplicitSegment = latestLeg?.segments.find((segment) => segment.fromPlaceId != null || segment.toPlaceId != null)
+      const latestFromId = target.kind === "segment"
+        ? latestSegment?.fromPlaceId ?? (singleSegmentFallback ? latestFromActivity?.placeId : null) ?? null
+        : target.kind === "leg" ? latestExplicitSegment?.fromPlaceId ?? latestFromActivity?.placeId ?? null : latestActivity?.transport?.fromPlaceId ?? null
+      const latestToId = target.kind === "segment"
+        ? latestSegment?.toPlaceId ?? (singleSegmentFallback ? latestToActivity?.placeId : null) ?? null
+        : target.kind === "leg" ? latestExplicitSegment?.toPlaceId ?? latestToActivity?.placeId ?? null : latestActivity?.transport?.toPlaceId ?? null
+      const latestFromPlace = latestTrip?.places.find((place) => place.id === latestFromId)
+      const latestToPlace = latestTrip?.places.find((place) => place.id === latestToId)
+      const requestIsCurrent = storeRef.current === storeAtRequest
+        && latestStore?.activeTripId === tripId
+        && latestTrip?.activeScenarioId === scenarioId
+        && routeProviderEndpointRef.current === providerAtRequest
+        && currentSelection.tripId === selectedAtRequest.tripId
+        && currentSelection.dayId === selectedAtRequest.dayId
+        && currentSelection.targetId === selectedAtRequest.targetId
+        && latestFromId === fromPlaceId && latestToId === toPlaceId
+        && latestFromPlace && latestToPlace
+        && placeCoordinateRevision(latestFromPlace) === fromRevisionAtRequest
+        && placeCoordinateRevision(latestToPlace) === toRevisionAtRequest
+        && JSON.stringify(latestFromPlace.coordinate) === JSON.stringify(fromPlace.coordinate)
+        && JSON.stringify(latestToPlace.coordinate) === JSON.stringify(toPlace.coordinate)
+        && (routeLegAtRequest === null || (latestLeg && routeLegRevision(latestLeg) === routeLegAtRequest))
+        && (activityAtRequest === null || (latestActivity && JSON.stringify(latestActivity) === activityAtRequest))
+      if (!requestIsCurrent) {
         setRouteLookup(null)
         announce("Route result discarded because the selected trip or route changed.")
         return
@@ -996,7 +1118,7 @@ export default function App() {
         geometryQuality: "reference",
         geometryDirection: "forward",
         geometrySourceUrl: result.endpointUrl,
-        geometrySourceName: "Valhalla route engine",
+        geometrySourceName: result.sourceName ?? "Valhalla route engine",
         geometrySourceModel: result.model,
         geometryDistanceKm: result.distanceKm,
         geometryDurationMinutes: result.durationMinutes,
@@ -1005,7 +1127,7 @@ export default function App() {
         exitAt: null,
         operatorPolicy: null,
         sourceUrl: result.endpointUrl,
-        sourceName: "Valhalla route engine",
+        sourceName: result.sourceName ?? "Valhalla route engine",
         note: "Route shape and duration are estimates from the selected routing model. They do not confirm a schedule, transit service, fare, operator rule, or live condition.",
       }
       changeScenario((working) => {
@@ -1330,20 +1452,22 @@ export default function App() {
   const undo = async () => {
     const snapshot = undoStack.current.pop()
     if (!snapshot) { announce("No change to undo."); return }
-    const previous = preserveCurrentPrivatePhotos(snapshot, store ?? snapshot)
+    const previous = preserveCurrentPrivatePhotos(snapshot, storeRef.current ?? store ?? snapshot)
+    storeRef.current = previous
     setStore(previous)
+    const revision = ++latestSaveRevision.current
     setIsSaving(true)
     try {
       await queueUndoPersistence(async () => {
         await removeLatestUndoSnapshot()
-        await saveStore(previous)
       })
+      await queueStorePersistence(previous)
       announce("Last change undone.")
     } catch {
       undoStack.current.push(previous)
       announce("Undo could not be saved. Export your trip before continuing.")
     } finally {
-      setIsSaving(false)
+      if (revision === latestSaveRevision.current) setIsSaving(false)
     }
   }
 
@@ -1619,9 +1743,16 @@ export default function App() {
     if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { setModalError("Trip name and start date are required."); return }
     const created = newTrip(name, date, timezone)
     try {
-      const next = await addTrip(store, created)
-      pushUndoState(store)
+      const currentStore = storeRef.current ?? store
+      if (!currentStore) throw new Error("The local trip library is still loading.")
+      const next = { ...currentStore, activeTripId: created.id, trips: [...currentStore.trips, created] }
+      pushUndoState(currentStore)
+      storeRef.current = next
       setStore(next)
+      const revision = ++latestSaveRevision.current
+      setIsSaving(true)
+      await queueStorePersistence(next)
+      if (revision === latestSaveRevision.current) setIsSaving(false)
       setSelectedDayId(created.scenarios[0].days[0].id)
       setSelectedActivityId(null)
       setModal(null)
@@ -1672,8 +1803,10 @@ export default function App() {
       const endpoint = validateFamilySyncEndpoint(credentials.endpoint)
       const result = await syncFamilyStore(current, { ...credentials, endpoint })
       if (result.changedLocal) {
-        await replaceStore(result.store)
+        if (storeRef.current !== current) throw new Error("The local trip changed during family sync. Keep the current copy and sync again.")
+        await queueStoreReplacement(result.store)
         pushUndoState(current)
+        storeRef.current = result.store
         setStore(result.store)
         const active = result.store.trips.find((trip) => trip.id === result.store.activeTripId)
         setSelectedDayId(active?.scenarios.find((item) => item.id === active.activeScenarioId)?.days[0]?.id ?? null)
@@ -1689,8 +1822,10 @@ export default function App() {
 
   const installImportedStore = async (next: AppStore, successMessage: string) => {
     if (!store) throw new Error("The local trip library is still loading.")
-    await replaceStore(next)
-    pushUndoState(store)
+    const currentStore = storeRef.current ?? store
+    await queueStoreReplacement(next)
+    if (currentStore) pushUndoState(currentStore)
+    storeRef.current = next
     setStore(next)
     const active = next.trips.find((trip) => trip.id === next.activeTripId)
     setSelectedDayId(active?.scenarios.find((item) => item.id === active.activeScenarioId)?.days[0]?.id ?? null)
@@ -1772,8 +1907,10 @@ export default function App() {
       next.trips = next.trips.map((item) => item.id === activeTrip.id ? attached.trip : item)
       const valid = appStoreSchema.safeParse(next)
       if (!valid.success) throw new Error(`Reference package could not be saved: ${valid.error.issues[0]?.message ?? "trip validation failed"}.`)
-      await replaceStore(valid.data)
-      pushUndoState(store)
+      const currentStore = storeRef.current ?? store
+      await queueStoreReplacement(valid.data)
+      if (currentStore) pushUndoState(currentStore)
+      storeRef.current = valid.data
       setStore(valid.data)
       announce(activeTrip.locale === "ko" ? `원본 파일 ${attached.addedFiles}개를 이 기기에 첨부했습니다. 일정과 예약은 변경되지 않았습니다.` : `Attached ${attached.addedFiles} source files on this device. The itinerary and bookings were unchanged.`)
     } catch (error) {
@@ -1819,8 +1956,10 @@ export default function App() {
         return trip.scenarios.some((item) => item.days.some((day) => day.activities.length || day.legs.length))
       })
       const next = appStoreSchema.parse({ ...cloneStore(store), activeTripId: importedTrip.id, trips: [...trips, importedTrip] })
-      await replaceStore(next)
-      pushUndoState(store)
+      const currentStore = storeRef.current ?? store
+      await queueStoreReplacement(next)
+      if (currentStore) pushUndoState(currentStore)
+      storeRef.current = next
       setStore(next)
       setSelectedDayId(importedTrip.scenarios[0].days[0]?.id ?? null)
       setSelectedActivityId(null)
@@ -2152,7 +2291,7 @@ export default function App() {
           </div>
         </> : section === "today" ? <TodayPanel day={selectedDay} activity={nextActivity} directionsHref={nextDirectionsUrl} locale={activeTrip.locale} onSelect={openSelectedActivity} onDone={(activity) => handleActivityStatus(activity, "done")} onDelay={handleDelay} onSkip={(activity) => handleActivityStatus(activity, "skipped")} />
           : section === "bookings" ? <BookingsPanel trip={activeTrip} locale={activeTrip.locale} onAddBooking={() => setModal("booking")} onAddCost={() => setModal("cost")} totals={knownTotals} unknownCount={unknownCostCount} />
-            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel trip={activeTrip} store={store} locale={activeTrip.locale} day={selectedDay} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onRenameTrip={(name) => updateTrip((currentTrip) => { currentTrip.name = name })} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} autoRefreshWalkRoutes={autoRefreshWalkRoutes} onSetAutoRefreshWalkRoutes={saveAutoRefreshWalkRoutePreference} onBuildWalkingRoutes={buildSelectedDayWalkRoutes} onSavePlaceResolution={saveResolvedPlaceCandidate} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
+            : <LazyPanelErrorBoundary locale={activeTrip.locale}><Suspense fallback={<div className="panel-loading" role="status">{activeTrip.locale === "ko" ? "여행 도구 불러오는 중…" : "Loading trip tools…"}</div>}><MorePanel trip={activeTrip} store={store} locale={activeTrip.locale} day={selectedDay} offlineMapPack={offlineMapPack} damagedOfflineMapPack={damagedOfflineMapPack} mapPackStatus={mapPackStatus} isInstallingMapPack={isInstallingMapPack} isFamilySyncing={isFamilySyncing} onFamilySync={syncFamilyCopy} onInstallMapPack={installOfflineMapPack} onRemoveMapPack={() => void uninstallOfflineMapPack()} onNew={() => { setModal("trip"); setModalError("") }} onDuplicate={duplicateTrip} onArchive={archiveTrip} onRenameTrip={(name) => updateTrip((currentTrip) => { currentTrip.name = name })} onExport={exportBackup} onExportEncrypted={(passphrase) => void exportEncryptedBackup(passphrase)} onImport={() => importRef.current?.click()} onImportLocalRouteReferences={importLocalRouteReferences} onAddSourceFile={() => sourceFileRef.current?.click()} onPrint={() => window.print()} onTheme={setTheme} theme={theme} routeProviderEndpoint={routeProviderEndpoint} autoRefreshWalkRoutes={autoRefreshWalkRoutes} onSetAutoRefreshWalkRoutes={saveAutoRefreshWalkRoutePreference} onBuildWalkingRoutes={buildSelectedWalkRoutes} onSavePlaceResolutions={saveResolvedPlaceCandidates} onSaveRouteProviderEndpoint={saveRouteProviderEndpoint} onExploreAlternative={(plan) => { setPendingAlternative(plan.id); setModalError(""); setModal("alternative") }} onReady={setMorePanelReady} /> </Suspense></LazyPanelErrorBoundary>}
         {!hasSelection && toast && <div className="toast-message" role="status">{toast}</div>}
       </aside>
 
@@ -2813,22 +2952,24 @@ function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, on
 
 function RouteReferenceControls({ target, locale, routeProviderEndpoint, routeLookup, busy, fromCoordinate, toCoordinate, onRequestRouteReference, onOpenRouteSettings }: { target: RouteReferenceTarget; locale: Locale; routeProviderEndpoint: string; routeLookup: RouteLookupState; busy?: boolean; fromCoordinate: Place["coordinate"]; toCoordinate: Place["coordinate"]; onRequestRouteReference: (target: RouteReferenceTarget, model: ValhallaTravelModel) => void; onOpenRouteSettings: () => void }) {
   const mode = target.kind === "segment" ? target.segment.mode : target.kind === "leg" ? target.leg.mode : target.activity.transport?.mode ?? "unknown"
-  const defaultModel: ValhallaTravelModel = mode === "walk" ? "pedestrian" : mode === "drive" || mode === "taxi" ? "auto" : mode === "bike" ? "bicycle" : "multimodal"
-  const [model, setModel] = useState<ValhallaTravelModel>(defaultModel)
+  const osrmFoot = /\/route\/v1\/foot\/?$/i.test(new URL(routeProviderEndpoint || "https://invalid.local").pathname)
+  const defaultModel: ValhallaTravelModel = osrmFoot ? "pedestrian" : mode === "walk" ? "pedestrian" : mode === "drive" || mode === "taxi" ? "auto" : mode === "bike" ? "bicycle" : "multimodal"
+  const [modelChoice, setModelChoice] = useState<{ endpoint: string; model: ValhallaTravelModel } | null>(null)
+  const model = modelChoice?.endpoint === routeProviderEndpoint ? modelChoice.model : defaultModel
   const routeLookupBusy = busy ?? routeLookup?.status === "loading"
   let endpointHost = ""
   try { endpointHost = new URL(routeProviderEndpoint).host } catch { /* Invalid values are rejected before they are saved. */ }
   return <section className="route-provider-controls" aria-label={locale === "ko" ? "경로 참조 요청" : "Route reference request"}>
     <h3>{locale === "ko" ? "경로 형태 참조" : "Route geometry reference"}</h3>
-    <label>{locale === "ko" ? "경로 계산 방식" : "Routing model"}<select aria-label="Routing model" value={model} onChange={(event) => setModel(event.target.value as ValhallaTravelModel)}>
+    <label>{locale === "ko" ? "경로 계산 방식" : "Routing model"}<select aria-label="Routing model" value={model} onChange={(event) => setModelChoice({ endpoint: routeProviderEndpoint, model: event.target.value as ValhallaTravelModel })}>
       <option value="pedestrian">{locale === "ko" ? "보행 네트워크" : "Walking network"}</option>
-      <option value="auto">{locale === "ko" ? "도로망" : "Road network"}</option>
-      <option value="bicycle">{locale === "ko" ? "자전거 네트워크" : "Bicycle network"}</option>
-      <option value="multimodal">{locale === "ko" ? "대중교통 + 보행" : "Transit + walking"}</option>
+      <option value="auto" disabled={osrmFoot}>{locale === "ko" ? "도로망" : "Road network"}</option>
+      <option value="bicycle" disabled={osrmFoot}>{locale === "ko" ? "자전거 네트워크" : "Bicycle network"}</option>
+      <option value="multimodal" disabled={osrmFoot}>{locale === "ko" ? "대중교통 + 보행" : "Transit + walking"}</option>
     </select></label>
     <p>{routeProviderEndpoint
       ? (locale === "ko" ? `${endpointHost}에 출발·도착 좌표를 전송합니다. 요청 시에만 전송되며 결과는 일정·운행 확인이 아닌 경로 참조입니다.` : `Sends both stop coordinates to ${endpointHost} only when you request it. The result is a geometry reference, not a confirmed schedule or service.`)
-      : (locale === "ko" ? "요청 전에 More에서 신뢰하는 Valhalla endpoint를 설정하세요." : "Configure a Valhalla endpoint you trust in More before requesting a route.")}</p>
+      : (locale === "ko" ? "요청 전에 More에서 신뢰하는 Valhalla 또는 로컬 OSRM endpoint를 설정하세요." : "Configure a Valhalla or local OSRM endpoint you trust in More before requesting a route.")}</p>
     <small>{locale === "ko" ? "외부 endpoint는 이 앱 출처의 CORS 요청을 허용해야 합니다." : "External endpoints must allow this app origin through CORS."}</small>
     {!routeProviderEndpoint && <Button type="button" size="sm" variant="outline" onClick={onOpenRouteSettings}>{locale === "ko" ? "More에서 설정" : "Configure in More"}</Button>}
     <Button type="button" size="sm" disabled={!routeProviderEndpoint || !fromCoordinate || !toCoordinate || routeLookupBusy} onClick={() => onRequestRouteReference(target, model)}>{routeLookupBusy ? (locale === "ko" ? "요청 중…" : "Requesting…") : (locale === "ko" ? "경로 참조 요청" : "Request route reference")}</Button>

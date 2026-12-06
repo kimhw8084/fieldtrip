@@ -69,7 +69,6 @@ test("multiple undo steps survive a reload", async ({ page }, testInfo) => {
   await activate(page, delay)
   await expect(page.locator(".toast-message")).toContainText("Delay added.")
 
-  await page.reload()
   const readDelay = () => page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
       const request = indexedDB.open("fieldtrip-v1")
@@ -87,6 +86,10 @@ test("multiple undo steps survive a reload", async ({ page }, testInfo) => {
     const day = (scenario.days as Array<Record<string, unknown>>)[0]
     return ((day.activities as Array<Record<string, unknown>>)[0].delayMinutes as number)
   })
+  await expect.poll(readDelay).toBe(30)
+  await expect(page.locator(".save-status")).toHaveAttribute("data-state", "saved")
+
+  await page.reload()
   await expect.poll(readDelay).toBe(30)
 
   await activate(page, page.getByRole("button", { name: "Undo last change" }))
@@ -698,7 +701,7 @@ test.describe("travel intelligence interactions", () => {
 test.use({ serviceWorkers: "block" })
 
 test("selected place resolution automatically refreshes only the affected walking connection", async ({ page }, testInfo) => {
-  let resolverQuery = ""
+  const resolverQueries: string[] = []
   const routeRequests: [number, number][][] = []
   const installMockResolvers = async (origin: string) => {
     const resolverEndpoint = `${origin}/mock-nominatim`
@@ -709,7 +712,7 @@ test("selected place resolution automatically refreshes only the affected walkin
       return
     }
     const url = new URL(route.request().url())
-    resolverQuery = url.searchParams.get("q") ?? ""
+    resolverQueries.push(url.searchParams.get("q") ?? "")
     await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [{
       osm_type: "node", osm_id: 123, lon: -122.667, lat: 45.515,
       display_name: "Example Children's Museum, Portland", category: "tourism", type: "museum",
@@ -757,20 +760,19 @@ test("selected place resolution automatically refreshes only the affected walkin
   const { resolverEndpoint, routerEndpoint } = await installMockResolvers(new URL(page.url()).origin)
   const workflowStartedAt = Date.now()
   await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
-  await page.getByLabel("Valhalla endpoint URL").fill(routerEndpoint)
-  await activate(page, page.getByRole("button", { name: "Save endpoint" }))
+  await page.getByLabel("Route provider endpoint URL").fill(routerEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save route provider" }))
   await page.getByLabel("Place resolver endpoint URL").fill(resolverEndpoint)
-  await activate(page, page.getByRole("button", { name: "Save resolver" }))
+  await activate(page, page.getByRole("button", { name: "Save geocoder" }))
   await page.getByRole("checkbox", { name: /Automatically refresh affected walks/ }).check()
   await page.screenshot({ path: testInfo.outputPath("place-resolution-and-route-batch.png"), fullPage: true })
 
-  await activate(page, page.getByRole("button", { name: "Search candidates" }))
-  const candidate = page.getByRole("button", { name: /Use as representative point: Example Children's Museum/ })
-  await expect(candidate).toBeVisible()
-  await activate(page, candidate)
+  await activate(page, page.getByRole("button", { name: "Find 1 unresolved place" }))
+  await expect(page.getByText("Automatically saved 1 nearby name match as unverified reference point.")).toBeVisible()
+  await expect(page.getByText("No ambiguous place matches remain.")).toBeVisible()
   await expect(page.locator(".toast-message")).toContainText("Walking references · 4 saved")
 
-  expect(resolverQuery).toBe("Example Children's Museum")
+  expect(resolverQueries.some((query) => query.includes("Example Children's Museum"))).toBe(true)
   expect(routeRequests.map((coordinates) => JSON.stringify(coordinates)).sort()).toEqual([
     [[-122.685, 45.524], [-122.667, 45.515]],
     [[-122.667, 45.515], [-122.681, 45.52]],
@@ -819,8 +821,51 @@ test("selected place resolution automatically refreshes only the affected walkin
   const elapsedMs = Date.now() - workflowStartedAt
   testInfo.annotations.push({
     type: "travel-intelligence-measurement",
-    description: `Synthetic 5-day trip: 0/10 to 4/10 route references; 8 owner actions after trip open; ${elapsedMs} ms browser elapsed with local mocked providers.`,
+    description: `Synthetic 5-day trip: 0/10 to 4/10 route references; 7 owner actions after trip open; ${elapsedMs} ms browser elapsed with local mocked providers.`,
   })
+})
+
+test("builds all ready walking routes across the active trip in one batch", async ({ page }) => {
+  const routeRequests: [number, number][][] = []
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  const routerEndpoint = `${new URL(page.url()).origin}/mock-trip-router`
+  await page.route(`${routerEndpoint}/route`, async (route) => {
+    const body = route.request().postDataJSON() as { locations: { lon: number; lat: number }[] }
+    const coordinates = body.locations.map(({ lon, lat }) => [lon, lat] as [number, number])
+    routeRequests.push(coordinates)
+    await route.fulfill({ json: { trip: { legs: [{ shape: encodePolyline6(coordinates), summary: { time: 780, length: 1.3 } }] } } })
+  })
+
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await page.getByLabel("Route provider endpoint URL").fill(routerEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save route provider" }))
+  const buildAll = page.getByRole("button", { name: "Build all 10 ready walks" })
+  await expect(buildAll).toBeEnabled()
+  await activate(page, buildAll)
+  await expect(page.locator(".walking-route-batch [role=status]")).toContainText("10 saved")
+  expect(routeRequests).toHaveLength(10)
+
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const active = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const countReferences = (scenario: Record<string, unknown>) => (scenario.days as Array<Record<string, unknown>>).map((day) => (day.legs as Array<Record<string, unknown>>).flatMap((leg) => leg.segments as Array<Record<string, unknown>>).filter((segment) => segment.geometryQuality === "reference" && Array.isArray(segment.geometry)).length)
+    return { baseline: countReferences(baseline), active: countReferences(active), immutable: baseline.immutable, activeImmutable: active.immutable }
+  })
+  expect(saved).toEqual({ baseline: [0, 0, 0, 0, 0], active: [2, 2, 2, 2, 2], immutable: true, activeImmutable: false })
 })
 
 test("skipping a stop automatically routes the new connection", async ({ page }) => {
@@ -840,8 +885,8 @@ test("skipping a stop automatically routes the new connection", async ({ page })
   })
 
   await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
-  await page.getByLabel("Valhalla endpoint URL").fill(routerEndpoint)
-  await activate(page, page.getByRole("button", { name: "Save endpoint" }))
+  await page.getByLabel("Route provider endpoint URL").fill(routerEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save route provider" }))
   await page.getByRole("checkbox", { name: /Automatically refresh affected walks/ }).check()
   await activate(page, page.locator(".brand"))
 

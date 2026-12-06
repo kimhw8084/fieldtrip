@@ -3,6 +3,9 @@ import type { Segment } from "../src/domain/model"
 import {
   attachValhallaGeometryReference,
   decodeValhallaPolyline6,
+  osrmFootRouteUrl,
+  requestOsrmFootRouteReference,
+  routeProviderUrl,
   requestValhallaRouteReference,
   valhallaRouteUrl,
 } from "../src/domain/valhalla"
@@ -29,6 +32,13 @@ describe("Valhalla route references", () => {
     "https://router.example/#private",
   ])("rejects unsafe configured endpoint %s", (endpoint) => {
     expect(() => valhallaRouteUrl(endpoint)).toThrow()
+  })
+
+  it("accepts a local OSRM foot profile as a walking provider", () => {
+    expect(osrmFootRouteUrl("http://localhost:5000/route/v1/foot/")).toBe("http://localhost:5000/route/v1/foot")
+    expect(routeProviderUrl("http://localhost:5000/route/v1/foot")).toBe("http://localhost:5000/route/v1/foot")
+    expect(() => osrmFootRouteUrl("https://router.example" )).toThrow(/route\/v1\/foot/)
+    expect(() => osrmFootRouteUrl("http://router.example/route/v1/foot")).toThrow(/HTTPS/)
   })
 
   it("decodes Valhalla polyline6 into map longitude/latitude order", () => {
@@ -96,6 +106,32 @@ describe("Valhalla route references", () => {
     await expect(requestValhallaRouteReference(
       "https://router.example", [-123, 37], [-122.99, 37.01], "pedestrian", fetcher,
     )).rejects.toThrow("more than 120 m")
+  })
+
+  it("requests only OSRM foot-route geometry and rejects distant snapped endpoints", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      code: "Ok",
+      routes: [{ geometry: { coordinates: [[-122.4, 37.7], [-122.39, 37.71]] }, distance: 1_250, duration: 900 }],
+      waypoints: [{ distance: 8 }, { distance: 11 }],
+    }), { status: 200, headers: { "content-type": "application/json" } }))
+    const route = await requestOsrmFootRouteReference("http://localhost:5000/route/v1/foot", [-122.4, 37.7], [-122.39, 37.71], fetcher)
+    const request = new URL(String(fetcher.mock.calls[0][0]))
+    expect(request.pathname).toBe("/route/v1/foot/-122.4,37.7;-122.39,37.71")
+    expect(request.searchParams.get("geometries")).toBe("geojson")
+    expect(request.searchParams.get("steps")).toBe("false")
+    expect(route).toMatchObject({ geometry: [[-122.4, 37.7], [-122.39, 37.71]], distanceKm: 1.25, durationMinutes: 15, endpointSnapMeters: { from: 8, to: 11 }, sourceName: "OSRM foot routing engine" })
+    const distant = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      code: "Ok",
+      routes: [{ geometry: { coordinates: [[-122.4, 37.7], [-122.39, 37.71]] }, distance: 1_250, duration: 900 }],
+      waypoints: [{ distance: 121 }, { distance: 11 }],
+    }), { status: 200 }))
+    await expect(requestOsrmFootRouteReference("http://localhost:5000/route/v1/foot", [-122.4, 37.7], [-122.39, 37.71], distant)).rejects.toThrow(/more than 120 m/)
+  })
+
+  it("identifies the public Valhalla demo and supplies its requested client identifier", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ trip: { legs: [{ shape: testShape, summary: { time: 900, length: 1.25 } }] } }), { status: 200 }))
+    await requestValhallaRouteReference("https://valhalla1.openstreetmap.de", [-122.4, 37.7], [-122.39, 37.71], "pedestrian", fetcher)
+    expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({ "X-Client-Id": "fieldtrip-family-travel-os.kimhw8084.chatgpt.site" })
   })
 
   it("attaches geometry provenance without overwriting the segment's transport or schedule facts", () => {

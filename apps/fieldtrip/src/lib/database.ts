@@ -178,12 +178,18 @@ export async function saveOfflineMapPack(pack: OfflineMapPack, file: File | Blob
   await database.mapChunks.where("packHash").equals(pack.sha256).delete()
   try {
     const chunks = Math.ceil(file.size / offlineMapChunkSize)
+    const batchSize = 4
+    let batch: OfflineMapChunk[] = []
     for (let index = 0; index < chunks; index += 1) {
       const start = index * offlineMapChunkSize
       const data = await file.slice(start, Math.min(start + offlineMapChunkSize, file.size)).arrayBuffer()
-      await database.mapChunks.put({ packHash: pack.sha256, index, data, sha256: sha256Bytes(new Uint8Array(data)) })
-      onProgress?.(Math.round(((index + 1) / chunks) * 100))
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      batch.push({ packHash: pack.sha256, index, data, sha256: sha256Bytes(new Uint8Array(data)) })
+      if (batch.length === batchSize || index === chunks - 1) {
+        await database.mapChunks.bulkPut(batch)
+        onProgress?.(Math.round(((index + 1) / chunks) * 100))
+        batch = []
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
     }
     await database.transaction("rw", database.mapPacks, database.mapChunks, async () => {
       await database.mapPacks.put(verifiedPack)

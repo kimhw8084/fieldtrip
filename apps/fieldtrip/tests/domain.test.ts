@@ -6,6 +6,7 @@ import { createFirstRunStore } from "../src/domain/first-run"
 import { legacyMigrationEvidence, migrateLegacyTrip } from "../src/domain/legacy-import"
 import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities, nextTravelCheck } from "../src/domain/schedule"
 import { appStoreSchema } from "../src/domain/schema"
+import { buildWalkRouteBatch } from "../src/domain/route-batch"
 import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers, offlineMapVectorSourceLayers } from "../src/domain/offline-map-limit"
 import { createConditionalScenario, createScenario, diffFromBaseline, moveActivity, setActivityFixed, setActivityStatus } from "../src/domain/scenarios"
 import type { Activity, DayPlan, Evidence, Scenario, Trip } from "../src/domain/model"
@@ -71,6 +72,28 @@ describe("legacy SF migration", () => {
     expect(source.legs).toHaveLength(legacyMigrationEvidence.legCount)
     expect(trip.places.every((place) => place.coordinate === null || (place.coordinate[0] !== 0 && place.coordinate[1] !== 0))).toBe(true)
     expect(trip.places.every((place) => Object.values(place.familyAccess).every((value) => value === null))).toBe(true)
+  })
+
+  it("runs generic walking-route readiness against the independent migrated itinerary", () => {
+    const startedAt = performance.now()
+    const trip = migrateLegacyTrip()
+    const scenario = trip.scenarios.find((item) => item.id === trip.activeScenarioId)
+      ?? trip.scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const plans = scenario.days.map((day) => buildWalkRouteBatch(day, trip.places))
+    const summary = {
+      days: scenario.days.length,
+      activities: scenario.days.reduce((count, day) => count + day.activities.length, 0),
+      places: trip.places.length,
+      placesWithCoordinates: trip.places.filter((place) => place.coordinate !== null).length,
+      eligibleWalks: plans.reduce((count, plan) => count + plan.eligible.length, 0),
+      endpointBlockers: plans.reduce((count, plan) => count + plan.blocked.filter((item) => item.reason !== "needs_review").length, 0),
+      reviewBlockers: plans.reduce((count, plan) => count + plan.blocked.filter((item) => item.reason === "needs_review").length, 0),
+      localImportAndReadinessMs: Math.round(performance.now() - startedAt),
+    }
+    console.info(`Independent real-trip readiness (counts only): ${JSON.stringify(summary)}`)
+    expect(summary.days).toBeGreaterThan(0)
+    expect(summary.places).toBeGreaterThan(0)
+    expect(summary.eligibleWalks + summary.endpointBlockers + summary.reviewBlockers).toBeGreaterThan(0)
   })
 
   it("creates a schema-valid store with an immutable baseline", () => {
