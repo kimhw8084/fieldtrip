@@ -100,6 +100,23 @@ describe("local route reference imports", () => {
     expect(() => parseLocalRouteReferencePackage(JSON.stringify({ schema: "fieldtrip-local-route-references/v1", source: { ...source, pbfSha256: "private" }, references: [reference] }))).toThrow()
   })
 
+  it("rejects unselected lodging endpoints and transit geometry without a qualified route relation", () => {
+    const withUnselectedHotel = { ...reference, endpointSources: { ...reference.endpointSources, from: { ...reference.endpointSources.from, placeCoordinateStatus: "hotel_unselected" } } }
+    expect(localRouteReferencePackageSchema.safeParse({ schema: "fieldtrip-local-route-references/v1", source, references: [withUnselectedHotel] }).success).toBe(false)
+
+    const transitGeometry = {
+      ...reference,
+      mode: "bus",
+      geometryModel: "transit",
+      endpointSources: {
+        from: { kind: "osm_route_relation_stop", osmNodeId: "501", routeRelationId: "relation-1" },
+        to: { kind: "osm_route_relation_stop", osmNodeId: "502", routeRelationId: "relation-1" },
+      },
+    }
+    expect(localRouteReferencePackageSchema.safeParse({ schema: "fieldtrip-local-route-references/v1", source: { ...source, profile: "mixed" }, references: [transitGeometry] }).success).toBe(false)
+    expect(localRouteReferencePackageSchema.safeParse({ schema: "fieldtrip-local-route-references/v1", source: { ...source, profile: "pedestrian" }, references: [{ ...transitGeometry, routeRelation: { id: "relation-1", name: "Line", ref: null, operator: "Operator", routeType: "bus", directionInItinerary: "forward", orderedStops: ["501", "502"], sourceUrl: "https://example.com/route" } }] }).success).toBe(false)
+  })
+
   it("applies only to the exact walk segment and preserves all schedule and service facts", () => {
     const scenario = mutableScenario()
     const before = structuredClone(scenario)
@@ -168,6 +185,40 @@ describe("local route reference imports", () => {
     expect(result.added).toBe(1)
     expect(result.unmatched).toBe(0)
     expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
+  it("matches a stable source route and exact walk endpoints when a prior import used a different route index", () => {
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].legacySource = { sourceRouteId: "route-four", sourceRouteIndex: 19 }
+
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+
+    expect(result).toMatchObject({ added: 1, unmatched: 0 })
+    expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
+  it("matches a uniquely identified walk when a later import changed its route ID", () => {
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].legacySource = { sourceRouteId: "revised-route-id", sourceRouteIndex: 19 }
+
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+
+    expect(result).toMatchObject({ added: 1, unmatched: 0 })
+    expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
+  it("does not guess when changed route IDs leave duplicate endpoint matches", () => {
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].legacySource = { sourceRouteId: "changed-route-a", sourceRouteIndex: 19 }
+    const duplicate = structuredClone(scenario.days[0].legs[0])
+    duplicate.id = "duplicate-route"
+    duplicate.legacySource = { sourceRouteId: "changed-route-b", sourceRouteIndex: 20 }
+    scenario.days[0].legs.push(duplicate)
+
+    const result = applyLocalRouteReferencePackage(scenario, bundle)
+
+    expect(result).toMatchObject({ added: 0, unmatched: 1 })
+    expect(result.scenario.edits).toHaveLength(0)
   })
 
   it("refreshes the same source when the routing graph revision changes", () => {

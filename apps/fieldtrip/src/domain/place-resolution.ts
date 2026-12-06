@@ -131,7 +131,9 @@ function normalizeAlias(value: string): string {
   return value.normalize("NFKC").toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "")
 }
 
-function placeSearchAliases(place: Place): string[] {
+type PlaceResolutionTarget = Pick<Place, "id" | "name" | "localName" | "address" | "coordinate" | "coordinateKind" | "evidence" | "legacySource">
+
+function placeSearchAliases(place: PlaceResolutionTarget): string[] {
   const aliases = new Set([place.name, place.localName, place.address].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim()))
   const legacy = record(place.legacySource)
   const source = record(legacy?.source)
@@ -149,16 +151,36 @@ function placeSearchAliases(place: Place): string[] {
   return [...aliases]
 }
 
-export function placeResolutionRevision(place: Pick<Place, "id" | "name" | "localName" | "address" | "coordinate" | "coordinateKind" | "evidence">): string {
+export function placeResolutionRevision(place: PlaceResolutionTarget): string {
   return JSON.stringify({
     id: place.id,
     name: place.name,
     localName: place.localName,
     address: place.address,
+    aliases: placeSearchAliases(place).map(normalizeAlias).sort(),
     coordinate: place.coordinate,
     coordinateKind: place.coordinateKind ?? null,
     coordinateEvidence: place.evidence.filter((item) => item.field === "coordinate").map((item) => ({ id: item.id, status: item.status, sourceUrl: item.sourceUrl, observedAt: item.observedAt, validUntil: item.validUntil })),
   })
+}
+
+export function placeResolutionBiasRevision(coordinate: PlaceCoordinate | null | undefined): string {
+  return coordinate && validCoordinate(coordinate)
+    ? coordinate.map((value) => value.toFixed(6)).join(",")
+    : ""
+}
+
+export function isPlaceResolutionJobCurrent(
+  job: PlaceResolutionJob,
+  expectedRevisions: ReadonlyMap<string, string>,
+  currentRevisions: ReadonlyMap<string, string>,
+  currentBiases: ReadonlyMap<string, PlaceCoordinate>,
+): boolean {
+  const expectedBiasRevision = placeResolutionBiasRevision(job.geographicBias)
+  return job.placeIds.every((placeId) =>
+    expectedRevisions.get(placeId) !== undefined
+      && currentRevisions.get(placeId) === expectedRevisions.get(placeId)
+      && placeResolutionBiasRevision(currentBiases.get(placeId)) === expectedBiasRevision)
 }
 
 export function buildPlaceResolutionJobs(
@@ -177,7 +199,7 @@ export function buildPlaceResolutionJobs(
     ].map((query) => query.trim()).filter(Boolean))]
     if (!queries.length) continue
     const geographicBias = geographicBiases.get(place.id) ?? null
-    const biasKey = geographicBias ? geographicBias.map((value) => value.toFixed(2)).join(",") : ""
+    const biasKey = placeResolutionBiasRevision(geographicBias)
     const aliasesKey = aliases.map(normalizeAlias).sort().join("|")
     const key = `${aliasesKey}\u001f${normalizeAlias(address)}\u001f${biasKey}`
     const existing = jobsByKey.get(key)

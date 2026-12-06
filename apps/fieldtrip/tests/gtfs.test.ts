@@ -4,12 +4,12 @@ import { findGtfsRouteCandidates, parseGtfsScheduleZip } from "../src/domain/gtf
 
 const feedFile = (contents: Record<string, string>) => new Uint8Array(zipSync(Object.fromEntries(Object.entries(contents).map(([name, text]) => [name, strToU8(text)]))))
 
-function sampleFeed(routeType = "2", frequencyBased = false, nested = false, includeShape = true) {
+function sampleFeed(routeType = "2", frequencyBased = false, nested = false, includeShape = true, originCoordinates: [string, string] = ["35.6001", "139.7001"]) {
   const contents: Record<string, string> = {
     "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\na1,Test Rail,https://rail.example,Asia/Tokyo\n",
     "stops.txt": [
       "stop_id,stop_name,stop_lat,stop_lon,platform_code",
-      'origin,"West Station",35.6001,139.7001,2',
+      `origin,"West Station",${originCoordinates[0]},${originCoordinates[1]},2`,
       'middle,"River Station",35.6060,139.7120,1',
       'destination,"Harbor Terminal",35.6972,139.8440,3',
     ].join("\n"),
@@ -174,5 +174,13 @@ describe("local GTFS schedule and geometry references", () => {
     const feed = parseGtfsScheduleZip(sampleFeed())
     expect(findGtfsRouteCandidates(feed, { mode: "bus", from: [139.7001, 35.6001], to: [139.844, 35.6972], date: "2030-03-14" })).toEqual([])
     expect(findGtfsRouteCandidates(feed, { mode: "rail", from: [139, 35], to: [140, 36], date: "2030-03-14" })).toEqual([])
+  })
+
+  it("rejects empty, whitespace, and malformed stop coordinates instead of coercing them to zero", () => {
+    for (const originCoordinates of [["", "139.7"], [" ", "139.7"], ["north", "139.7"], ["0x10", "139.7"]] as [string, string][]) {
+      const feed = parseGtfsScheduleZip(sampleFeed("2", false, false, true, originCoordinates))
+      expect(feed.patterns.flatMap((pattern) => pattern.stops.map((stop) => stop.stop.coordinate))).not.toContainEqual([0, 0])
+      expect(feed.patterns.flatMap((pattern) => pattern.stops).find((stop) => stop.stop.id === "origin")?.stop.coordinate ?? null).toBeNull()
+    }
   })
 })

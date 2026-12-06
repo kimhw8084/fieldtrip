@@ -88,6 +88,11 @@ export async function loadUndoHistory(): Promise<AppStore[]> {
   return entries.reverse().map((entry) => entry.store)
 }
 
+export async function loadLatestUndoSnapshot(): Promise<AppStore | null> {
+  const entry = await database.undoSnapshots.orderBy("id").last()
+  return entry?.store ?? null
+}
+
 export async function saveUndoSnapshot(store: AppStore): Promise<void> {
   await database.undoSnapshots.add({ savedAt: new Date().toISOString(), store })
   const excess = await database.undoSnapshots.orderBy("id").reverse().offset(undoHistoryLimit).primaryKeys()

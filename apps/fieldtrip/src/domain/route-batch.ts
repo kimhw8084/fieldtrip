@@ -25,6 +25,19 @@ export interface WalkRouteBatchPlan {
   omittedCount: number
 }
 
+export function routeLegPlaceEndpoints(
+  leg: RouteLeg,
+  fromActivityPlaceId: string | null | undefined,
+  toActivityPlaceId: string | null | undefined,
+): { fromPlaceId: string | null; toPlaceId: string | null } {
+  const explicitFrom = leg.segments.find((segment) => typeof segment.fromPlaceId === "string" && segment.fromPlaceId.length > 0)?.fromPlaceId
+  const explicitTo = [...leg.segments].reverse().find((segment) => typeof segment.toPlaceId === "string" && segment.toPlaceId.length > 0)?.toPlaceId
+  return {
+    fromPlaceId: explicitFrom ?? fromActivityPlaceId ?? null,
+    toPlaceId: explicitTo ?? toActivityPlaceId ?? null,
+  }
+}
+
 export function isWalkRouteWorkItemCurrent(expected: WalkRouteWorkItem, current: WalkRouteWorkItem | undefined): boolean {
   return Boolean(current
     && expected.legId === current.legId
@@ -115,9 +128,7 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = Numbe
       continue
     }
 
-    const explicitEndpointSegment = leg.segments.find((segment) => segment.fromPlaceId != null || segment.toPlaceId != null)
-    const fromPlaceId = explicitEndpointSegment?.fromPlaceId ?? fromActivity.placeId
-    const toPlaceId = explicitEndpointSegment?.toPlaceId ?? toActivity.placeId
+    const { fromPlaceId, toPlaceId } = routeLegPlaceEndpoints(leg, fromActivity.placeId, toActivity.placeId)
     const fromPlace = fromPlaceId ? placeById.get(fromPlaceId) : undefined
     const toPlace = toPlaceId ? placeById.get(toPlaceId) : undefined
     if (!fromPlace?.coordinate) {

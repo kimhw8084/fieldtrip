@@ -388,4 +388,19 @@ describe("scenario re-planning", () => {
     expect(diff.changed.find((item) => item.baseline.id === "park")?.current.status).toBe("skipped")
     expect(changed.days[0].activities[0].title).toBe("museum")
   })
+
+  it("reports added, removed, and changed route geometry in scenario comparisons", () => {
+    const route = (id: string, geometryQuality: "unknown" | "reference", geometry: [number, number][] | null): DayPlan["legs"][number] => ({
+      id, fromActivityId: "from", toActivityId: "to", mode: "rail", label: "Station A → Station B",
+      segments: [{ id: `${id}:segment`, kind: "ride", mode: "rail", fromPlaceId: "from", toPlaceId: "to", departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry, geometryQuality, boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: null, note: "" }],
+      geometryQuality, branchKind: "main", continuityGroup: null, reconnectRequired: false,
+    })
+    const activities = [activity("from"), activity("to")]
+    const base = scenario([day(activities, [route("changed", "unknown", null), route("removed", "unknown", null)])], true)
+    const working = scenario([day(activities, [route("changed", "reference", [[141, 43], [141.1, 43.1]]), route("added", "reference", [[141, 43], [141.1, 43.1]])])])
+    const diff = diffFromBaseline(tripWith([base, working]), working)
+    expect(diff.routes.changed.map(({ baseline, current }) => [baseline.leg.id, current.leg.geometryQuality])).toEqual([["changed", "reference"]])
+    expect(diff.routes.added.map(({ leg }) => leg.id)).toEqual(["added"])
+    expect(diff.routes.removed.map(({ leg }) => leg.id)).toEqual(["removed"])
+  })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Place } from "../src/domain/model"
-import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, buildPlaceResolutionJobs, findPlaceResolutionCandidates, parsePlaceResolutionCandidates, placeResolutionCacheKey, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache } from "../src/domain/place-resolution"
+import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, buildPlaceResolutionJobs, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache } from "../src/domain/place-resolution"
 
 function place(values: Partial<Place> = {}): Place {
   return {
@@ -69,12 +69,22 @@ describe("optional place coordinate resolution", () => {
   it("deduplicates identical multilingual place lookups while retaining every source place", () => {
     const duplicate = place({ id: "place-b" })
     const jobs = buildPlaceResolutionJobs([place(), duplicate], new Map([
-      ["place-a", [141.35, 43.06]], ["place-b", [141.351, 43.061]],
+      ["place-a", [141.35, 43.06]], ["place-b", [141.35, 43.06]],
     ]))
     expect(jobs).toHaveLength(1)
     expect(jobs[0].placeIds).toEqual(["place-a", "place-b"])
     expect(jobs[0].queries).toContain("Example station Example city")
     expect(jobs[0].queries).toContain("例駅 Example city")
+  })
+
+  it("does not merge identical names whose geographic contexts differ and has no 20-place discovery cap", () => {
+    const similar = place({ id: "place-b" })
+    const jobs = buildPlaceResolutionJobs([place(), similar], new Map([
+      ["place-a", [141.35, 43.06]], ["place-b", [141.351, 43.061]],
+    ]))
+    expect(jobs).toHaveLength(2)
+    const many = Array.from({ length: 27 }, (_, index) => place({ id: `place-${index}`, name: `Venue ${index}` }))
+    expect(buildPlaceResolutionJobs(many)).toHaveLength(27)
   })
 
   it("queries source-provided map aliases and uses them for conservative candidate matching", () => {
@@ -100,6 +110,19 @@ describe("optional place coordinate resolution", () => {
     expect(placeResolutionMatch(place(), exact)).toBe("strong")
     expect(placeResolutionMatch(place(), ambiguous)).toBe("weak")
     expect(placeResolutionRevision(place())).not.toBe(placeResolutionRevision(place({ name: "Different name" })))
+    expect(placeResolutionRevision(place({ legacySource: { source: { map_query: "別の地名" } } })))
+      .not.toBe(placeResolutionRevision(place({ legacySource: { source: { map_query: "別の検索名" } } })))
+  })
+
+  it("discards searches when their known-neighbor location context changes", () => {
+    const target = place()
+    const bias: [number, number] = [141.35, 43.06]
+    const job = buildPlaceResolutionJobs([target], new Map([[target.id, bias]]))[0]
+    const expected = new Map([[target.id, placeResolutionRevision(target)]])
+    const current = new Map(expected)
+    expect(isPlaceResolutionJobCurrent(job, expected, current, new Map([[target.id, bias]]))).toBe(true)
+    expect(isPlaceResolutionJobCurrent(job, expected, current, new Map([[target.id, [141.36, 43.06]]]))).toBe(false)
+    expect(placeResolutionBiasRevision(bias)).not.toBe(placeResolutionBiasRevision([141.36, 43.06]))
   })
 
   it("does not treat a longer venue name as a strong match for a shorter place alias", () => {

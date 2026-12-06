@@ -12,6 +12,13 @@ const endpointSource = z.object({
   matchedNameTag: z.string().max(40).optional(),
   routeRelationId: z.string().max(80).optional(),
   routeStopRole: z.string().max(80).optional(),
+}).strict().superRefine((source, context) => {
+  if (source.placeCoordinateStatus === "hotel_unselected") {
+    context.addIssue({ code: "custom", path: ["placeCoordinateStatus"], message: "An unselected lodging candidate cannot be used as a route endpoint." })
+  }
+  if (source.kind === "osm_route_relation_stop" && (source.osmNodeId == null || !source.routeRelationId)) {
+    context.addIssue({ code: "custom", message: "A transit endpoint must cite its exact OSM route stop node and relation." })
+  }
 })
 
 const routeRelation = z.object({
@@ -62,6 +69,20 @@ const routeReference = z.object({
   if (!reference.coordinates && !reference.guidance) {
     context.addIssue({ code: "custom", message: "A route reference needs geometry or sourced guidance." })
   }
+  if (reference.coordinates && reference.geometryModel === "pedestrian" && reference.mode !== "walk") {
+    context.addIssue({ code: "custom", path: ["geometryModel"], message: "Pedestrian geometry can only be attached to a walking segment." })
+  }
+  if (reference.coordinates && reference.geometryModel === "transit") {
+    if (reference.mode === "walk" || !reference.routeRelation) {
+      context.addIssue({ code: "custom", path: ["routeRelation"], message: "Transit geometry requires a matching transit mode and an OSM route relation." })
+    }
+    if (reference.endpointSources && [reference.endpointSources.from, reference.endpointSources.to].some((endpoint) => endpoint.kind !== "osm_route_relation_stop")) {
+      context.addIssue({ code: "custom", path: ["endpointSources"], message: "Transit geometry endpoints must be sourced route-relation stops." })
+    }
+    if (reference.routeRelation && reference.endpointSources && [reference.endpointSources.from, reference.endpointSources.to].some((endpoint) => String(endpoint.routeRelationId ?? "") !== reference.routeRelation?.id)) {
+      context.addIssue({ code: "custom", path: ["endpointSources"], message: "Transit geometry endpoint relations must match the cited route relation." })
+    }
+  }
 })
 
 export const localRouteReferencePackageSchema = z.object({
@@ -77,13 +98,22 @@ export const localRouteReferencePackageSchema = z.object({
     pbfSha256: z.string().regex(/^[a-f0-9]{64}$/),
     routingGraphManifestSha256: z.string().regex(/^[a-f0-9]{64}$/),
     routingEngine: z.string().min(1).max(120),
-    profile: z.enum(["pedestrian", "foot", "mixed"]),
+    profile: z.enum(["pedestrian", "foot", "transit", "mixed"]),
     method: z.string().min(1).max(500),
     limits: z.string().min(1).max(1000),
-  }),
+  }).strict(),
   references: z.array(routeReference).max(1000),
   rejectedCounts: z.record(z.string().max(100), z.number().int().min(0)).optional(),
-}).strict()
+}).strict().superRefine((bundle, context) => {
+  bundle.references.forEach((reference, index) => {
+    if (["pedestrian", "foot"].includes(bundle.source.profile) && reference.mode !== "walk") {
+      context.addIssue({ code: "custom", path: ["references", index, "mode"], message: "A pedestrian-only package cannot contain transit guidance." })
+    }
+    if (bundle.source.profile === "transit" && reference.mode === "walk") {
+      context.addIssue({ code: "custom", path: ["references", index, "mode"], message: "A transit-only package cannot contain walking geometry." })
+    }
+  })
+})
 
 export type LocalRouteReferencePackage = z.infer<typeof localRouteReferencePackageSchema>
 

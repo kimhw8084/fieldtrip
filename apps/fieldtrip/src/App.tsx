@@ -21,14 +21,14 @@ import { createConditionalScenario, createScenario, diffFromBaseline, moveActivi
 import { appStoreSchema } from "@/domain/schema"
 import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers } from "@/domain/offline-map-limit"
 import type { Activity, ActivityKind, AppStore, CostLine, DayPlan, Evidence, EvidenceStatus, Place, PlaceCoordinateKind, RouteLeg, Scenario, Segment, SegmentKind, TransportMode, Trip, TripPhoto } from "@/domain/model"
-import { loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
+import { loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestRouteReference, routeProviderUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
 import { placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
-import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, routeLegRevision } from "@/domain/route-batch"
+import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, routeLegPlaceEndpoints, routeLegRevision } from "@/domain/route-batch"
 import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
-import { MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
+import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import { MlitRailDayReview } from "@/components/MlitRailDayReview"
 import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weatherCondition, weatherUnavailableCopy, weatherUnavailableReason, type WeatherLookup } from "@/domain/weather"
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
@@ -196,6 +196,36 @@ function activityChangeSummary(before: Activity, after: Activity, locale: Locale
   return changes.join(" · ") || (locale === "ko" ? "세부 정보 변경" : "Details updated")
 }
 
+function routeChangeSummary(before: RouteLeg, after: RouteLeg, locale: Locale) {
+  const hadGeometry = before.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1))
+  const hasGeometry = after.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1))
+  if (after.reconnectRequired) return locale === "ko" ? "새 연결 경로 확인 필요" : "New connection needs routing"
+  if (!hadGeometry && hasGeometry) return locale === "ko" ? "경로 형상 추가" : "Route geometry added"
+  if (hadGeometry && !hasGeometry) return locale === "ko" ? "경로 형상 제거" : "Route geometry removed"
+  if (before.segments.length !== after.segments.length) return locale === "ko" ? "구간 구성 변경" : "Segments changed"
+  return locale === "ko" ? "경로 변경" : "Route updated"
+}
+
+function makeGtfsScheduleEvidence(candidate: GtfsRouteCandidate, sourceUrl: string, sourceName: string, observedAt: string, validUntil: string | null, status: EvidenceStatus): Evidence[] {
+  const facts = [
+    ["departure", candidate.departure, "Scheduled departure"],
+    ["arrival", candidate.arrival, "Scheduled arrival"],
+    ["durationMinutes", candidate.durationMinutes, "Scheduled duration"],
+    ["boardAt", candidate.originPlatform ? `${candidate.originName} · ${candidate.originPlatform}` : candidate.originName, "Boarding point"],
+    ["exitAt", candidate.destinationPlatform ? `${candidate.destinationName} · ${candidate.destinationPlatform}` : candidate.destinationName, "Exit stop"],
+  ] as const
+  return facts.flatMap(([field, value, label]): Evidence[] => value === null ? [] : [{
+    id: id(),
+    field: `transport.schedule.${field}`,
+    sourceUrl,
+    sourceName,
+    observedAt,
+    validUntil,
+    status,
+    note: `${label} recorded from a static GTFS timetable for ${candidate.date}. This is not live service status.${validUntil ? ` Recheck after ${validUntil.slice(0, 10)}.` : " Recheck before travel."}`,
+  }])
+}
+
 function tileCoordinate(longitude: number, latitude: number, zoom: number): [number, number] {
   const scale = 2 ** zoom
   const x = Math.max(0, Math.min(scale - 1, Math.floor(((longitude + 180) / 360) * scale)))
@@ -355,7 +385,29 @@ export default function App() {
     unknown: schedule.issues.filter((issue) => issue.severity === "unknown").length,
     warning: schedule.issues.filter((issue) => issue.severity === "warning").length,
   }
-  const diff = activeTrip && scenario ? diffFromBaseline(activeTrip, scenario) : { added: [], removed: [], changed: [] }
+  const diff = activeTrip && scenario ? diffFromBaseline(activeTrip, scenario) : { added: [], removed: [], changed: [], routes: { added: [], removed: [], changed: [] } }
+  const stopChangeCount = diff.added.length + diff.removed.length + diff.changed.length
+  const routeChangeRows = [
+    ...diff.routes.changed.map(({ baseline, current }) => ({
+      key: `changed:${current.dayId}:${current.leg.id}`,
+      day: current.dayLabel,
+      label: current.leg.label,
+      summary: routeChangeSummary(baseline.leg, current.leg, activeTrip?.locale ?? "en"),
+    })),
+    ...diff.routes.added.map((route) => ({
+      key: `added:${route.dayId}:${route.leg.id}`,
+      day: route.dayLabel,
+      label: route.leg.label,
+      summary: route.leg.reconnectRequired ? (activeTrip?.locale === "ko" ? "새 연결 경로 확인 필요" : "New connection needs routing") : (activeTrip?.locale === "ko" ? "경로 추가" : "Route added"),
+    })),
+    ...diff.routes.removed.map((route) => ({
+      key: `removed:${route.dayId}:${route.leg.id}`,
+      day: route.dayLabel,
+      label: route.leg.label,
+      summary: activeTrip?.locale === "ko" ? "경로 제거" : "Route removed",
+    })),
+  ]
+  const routeChangeCount = routeChangeRows.length
   const visibleActivities = selectedDay?.activities.filter((activity) => !search || `${activity.title} ${activity.reason} ${activity.notes}`.toLowerCase().includes(search.toLowerCase())) ?? []
   const dropCandidates = selectedDay ? dropFirstActivities(selectedDay) : []
   const nextActivity = selectedDay?.activities.find((activity) => activity.status === "planned") ?? null
@@ -1031,13 +1083,13 @@ export default function App() {
     const fromActivity = leg ? selectedDay.activities.find((activity) => activity.id === leg.fromActivityId) : null
     const toActivity = leg ? selectedDay.activities.find((activity) => activity.id === leg.toActivityId) : null
     const singleSegmentFallback = target.kind === "segment" && target.leg.segments.length === 1
-    const explicitEndpointSegment = leg?.segments.find((segment) => segment.fromPlaceId != null || segment.toPlaceId != null)
+    const initialLegEndpoints = leg ? routeLegPlaceEndpoints(leg, fromActivity?.placeId, toActivity?.placeId) : null
     const fromPlaceId = target.kind === "segment"
       ? target.segment.fromPlaceId ?? (singleSegmentFallback ? fromActivity?.placeId : null) ?? null
-      : target.kind === "leg" ? explicitEndpointSegment?.fromPlaceId ?? fromActivity?.placeId ?? null : target.activity.transport?.fromPlaceId ?? null
+      : target.kind === "leg" ? initialLegEndpoints?.fromPlaceId ?? null : target.activity.transport?.fromPlaceId ?? null
     const toPlaceId = target.kind === "segment"
       ? target.segment.toPlaceId ?? (singleSegmentFallback ? toActivity?.placeId : null) ?? null
-      : target.kind === "leg" ? explicitEndpointSegment?.toPlaceId ?? toActivity?.placeId ?? null : target.activity.transport?.toPlaceId ?? null
+      : target.kind === "leg" ? initialLegEndpoints?.toPlaceId ?? null : target.activity.transport?.toPlaceId ?? null
     const fromPlace = activeTrip.places.find((place) => place.id === fromPlaceId)
     const toPlace = activeTrip.places.find((place) => place.id === toPlaceId)
     if (!fromPlace?.coordinate || !toPlace?.coordinate) {
@@ -1070,13 +1122,13 @@ export default function App() {
       const latestActivity = target.kind === "activity" ? latestDay?.activities.find((item) => item.id === target.activity.id) : null
       const latestFromActivity = latestLeg ? latestDay?.activities.find((item) => item.id === latestLeg.fromActivityId) : null
       const latestToActivity = latestLeg ? latestDay?.activities.find((item) => item.id === latestLeg.toActivityId) : null
-      const latestExplicitSegment = latestLeg?.segments.find((segment) => segment.fromPlaceId != null || segment.toPlaceId != null)
+      const latestLegEndpoints = latestLeg ? routeLegPlaceEndpoints(latestLeg, latestFromActivity?.placeId, latestToActivity?.placeId) : null
       const latestFromId = target.kind === "segment"
         ? latestSegment?.fromPlaceId ?? (singleSegmentFallback ? latestFromActivity?.placeId : null) ?? null
-        : target.kind === "leg" ? latestExplicitSegment?.fromPlaceId ?? latestFromActivity?.placeId ?? null : latestActivity?.transport?.fromPlaceId ?? null
+        : target.kind === "leg" ? latestLegEndpoints?.fromPlaceId ?? null : latestActivity?.transport?.fromPlaceId ?? null
       const latestToId = target.kind === "segment"
         ? latestSegment?.toPlaceId ?? (singleSegmentFallback ? latestToActivity?.placeId : null) ?? null
-        : target.kind === "leg" ? latestExplicitSegment?.toPlaceId ?? latestToActivity?.placeId ?? null : latestActivity?.transport?.toPlaceId ?? null
+        : target.kind === "leg" ? latestLegEndpoints?.toPlaceId ?? null : latestActivity?.transport?.toPlaceId ?? null
       const latestFromPlace = latestTrip?.places.find((place) => place.id === latestFromId)
       const latestToPlace = latestTrip?.places.find((place) => place.id === latestToId)
       const requestIsCurrent = storeRef.current === storeAtRequest
@@ -1221,6 +1273,7 @@ export default function App() {
       observedAt: checkedAt, validUntil: null, status: "unverified",
       note: `The person importing this local feed confirmed permission to retain and use it. Attribution: ${source.attribution.trim()}. Feed source: ${feedUrl.href}. SHA-256: ${source.fileSha256}.`,
     }
+    const scheduleEvidence = fixedSchedule ? makeGtfsScheduleEvidence(candidate, feedUrl.href, feedSourceName, checkedAt, validity, sourceStatus) : []
     const referenceId = `gtfs-route-reference:${activityId}`
     const previous = activity.segments?.find((item) => item.id === referenceId) ?? null
     if (hasGeometry && candidate.geometry) {
@@ -1251,8 +1304,8 @@ export default function App() {
       fareNote: activity.transport.operatorSchedule?.fareNote ?? null,
       operatorPolicy: activity.transport.operatorSchedule?.operatorPolicy ?? null,
     }
-    activity.evidenceIds = [...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId]
-    trip.evidence.push(pathEvidence, licenseEvidence)
+    activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId, ...scheduleEvidence.map((item) => item.id)])]
+    trip.evidence.push(pathEvidence, licenseEvidence, ...scheduleEvidence)
     working.edits.push({
       id: id(), action: "evidence", activityId,
       before: hasGeometry ? previous ? { geometryQuality: previous.geometryQuality, sourceUrl: previous.sourceUrl } : null : null,
@@ -1300,6 +1353,7 @@ export default function App() {
     const pathEvidenceId = `gtfs-reference:${id()}`
     const licenseEvidenceId = `gtfs-license:${id()}`
     const validity = source.summary.endDate ? `${source.summary.endDate}T12:00:00.000Z` : null
+    const scheduleEvidence = fixedSchedule ? makeGtfsScheduleEvidence(candidate, feedUrl.href, feedSourceName, checkedAt, validity, sourceStatus) : []
     trip.evidence.push({
       id: pathEvidenceId, field: hasGeometry ? "transport_geometry" : "transport_schedule", sourceUrl: feedUrl.href, sourceName: feedSourceName,
       observedAt: checkedAt, validUntil: validity, status: sourceStatus,
@@ -1309,6 +1363,7 @@ export default function App() {
       observedAt: checkedAt, validUntil: null, status: "unverified",
       note: `The person importing this local feed confirmed permission to retain and use it. Attribution: ${source.attribution.trim()}. Feed source: ${feedUrl.href}. SHA-256: ${source.fileSha256}.`,
     })
+    trip.evidence.push(...scheduleEvidence)
     const previous = { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometry: segment.geometry, departure: segment.departure, arrival: segment.arrival, durationMinutes: segment.durationMinutes, durationStatus: segment.durationStatus, boardAt: segment.boardAt, exitAt: segment.exitAt, sourceUrl: segment.sourceUrl }
     if (hasGeometry && candidate.geometry) {
       segment.geometry = candidate.geometry
@@ -1331,7 +1386,7 @@ export default function App() {
       ? `Static GTFS route shape for ${candidate.date}; stop match confirmed locally. ${fixedSchedule ? "Published static schedule saved; not live." : "Schedule is unconfirmed for this date."} Operator rules, family access, fares and live status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`
       : `GTFS ordered-stop timetable reference for ${candidate.date}; this feed does not supply route geometry, which remains ${segment.geometryQuality}. ${fixedSchedule ? "Published static schedule saved; not live." : "Schedule is unconfirmed for this date."} Operator rules, family access, fares and live status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`
     const linkedActivities = [leg.fromActivityId, leg.toActivityId].map((activityId) => day.activities.find((item) => item.id === activityId)).filter((activity): activity is Activity => Boolean(activity))
-    for (const activity of linkedActivities) activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId])]
+    for (const activity of linkedActivities) activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId, ...scheduleEvidence.map((item) => item.id)])]
     working.edits.push({
       id: id(), action: "evidence", activityId: leg.fromActivityId,
       before: previous,
@@ -1397,11 +1452,10 @@ export default function App() {
     const referenceId = `mlit-rail-reference:${targetId}`
     const pathEvidenceId = `mlit-rail-path:${id()}`
     const licenseEvidenceId = `mlit-rail-license:${id()}`
-    const sourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
+    const railSourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
     const evidenceNote = `${candidate.note} Source archive SHA-256: ${candidate.archiveSha256}. ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`
-    const displayNote = `${candidate.note} ${candidate.attribution} CC BY 4.0.`
     const pathEvidence: Evidence = {
-      id: pathEvidenceId, field: "transport_geometry", sourceUrl: candidate.sourceUrl, sourceName,
+      id: pathEvidenceId, field: "transport_geometry", sourceUrl: candidate.sourceUrl, sourceName: railSourceName,
       observedAt: checkedAt, validUntil: null, status: "unverified", note: evidenceNote,
     }
     const licenseEvidence: Evidence = {
@@ -1411,25 +1465,18 @@ export default function App() {
     }
     const previousGeometryQuality = routeLeg?.geometryQuality ?? activity?.transport?.geometryQuality ?? "unknown"
     const existing = activity?.segments?.find((item) => [referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)) ?? routeLeg?.segments[0]
-    const reference: Segment = {
-      id: referenceId, kind: "ride", mode,
-      fromPlaceId: originPlaceId, toPlaceId: destinationPlaceId,
-      departure: existing?.departure ?? null, arrival: existing?.arrival ?? null,
-      durationMinutes: existing?.durationMinutes ?? null,
-      durationStatus: existing?.durationStatus ?? "unknown",
-      distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference", geometryDirection: "unknown",
-      boardAt: candidate.originName, exitAt: candidate.destinationName,
-      operatorPolicy: null, sourceUrl: candidate.sourceUrl, sourceName,
-      note: displayNote,
-    }
+    const reference: Segment = attachMlitRailCorridorReference(existing, {
+      id: referenceId, fromPlaceId: originPlaceId, toPlaceId: destinationPlaceId, mode,
+    }, candidate)
+    reference.note = `${reference.note} ${candidate.attribution} CC BY 4.0 (${candidate.licenseUrl}).`.slice(0, 2400)
 
     if (activity?.transport) {
       activity.segments = [...(activity.segments ?? []).filter((item) => ![referenceId, `valhalla-route:${targetId}`, `gtfs-route-reference:${targetId}`].includes(item.id)), reference]
       activity.transport.geometryQuality = "reference"
-      activity.transport.sourceUrl = candidate.sourceUrl
-      activity.transport.sourceName = sourceName
-      activity.transport.boardAt = candidate.originName
-      activity.transport.exitAt = candidate.destinationName
+      activity.transport.sourceUrl = activity.transport.sourceUrl ?? candidate.sourceUrl
+      activity.transport.sourceName = activity.transport.sourceName ?? railSourceName
+      activity.transport.boardAt = activity.transport.boardAt ?? candidate.originName
+      activity.transport.exitAt = activity.transport.exitAt ?? candidate.destinationName
       activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId])]
     } else if (routeLeg) {
       routeLeg.segments = [reference]
@@ -1450,7 +1497,7 @@ export default function App() {
   }
 
   const undo = async () => {
-    const snapshot = undoStack.current.pop()
+    const snapshot = undoStack.current.pop() ?? await loadLatestUndoSnapshot().catch(() => null)
     if (!snapshot) { announce("No change to undo."); return }
     const previous = preserveCurrentPrivatePhotos(snapshot, storeRef.current ?? store ?? snapshot)
     storeRef.current = previous
@@ -1660,7 +1707,14 @@ export default function App() {
     event.preventDefault()
     if (!selectedDay || !pendingReplace) return
     const form = new FormData(event.currentTarget)
-    const title = String(form.get("title") || "").trim()
+    const titleInput = String(form.get("title") || "").trim()
+    const placeIdInput = String(form.get("placeId") || "")
+    const replacementPlace = placeIdInput ? activeTrip?.places.find((place) => place.id === placeIdInput) : undefined
+    if (placeIdInput && !replacementPlace) {
+      setModalError("That saved place is no longer available. Choose another candidate or clear the place selection.")
+      return
+    }
+    const title = titleInput || replacementPlace?.name || ""
     const reason = String(form.get("reason") || "")
     changeScenario((working) => {
       const next = structuredClone(working)
@@ -1670,10 +1724,12 @@ export default function App() {
       const replaced = day.activities[index]
       const before = { title: replaced.title, placeId: replaced.placeId }
       replaced.title = title
-      replaced.localTitle = null
-      replaced.placeId = null
+      replaced.localTitle = replacementPlace?.localName ?? null
+      replaced.placeId = replacementPlace?.id ?? null
       replaced.reason = reason
-      replaced.notes = "Replacement location and route evidence are unknown."
+      replaced.notes = replacementPlace
+        ? "Replacement uses the selected saved place and its existing coordinate evidence. New route, timing and operating facts remain unknown."
+        : "Replacement location and route evidence are unknown."
       replaced.kind = String(form.get("kind") || "place") as ActivityKind
       replaced.status = "planned"
       replaced.durationMinutes = null
@@ -1681,6 +1737,8 @@ export default function App() {
       replaced.targetEnd = null
       replaced.targetTimeText = null
       replaced.timeStatus = "unknown"
+      replaced.segments = []
+      delete replaced.transport
       const previous = [...day.activities.slice(0, index)].reverse().find((activity) => activity.status !== "skipped")
       const following = day.activities.slice(index + 1).find((activity) => activity.status !== "skipped")
       day.legs = day.legs.filter((leg) => leg.fromActivityId !== pendingReplace && leg.toActivityId !== pendingReplace)
@@ -1692,9 +1750,11 @@ export default function App() {
           geometryQuality: "unknown", branchKind: "main", continuityGroup: null, reconnectRequired: true,
         })
       }
-      next.edits.push({ id: id(), action: "replace", activityId: pendingReplace, before, after: { title, placeId: null }, at: new Date().toISOString(), reason: "Replaced an optional experience." })
+      next.edits.push({ id: id(), action: "replace", activityId: pendingReplace, before, after: { title, placeId: replacementPlace?.id ?? null }, at: new Date().toISOString(), reason: "Replaced an optional experience." })
       return next
-    }, "Activity replaced. Its location, schedule and new route are unknown until sourced.")
+    }, replacementPlace
+      ? "Activity replaced with the selected saved place. Its map point keeps its existing evidence status; adjoining routes and schedule are unknown until sourced."
+      : "Activity replaced. Its location, schedule and new route are unknown until sourced.")
     setSelectedActivityId(pendingReplace)
     setInspectorOpen(true)
     setPendingReplace(null)
@@ -2222,7 +2282,10 @@ export default function App() {
             </>}
             {diffOpen && <section className="diff-panel" aria-label={t("reviewChanges")}>
               <div className="section-head"><h3>{t("reviewChanges")}</h3><button className="text-button" onClick={() => setDiffOpen(false)}>{t("close")}</button></div>
-              <p>{scenario.immutable ? t("baseline") : `${scenario.name} · ${scenario.edits.length} ${activeTrip.locale === "ko" ? "변경" : "edits"}`}</p>
+              <p>{scenario.immutable ? t("baseline") : `${scenario.name} · ${[
+                stopChangeCount > 0 ? (activeTrip.locale === "ko" ? `일정 ${stopChangeCount}개` : `${stopChangeCount} stop changes`) : "",
+                routeChangeCount > 0 ? (activeTrip.locale === "ko" ? `경로 ${routeChangeCount}개` : `${routeChangeCount} route changes`) : "",
+              ].filter(Boolean).join(" · ") || (activeTrip.locale === "ko" ? "기준 일정과 동일" : "No changes from baseline")}`}</p>
               {scenario.conditionalPlanId && activeTrip.conditionalPlans?.find((item) => item.id === scenario.conditionalPlanId) && <div className="scenario-context">
                 {(() => {
                   const conditional = activeTrip.conditionalPlans!.find((item) => item.id === scenario.conditionalPlanId)!
@@ -2233,7 +2296,11 @@ export default function App() {
                 {diff.changed.slice(0, 4).map(({ baseline, current }) => <div className="diff-row" key={baseline.id}><span>{activityName(baseline, activeTrip.locale)}</span><strong>{activityChangeSummary(baseline, current, activeTrip.locale)}</strong></div>)}
                 {diff.added.map((activity) => <div className="diff-row" key={activity.id}><span>{activityName(activity, activeTrip.locale)}</span><strong>Added</strong></div>)}
                 {diff.removed.map((activity) => <div className="diff-row" key={activity.id}><span>{activityName(activity, activeTrip.locale)}</span><strong>Removed</strong></div>)}
-                {!diff.changed.length && !diff.added.length && !diff.removed.length && <small>{activeTrip.locale === "ko" ? "기준 일정과 차이가 없습니다." : "No changes from the baseline."}</small>}
+                {routeChangeRows.slice(0, 4).map((route) => <div className="diff-row" key={route.key}><span><small>{route.day}</small>{route.label}</span><strong>{route.summary}</strong></div>)}
+                {routeChangeRows.length > 4 && <details className="diff-more-routes"><summary>{activeTrip.locale === "ko" ? `경로 변경 ${routeChangeRows.length - 4}개 더 보기` : `Show ${routeChangeRows.length - 4} more route changes`}</summary>
+                  {routeChangeRows.slice(4).map((route) => <div className="diff-row" key={route.key}><span><small>{route.day}</small>{route.label}</span><strong>{route.summary}</strong></div>)}
+                </details>}
+                {!stopChangeCount && !routeChangeCount && <small>{activeTrip.locale === "ko" ? "기준 일정과 차이가 없습니다." : "No changes from the baseline."}</small>}
                 <button className="text-button" onClick={() => { chooseScenario(activeTrip.baseScenarioId); setDiffOpen(false) }}><RotateCcw size={13} /> {t("restoreBaseline")}</button>
               </>}
             </section>}
@@ -2377,7 +2444,12 @@ export default function App() {
         <p className="form-note">{activeTrip.locale === "ko" ? "이동 경로, 운영 시간 및 접근 정보는 별도 근거가 없으면 미확인입니다." : "Route, opening hours and family access stay unknown until separately sourced."}</p>{modalError && <p className="form-error" role="alert">{modalError}</p>}<div className="modal-actions"><Button type="button" variant="outline" onClick={() => setModal(null)}>{t("cancel")}</Button><Button type="submit">{t("save")}</Button></div>
       </form>}
       {modal === "replace" && <form className="modal-form" onSubmit={handleReplaceActivity}>
-        <label>{t("title")}<input name="title" required maxLength={500} autoFocus /></label><label>Type<select name="kind" defaultValue="place"><option value="place">Place</option><option value="meal">Meal</option><option value="rest">Rest</option><option value="event">Event</option><option value="other">Other</option></select></label><label>{t("note")}<textarea name="reason" rows={2} maxLength={5000} /></label><p className="form-note">{activeTrip.locale === "ko" ? "이전 장소와의 경로 및 운영 시간은 근거를 추가할 때까지 미확인입니다." : "The replacement’s location, route and operating details stay unknown until sourced."}</p><div className="modal-actions"><Button type="button" variant="outline" onClick={() => { setPendingReplace(null); setModal(null) }}>{t("cancel")}</Button><Button type="submit">{activeTrip.locale === "ko" ? "활동 대체" : "Replace activity"}</Button></div>
+        <label>{activeTrip.locale === "ko" ? "저장된 장소 후보 (선택)" : "Saved place candidate (optional)"}<select name="placeId" defaultValue="" onChange={(event) => {
+          const selectedPlace = activeTrip.places.find((place) => place.id === event.currentTarget.value)
+          const titleInput = event.currentTarget.form?.elements.namedItem("title")
+          if (selectedPlace && titleInput instanceof HTMLInputElement && !titleInput.value.trim()) titleInput.value = selectedPlace.name
+        }}><option value="">{activeTrip.locale === "ko" ? "장소 없이 유지" : "No saved place"}</option>{activeTrip.places.map((place) => <option key={place.id} value={place.id}>{place.name}{place.coordinate ? " · map point" : " · location unknown"}</option>)}</select></label>
+        <label>{t("title")}<input name="title" required maxLength={500} autoFocus /></label><label>Type<select name="kind" defaultValue="place"><option value="place">Place</option><option value="meal">Meal</option><option value="rest">Rest</option><option value="event">Event</option><option value="other">Other</option></select></label><label>{t("note")}<textarea name="reason" rows={2} maxLength={5000} /></label><p className="form-note">{activeTrip.locale === "ko" ? "저장된 장소를 선택하면 기존 좌표 및 근거를 연결합니다. 새 이동 경로, 시간 및 운영 정보는 미확인으로 유지됩니다." : "A saved place keeps its existing coordinate evidence. New connections, timing, and operating details remain unknown until sourced."}</p><div className="modal-actions"><Button type="button" variant="outline" onClick={() => { setPendingReplace(null); setModal(null) }}>{t("cancel")}</Button><Button type="submit">{activeTrip.locale === "ko" ? "활동 대체" : "Replace activity"}</Button></div>
       </form>}
       {modal === "cost" && <form className="modal-form" onSubmit={handleAddCost}>
         <label>{t("title")}<input name="title" required maxLength={500} /></label><div className="form-grid"><label>{t("amount")}<input name="amount" type="number" min="0" step="0.01" /></label><label>{t("currency")}<input name="currency" defaultValue="USD" maxLength={3} /></label></div>

@@ -197,8 +197,12 @@ function routeMode(value: string): TransportMode | null {
 }
 
 function coordinate(lonText: string, latText: string): GtfsCoordinate | null {
-  const longitude = Number(lonText)
-  const latitude = Number(latText)
+  const longitudeText = lonText.trim()
+  const latitudeText = latText.trim()
+  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
+  if (!decimal.test(longitudeText) || !decimal.test(latitudeText)) return null
+  const longitude = Number(longitudeText)
+  const latitude = Number(latitudeText)
   if (!Number.isFinite(longitude) || !Number.isFinite(latitude) || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) return null
   return [longitude, latitude]
 }

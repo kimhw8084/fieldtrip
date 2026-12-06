@@ -7,7 +7,7 @@ import { parseRouteSourcePreview } from "@/domain/route-source-preview"
 import { validateFamilySyncEndpoint, type FamilySyncCredentials } from "@/domain/family-sync"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { buildWalkRouteBatch } from "@/domain/route-batch"
-import { automaticPlaceResolutionCandidate, buildPlaceResolutionJobs, findPlaceResolutionCandidatesForQuery, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
+import { automaticPlaceResolutionCandidate, buildPlaceResolutionJobs, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
 import type { AppStore, ConditionalPlan, DayPlan, Trip } from "@/domain/model"
 import type { OfflineMapPack } from "@/lib/database"
 
@@ -164,8 +164,9 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   const [familySyncMessage, setFamilySyncMessage] = useState("")
   const unresolvedPlaces = trip.places.filter((place) => !place.coordinate)
   const placeRevisionMap = new Map(trip.places.map((place) => [place.id, placeResolutionRevision(place)]))
-  const placeRevisionContext = useRef({ tripId: trip.id, revisions: placeRevisionMap, endpoint: placeResolverEndpoint })
-  placeRevisionContext.current = { tripId: trip.id, revisions: placeRevisionMap, endpoint: placeResolverEndpoint }
+  const resolutionBiasMap = resolutionBiasesForTrip(trip)
+  const placeRevisionContext = useRef({ tripId: trip.id, revisions: placeRevisionMap, biases: resolutionBiasMap, endpoint: placeResolverEndpoint })
+  placeRevisionContext.current = { tripId: trip.id, revisions: placeRevisionMap, biases: resolutionBiasMap, endpoint: placeResolverEndpoint }
   useEffect(() => () => {
     resolutionSequence.current += 1
     resolutionController.current?.abort()
@@ -181,6 +182,8 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   const currentResolutionBatch = resolutionBatch?.tripId === trip.id ? resolutionBatch : null
   let localPlaceResolver = false
   try { localPlaceResolver = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(placeResolverEndpoint).hostname) } catch { /* no resolver is configured */ }
+  let publicNominatim = false
+  try { publicNominatim = new URL(placeResolverEndpoint).hostname === "nominatim.openstreetmap.org" } catch { /* no resolver is configured */ }
   const saveRouteEndpoint = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const error = onSaveRouteProviderEndpoint(routeEndpointInput)
@@ -245,8 +248,12 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
         && context.tripId === requestedTripId
         && context.endpoint === placeResolverEndpoint
     }
-    const currentJob = (job: PlaceResolutionJob) => job.placeIds.every((placeId) =>
-      placeRevisionContext.current.revisions.get(placeId) === expectedRevisions.get(placeId))
+    const currentJob = (job: PlaceResolutionJob) => isPlaceResolutionJobCurrent(
+      job,
+      expectedRevisions,
+      placeRevisionContext.current.revisions,
+      placeRevisionContext.current.biases,
+    )
     let completed = 0
     let staleCount = 0
     let lastNetworkRequestAt = 0
@@ -341,7 +348,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   const chooseResolutionCandidate = (review: PlaceResolutionReview, candidate: PlaceResolutionCandidate) => {
     const context = placeRevisionContext.current
     if (context.tripId !== trip.id || resolutionBatch?.tripId !== trip.id || review.requestId !== resolutionBatch.requestId || review.requestId !== resolutionSequence.current
-      || review.job.placeIds.some((placeId) => context.revisions.get(placeId) !== review.revisions[placeId])) {
+      || !isPlaceResolutionJobCurrent(review.job, new Map(Object.entries(review.revisions)), context.revisions, context.biases)) {
       setResolutionBatch((current) => current ? { ...current, message: locale === "ko" ? "장소가 검색 후 바뀌었습니다. 결과를 버렸습니다." : "The place changed after search. Its result was discarded." } : current)
       return
     }
@@ -550,7 +557,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
           </div>
         </div>
         <div className="tool-actions provider-presets">
-          <Button type="button" size="sm" variant="outline" onClick={() => saveResolverPreset("https://nominatim.openstreetmap.org")}>{locale === "ko" ? "무료 OSM 검색 사용" : "Use free OSM geocoder"}</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => saveResolverPreset("https://nominatim.openstreetmap.org")}>{locale === "ko" ? "공개 Nominatim · 1회 여행 검색" : "Public Nominatim · one trip lookup"}</Button>
           <Button type="button" size="sm" variant="outline" onClick={() => saveResolverPreset("http://localhost:8080")}>{locale === "ko" ? "로컬 Nominatim" : "Use local Nominatim"}</Button>
         </div>
         <form className="route-provider-form" onSubmit={savePlaceResolver}>
@@ -558,9 +565,9 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
           {placeResolverError && <p className="form-error" role="alert">{placeResolverError}</p>}
           <div className="tool-actions"><Button type="submit" size="sm">{locale === "ko" ? "지오코더 저장" : "Save geocoder"}</Button><Button type="button" size="sm" variant="outline" onClick={() => { window.localStorage.removeItem(placeResolverEndpointStorageKey); setPlaceResolverEndpoint(""); setPlaceResolverEndpointInput(""); setAllowExternalPlaceLookup(false); setResolutionBatch(null); setPlaceResolverError("") }}>{locale === "ko" ? "지우기" : "Clear"}</Button></div>
         </form>
-        <p className="form-note">{locale === "ko" ? "검색 시 장소명, 현지 이름, 주소, 원본의 지도 검색 별칭과 근처의 알려진 장소 영역만 보냅니다. 예약, 비용, 가족 메모는 제외됩니다. 결과는 이 기기에 30일 캐시되며 미확인 대표점 후보입니다." : "Search sends place and local names, addresses, source-provided map aliases, and a nearby known-place area when available. Bookings, costs, and family notes are excluded. Results are cached on this device for 30 days and remain unverified representative-point candidates."}</p>
-        <p className="form-note">{locale === "ko" ? <>공개 Nominatim은 단일 스레드로 초당 1회 이하만 요청합니다. <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">이용 정책 ↗</a></> : <>Public Nominatim lookups run one at a time, at most one request per second. <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Usage policy ↗</a></>}</p>
-        {placeResolverEndpoint && !localPlaceResolver && <label className="check-field place-lookup-consent"><input type="checkbox" checked={allowExternalPlaceLookup} onChange={(event) => setAllowExternalPlaceLookup(event.currentTarget.checked)} />{locale === "ko" ? "이 geocoder에 장소 이름과 주소를 전송하는 데 동의합니다." : "Allow this geocoder to receive place names and addresses."}</label>}
+        <p className="form-note">{locale === "ko" ? "검색 시 장소명, 현지 이름, 주소, 원본의 지도 검색 별칭과 근처의 알려진 장소 영역만 보냅니다. 예약, 비용, 가족 메모는 제외됩니다. 외부 제공자를 쓰면 이 검색 정보가 해당 운영자에게 전달됩니다. 결과는 이 기기에 30일 캐시되며 미확인 대표점 후보입니다." : "Search sends place and local names, addresses, source-provided map aliases, and a nearby known-place area when available. Bookings, costs, and family notes are excluded. An external provider receives these search details. Results are cached on this device for 30 days and remain unverified representative-point candidates."}</p>
+        {publicNominatim && <p className="form-note" role="note">{locale === "ko" ? <>공개 Nominatim은 소규모 1회 검색용 공유 서비스입니다. 한 번에 하나씩, 초당 최대 1회로 요청하고 결과를 캐시합니다. 개인정보나 비밀 정보를 보내지 마세요. 반복·대량 검색에는 로컬 서버를 사용하세요. <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">공식 사용 정책 ↗</a></> : <>Public Nominatim is a shared service for a small, one-time lookup. Requests run serially, at most one per second, and results are cached. Do not send personal or confidential information. Use a local server for recurring or larger batches. <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Official usage policy ↗</a></>}</p>}
+        {placeResolverEndpoint && !localPlaceResolver && <label className="check-field place-lookup-consent"><input type="checkbox" checked={allowExternalPlaceLookup} onChange={(event) => setAllowExternalPlaceLookup(event.currentTarget.checked)} />{locale === "ko" ? "이 외부 geocoder에 장소 이름, 주소, 근처 검색 영역을 보내는 데 동의합니다." : "Allow this external geocoder to receive place names, addresses, and the nearby search area."}</label>}
         <div className="tool-actions">
           <Button type="button" size="sm" variant="outline" disabled={!placeResolverEndpoint || !unresolvedPlaces.length || (Boolean(placeResolverEndpoint) && !localPlaceResolver && !allowExternalPlaceLookup) || Boolean(currentResolutionBatch?.isRunning)} onClick={() => void searchAllTripPlaces()}>
             {currentResolutionBatch?.isRunning ? (locale === "ko" ? `검색 중 ${currentResolutionBatch.completed}/${currentResolutionBatch.total}` : `Searching ${currentResolutionBatch.completed}/${currentResolutionBatch.total}`) : locale === "ko" ? `${unresolvedPlaces.length}개 미해결 장소 찾기` : `Find ${unresolvedPlaces.length} unresolved ${unresolvedPlaces.length === 1 ? "place" : "places"}`}

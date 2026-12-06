@@ -1,5 +1,5 @@
 import type { Place, Scenario, Segment } from "./model"
-import { buildWalkRouteBatch } from "./route-batch"
+import { buildWalkRouteBatch, routeLegPlaceEndpoints } from "./route-batch"
 
 export interface AffectedWalkRouteJob {
   dayId: string
@@ -69,8 +69,11 @@ export function invalidateRoutesForPlaceCoordinateChange(scenario: Scenario, pla
   const days = scenario.days.map((day) => {
     const activityById = new Map(day.activities.map((activity) => [activity.id, activity]))
     const legs = day.legs.map((leg) => {
-      const fromPlaceId = leg.segments.find((segment) => segment.fromPlaceId != null)?.fromPlaceId ?? activityById.get(leg.fromActivityId)?.placeId
-      const toPlaceId = leg.segments.find((segment) => segment.toPlaceId != null)?.toPlaceId ?? activityById.get(leg.toActivityId)?.placeId
+      const { fromPlaceId, toPlaceId } = routeLegPlaceEndpoints(
+        leg,
+        activityById.get(leg.fromActivityId)?.placeId,
+        activityById.get(leg.toActivityId)?.placeId,
+      )
       const touchesPlace = fromPlaceId === placeId
         || toPlaceId === placeId
         || leg.segments.some((segment) => segment.fromPlaceId === placeId || segment.toPlaceId === placeId)
