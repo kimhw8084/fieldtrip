@@ -1132,7 +1132,7 @@ export function MapCanvas({ day, contextDays, allDays, comparisonDays, layoutKey
         <span>{locale === "ko" ? "지도 점 보기" : "Focus point"}</span>
       </button>}
       {status === "ready" && hasPlanEntries && !hasSourcedMapFeatures && <div className="map-empty-geometry" role="note" data-testid="map-no-sourced-geometry">
-        <strong>{locale === "ko" ? "아직 지도에 표시할 근거가 없습니다" : "Nothing is mapped yet"}</strong>
+        <strong>{layoutKey === "today" ? locale === "ko" ? "오늘 지도에 표시할 장소나 경로가 없습니다" : "No places or routes mapped today" : locale === "ko" ? "아직 지도에 표시할 근거가 없습니다" : "Nothing is mapped yet"}</strong>
         <span>{locale === "ko" ? "출처가 있는 좌표나 경로 형태를 추가하면 표시됩니다. 이름만으로 핀을 만들지 않습니다." : "Add sourced coordinates or route geometry to place this itinerary on the map. Names alone do not create pins."}</span>
       </div>}
       <div className={`map-status${missingBasemap && status === "ready" ? " map-status-missing" : ""}`} role="status" data-testid="map-status" data-map-idle={mapIdle}>

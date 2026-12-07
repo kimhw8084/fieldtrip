@@ -1435,6 +1435,10 @@ test("mobile Today keeps a mapped trip context when the selected day has no sour
   await activate(page, page.getByRole("button", { name: "Today", exact: true }))
   await expect(page.locator(".map-frame")).toHaveAttribute("data-map-idle", "true")
   await expect(page.locator(".map-empty-geometry")).toBeVisible()
+  await expect(page.locator(".map-empty-geometry strong")).toHaveText("No places or routes mapped today")
+  const emptyMapNote = await page.locator(".map-empty-geometry").boundingBox()
+  expect(emptyMapNote?.y ?? Infinity).toBeLessThan(120)
+  expect(emptyMapNote?.height ?? Infinity).toBeLessThan(50)
   await expect.poll(() => page.locator(".map-frame").getAttribute("data-map-center"), { timeout: 5_000 }).not.toBe("0.00000,0.00000")
 })
 
