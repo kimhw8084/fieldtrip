@@ -437,6 +437,9 @@ export default function App() {
   const visibleActivities = selectedDay?.activities.filter((activity) => !search || `${activity.title} ${activity.reason} ${activity.notes}`.toLowerCase().includes(search.toLowerCase())) ?? []
   const dropCandidates = selectedDay ? dropFirstActivities(selectedDay) : []
   const nextActivity = selectedDay?.activities.find((activity) => activity.status === "planned") ?? null
+  const mapSelectedActivityId = section === "today"
+    ? (selectedActivity?.status === "planned" ? selectedActivity.id : nextActivity?.id ?? null)
+    : selectedActivityId
   const nextDirectionsUrl = activeTrip && nextActivity
     ? buildDirectionsUrl(nextActivity, activeTrip.places.find((place) => place.id === nextActivity.placeId), activeTrip, selectedDay.date)
     : null
@@ -2476,7 +2479,7 @@ export default function App() {
       </aside>
 
       <main className="map-region" aria-label={t("map")}>
-        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} allDays={section !== "today" && mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={selectedActivityId} selectedLegId={selectedLegId} playbackTime={scrubTime} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectDay={(dayId) => { setSelectedDayId(dayId); setSelectedLegId(null); setSelectedActivityId(null) }} onSelectActivity={(activityId, ownerDayId) => { if (ownerDayId) setSelectedDayId(ownerDayId); setSelectedActivityId(activityId); setSelectedLegId(null); setInspectorOpen(true) }} onSelectLeg={(legId, ownerDayId) => { if (ownerDayId) setSelectedDayId(ownerDayId); setSelectedLegId(legId); const leg = (ownerDayId ? days.find((item) => item.id === ownerDayId) : selectedDay)?.legs.find((item) => item.id === legId); if (leg) setSelectedActivityId(leg.toActivityId); setInspectorOpen(true) }} /></Suspense>
+        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} allDays={section !== "today" && mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={mapSelectedActivityId} selectedLegId={selectedLegId} playbackTime={scrubTime} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectDay={(dayId) => { setSelectedDayId(dayId); setSelectedLegId(null); setSelectedActivityId(null) }} onSelectActivity={(activityId, ownerDayId) => { if (ownerDayId) setSelectedDayId(ownerDayId); setSelectedActivityId(activityId); setSelectedLegId(null); setInspectorOpen(true) }} onSelectLeg={(legId, ownerDayId) => { if (ownerDayId) setSelectedDayId(ownerDayId); setSelectedLegId(legId); const leg = (ownerDayId ? days.find((item) => item.id === ownerDayId) : selectedDay)?.legs.find((item) => item.id === legId); if (leg) setSelectedActivityId(leg.toActivityId); setInspectorOpen(true) }} /></Suspense>
         {damagedOfflineMapPack && (section === "map" || section === "plan") && <div className="map-pack-alert" role="alert" data-testid="offline-map-recovery"><span>{activeTrip.locale === "ko" ? "오프라인 지도를 복구해야 합니다. 여행 일정은 계속 사용할 수 있습니다." : "Offline map needs repair. Your itinerary remains available."}</span><Button size="sm" variant="outline" onClick={() => navigateToSection("more")}>{activeTrip.locale === "ko" ? "복구" : "Repair"}</Button><Button size="sm" variant="outline" onClick={() => void uninstallOfflineMapPack()}>{activeTrip.locale === "ko" ? "지도 제거" : "Remove map"}</Button></div>}
         {coordinatePickPlaceId && <section className="map-pick-banner" role="region" aria-label={activeTrip.locale === "ko" ? "지도 점 선택" : "Pick a map point"}>
           <div className="map-pick-copy"><strong>{pendingMapCoordinate ? (activeTrip.locale === "ko" ? "이 점을 저장할까요?" : "Save this point?") : (activeTrip.locale === "ko" ? "지도에서 점 선택" : "Choose a point on the map")}</strong><span>{pendingMapCoordinate ? (activeTrip.locale === "ko" ? "추정 대표 지점 · 장소 입구 확인 안 됨" : "Estimated representative point · entrance not confirmed") : offlineMapPack || onlineBasemap ? (activeTrip.locale === "ko" ? "눌러 위치를 선택하거나 지도 중심 사용을 누르세요. 저장 시 추정치로 표시됩니다." : "Tap the map, or choose its center with the button. The point is saved as an estimate.") : (activeTrip.locale === "ko" ? "오프라인 팩을 설치하거나 온라인 지도를 불러오세요. 온라인 지도는 보이는 영역을 지도 제공자와 공유하며 일정은 기기에 남습니다." : "Install an offline pack or load an online map. The online map provider receives the visible map area; trip records stay on this device.")}</span>
@@ -2612,6 +2615,13 @@ function routePaletteColor(index: number) {
 
 function TodayPanel({ day, activity, directionsHref, locale, onSelect, onDone, onDelay, onSkip }: { day: DayPlan; activity: Activity | null; directionsHref: string | null; locale: Locale; onSelect: (activity: Activity) => void; onDone: (activity: Activity) => void; onDelay: (activity: Activity) => void; onSkip: (activity: Activity) => void }) {
   const t = (key: LabelKey) => label(locale, key)
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const pane = document.querySelector<HTMLElement>("#plan-pane")
+      if (pane) pane.scrollTop = 0
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [activity?.id])
   const name = activity ? activityName(activity, locale) : locale === "ko" ? "남은 활동이 없습니다." : "No planned activity remains."
   const travelCheck = activity ? nextTravelCheck(day, activity) : null
   const departureIssue = calculateDay(day).issues.find((issue) => issue.code.startsWith("last_departure_")) ?? null

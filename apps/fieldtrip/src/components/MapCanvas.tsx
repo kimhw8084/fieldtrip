@@ -52,6 +52,15 @@ function routeFilter(base: FilterSpecification, modes: string[] | null): FilterS
   return modeFilter ? ["all", base, modeFilter] as unknown as FilterSpecification : base
 }
 
+function focusedPlaceOffset(map: MapLibreMap, layoutKey: string): [number, number] {
+  if (layoutKey !== "today" || !window.matchMedia("(max-width: 720px)").matches) return [0, 0]
+  const mapBounds = map.getContainer().getBoundingClientRect()
+  const sheetTop = document.querySelector<HTMLElement>("#plan-pane")?.getBoundingClientRect().top ?? mapBounds.bottom
+  const visibleBottom = Math.max(mapBounds.top, Math.min(mapBounds.bottom, sheetTop))
+  const coveredHeight = Math.max(0, mapBounds.bottom - visibleBottom)
+  return [0, -coveredHeight / 2]
+}
+
 function modeLabel(mode: string, locale: Locale) {
   const labels: Record<string, [string, string]> = {
     walk: ["Walk", "도보"], rail: ["Rail", "철도"], metro: ["Metro", "지하철"], bus: ["Bus", "버스"], car: ["Car", "차량"], drive: ["Drive", "운전"], taxi: ["Taxi", "택시"], ferry: ["Ferry", "페리"], flight: ["Flight", "항공"], ropeway: ["Ropeway", "로프웨이"], shuttle: ["Shuttle", "셔틀"], bike: ["Bike", "자전거"], transfer: ["Transfer", "환승"], unknown: ["Unknown", "미확인"],
@@ -961,8 +970,11 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
   useEffect(() => {
     const map = mapRef.current
     if (!map || selectedRoute || !selectedPlace?.coordinate || selectedPlaceZoom === null) return
-    map.flyTo({ center: selectedPlace.coordinate, zoom: selectedPlaceZoom, duration: 450 })
-  }, [selectedActivityId, selectedPlace?.id, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute])
+    const focus = () => map.flyTo({ center: selectedPlace.coordinate!, zoom: selectedPlaceZoom, duration: 450, offset: focusedPlaceOffset(map, layoutKey) })
+    const settleSheet = layoutKey === "today" && window.matchMedia("(max-width: 720px)").matches
+    const timer = window.setTimeout(focus, settleSheet ? 220 : 0)
+    return () => window.clearTimeout(timer)
+  }, [layoutKey, selectedActivityId, selectedPlace?.id, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute])
 
   useEffect(() => {
     const map = mapRef.current
@@ -1059,7 +1071,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
   }, [dark])
 
   return (
-    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
+    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
       <div ref={container} className="map-canvas" />
       {selectedPlace?.coordinate && selectedPlaceZoom !== null && <button
         type="button"
@@ -1068,7 +1080,10 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
         title={selectedCoordinateIsStale ? (locale === "ko" ? "지도 점 근거가 오래되었습니다 · 다시 확인하세요" : "Focus point with stale source evidence") : selectedCoordinateIsVerified && selectedPlace.coordinateKind === "venue_entrance" ? (locale === "ko" ? "출처로 확인한 장소 입구로 확대" : "Focus the source-verified venue entrance") : selectedCoordinateIsVerified ? (locale === "ko" ? "확인된 좌표로 확대 · 장소 입구와 다를 수 있음" : "Focus verified point · venue entrance may differ") : (locale === "ko" ? "확인되지 않은 지도 점으로 확대" : "Focus point · source not verified")}
         data-focus-coordinate={`${selectedPlace.coordinate[0].toFixed(5)},${selectedPlace.coordinate[1].toFixed(5)}`}
         data-focus-zoom={selectedPlaceZoom}
-        onClick={() => mapRef.current?.flyTo({ center: selectedPlace.coordinate!, zoom: selectedPlaceZoom, duration: 450 })}
+        onClick={() => {
+          const map = mapRef.current
+          if (map) map.flyTo({ center: selectedPlace.coordinate!, zoom: selectedPlaceZoom, duration: 450, offset: focusedPlaceOffset(map, layoutKey) })
+        }}
       >
         <LocateFixed size={14} />
         <span>{locale === "ko" ? "지도 점 보기" : "Focus point"}</span>
