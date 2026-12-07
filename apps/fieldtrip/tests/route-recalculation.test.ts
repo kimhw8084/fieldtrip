@@ -100,4 +100,23 @@ describe("route recalculation after edits", () => {
     expect(after.days[0].legs[0].segments[0].geometry).toBeNull()
     expect(after.days[0].legs[0].reconnectRequired).toBe(true)
   })
+
+  it("invalidates and requeues imported activity-level routes when an endpoint changes", () => {
+    const importedWalk: Activity = {
+      ...activity("source-walk", "place-a"),
+      kind: "transport",
+      segments: [segment("place-a", "place-b", [[-122.68, 45.52], [-122.67, 45.52]])],
+    }
+    const before = scenario([])
+    before.days[0].activities.push(importedWalk)
+    const after = invalidateRoutesForPlaceCoordinateChange(before, "place-b")
+    const stale = after.days[0].activities.find((item) => item.id === "source-walk")!.segments![0]
+    expect(stale.geometry).toBeNull()
+    expect(stale.geometryQuality).toBe("unknown")
+    expect(stale.durationStatus).toBe("stale")
+    expect(newlyEligibleWalkRouteJobs(before, after, places)).toEqual([{
+      dayId: "day-1",
+      legIds: ["activity-segment:source-walk:segment"],
+    }])
+  })
 })

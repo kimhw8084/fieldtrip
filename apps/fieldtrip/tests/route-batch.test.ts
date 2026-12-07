@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { migrateLegacyTrip } from "../src/domain/legacy-import"
 import { buildPlaceResolutionJobs } from "../src/domain/place-resolution"
 import type { Activity, DayPlan, Place, RouteLeg } from "../src/domain/model"
+import { importMarkdownItinerary } from "../src/domain/markdown-import"
 import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry, routeLegPlaceEndpoints } from "../src/domain/route-batch"
 
 function place(id: string, coordinate: Place["coordinate"]): Place {
@@ -91,6 +92,37 @@ describe("walking route batch planner", () => {
       fromPlaceId: "platform", toPlaceId: "entrance",
       fromCoordinate: [-122.61, 45.51], toCoordinate: [-122.71, 45.61],
     })
+  })
+
+  it("batches imported activity-level walking segments after their endpoints are resolved", () => {
+    const imported = importMarkdownItinerary(
+      "# City walk\n\n## 3/10 Park day\n|Time|Mode|Activity|\n|---|---|---|\n|09:00–09:20|walk|Station entrance → Garden gate|\n|10:00–10:30|rail|Garden gate → Central Station|",
+      { name: "City walk", firstDate: "2030-03-10", timezone: "Asia/Tokyo", fileName: "city-walk.md" },
+    )
+    const importedDay = imported.scenarios[0].days[0]
+    const unresolved = buildWalkRouteBatch(importedDay, imported.places)
+    expect(unresolved.eligible).toEqual([])
+    expect(unresolved.blocked).toEqual([{ legId: "activity-segment:md-activity-1:md-activity-1:source-mode", reason: "missing_origin" }])
+    expect(imported.places.every((item) => item.coordinate === null && item.address === null)).toBe(true)
+
+    const resolvedPlaces = imported.places.map((item, index) => ({
+      ...item,
+      coordinate: index === 0 ? [-122.68, 45.52] as [number, number] : [-122.67, 45.52] as [number, number],
+      coordinateKind: "representative_point" as const,
+    }))
+    const ready = buildWalkRouteBatch(importedDay, resolvedPlaces)
+    expect(ready.blocked).toEqual([])
+    expect(ready.eligible).toHaveLength(1)
+    expect(ready.eligible[0]).toMatchObject({
+      workItemId: "activity-segment:md-activity-1:md-activity-1:source-mode",
+      target: { kind: "activity-segment", activityId: "md-activity-1", segmentId: "md-activity-1:source-mode" },
+      fromPlaceId: imported.places[0].id,
+      toPlaceId: imported.places[1].id,
+      fromCoordinate: [-122.68, 45.52],
+      toCoordinate: [-122.67, 45.52],
+    })
+    expect(isWalkRouteWorkItemCurrent(ready.eligible[0], { ...ready.eligible[0] })).toBe(true)
+    expect(isWalkRouteWorkItemCurrent(ready.eligible[0], { ...ready.eligible[0], legRevision: `${ready.eligible[0].legRevision}changed` })).toBe(false)
   })
 
   it("uses the first explicit origin and last explicit destination across a leg's segment structure", () => {

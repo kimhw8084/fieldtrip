@@ -104,6 +104,28 @@ describe("official MLIT rail corridor matching", () => {
     expect(findMlitRailDayRouteCandidates(fixture, { ...day, activities: [activity("from", "north", "skipped"), activity("to", "south")] }, places)).toEqual([])
   })
 
+  it("finds official corridors for imported activity-level rail segments", () => {
+    const places: Place[] = [
+      { id: "origin", name: "北駅", localName: "北駅", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+      { id: "destination", name: "南駅", localName: "南駅", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+    ]
+    const activity: Activity = {
+      id: "imported-rail", placeId: null, title: "Imported station transfer", localTitle: null, kind: "transport", priority: "core", status: "planned",
+      targetStart: null, targetEnd: null, targetTimeText: null, timeStatus: "unknown", durationMinutes: null, delayMinutes: 0,
+      fixed: false, fixedReason: null, openingWindow: null, dependencies: [], branchKind: "main", reason: "source", notes: "",
+      segments: [{ id: "rail-source", kind: "ride", mode: "rail", fromPlaceId: "origin", toPlaceId: "destination", departure: "09:12", arrival: "09:38", durationMinutes: 26, durationStatus: "planned", distanceKm: null, geometry: null, geometryQuality: "unknown", boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: null, note: "Source times retained." }],
+    }
+    const matches = findMlitRailDayRouteCandidates(fixture, { activities: [activity], legs: [] }, places)
+    expect(matches).toHaveLength(2)
+    expect(matches.map((match) => match.target)).toEqual([
+      { kind: "activity-segment", activityId: "imported-rail", segmentId: "rail-source" },
+      { kind: "activity-segment", activityId: "imported-rail", segmentId: "rail-source" },
+    ])
+    expect(matches.every((match) => match.legId === "activity-segment:imported-rail:rail-source")).toBe(true)
+    expect(matches.every((match) => match.originName === "北駅" && match.destinationName === "南駅")).toBe(true)
+    expect(activity.segments?.[0]).toMatchObject({ departure: "09:12", arrival: "09:38", durationMinutes: 26, geometry: null })
+  })
+
   it("matches a sourced official regional corridor without implying service details", () => {
     const network = JSON.parse(readFileSync(new URL("../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
     expect(network.archiveSha256).toBe("aaf76af133b2e771e538fabc4646d2e443dc1d5a67b221382a28d744e706cc9f")

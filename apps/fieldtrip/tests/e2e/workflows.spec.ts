@@ -416,6 +416,124 @@ test("Markdown drafts import locally with route unknowns and editable fixed even
   expect(basemapRequestCount(page)).toBe(0)
 })
 
+test.describe("Markdown imported route reference", () => {
+test.use({ serviceWorkers: "block" })
+
+test("a route response attaches to its selected imported activity segment", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await allowSyntheticOnlineBasemap(page)
+  const routeEndpoint = "http://127.0.0.1:4173/markdown-route-fixture"
+  let requestCount = 0
+  await page.context().route("**/markdown-route-fixture/route**", async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type" } })
+      return
+    }
+    requestCount += 1
+    const body = route.request().postDataJSON() as { locations: { lon: number; lat: number }[]; costing: string }
+    expect(body.costing).toBe("pedestrian")
+    expect(body.locations).toEqual([{ lon: -122.42, lat: 37.77 }, { lon: -122.41, lat: 37.78 }])
+    const [from, to] = body.locations
+    const midpoint: [number, number] = [(from.lon + to.lon) / 2, (from.lat + to.lat) / 2]
+    const shape = encodeValhallaPolyline6([[from.lon, from.lat], midpoint, [to.lon, to.lat]])
+    await route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ trip: { legs: [{ shape, summary: { time: 900, length: 0.8 } }] } }) })
+  })
+
+  const markdown = `# Synthetic route selection\n\nDate/time local Asia/Tokyo.\n\n## Day 1\n\n| Window | Mode | Activity | Priority |\n| --- | --- | --- | --- |\n| 09:00–09:15 | walk | Fixture origin → Fixture destination | P1 |`
+  await page.locator('input[aria-label="Import data"]').setInputFiles({ name: "synthetic-route-selection.md", mimeType: "text/markdown", buffer: Buffer.from(markdown) })
+  await expect(page.getByRole("heading", { name: "Review itinerary draft" })).toBeVisible()
+  await page.getByLabel("Trip start date").fill("2030-03-14")
+  await activate(page, page.getByRole("button", { name: "Import draft" }))
+  await expect(page.getByRole("heading", { name: "Synthetic route selection" })).toBeVisible()
+
+  await activate(page, page.getByRole("button", { name: "More", exact: true }))
+  await page.getByLabel("Route provider endpoint URL").fill(routeEndpoint)
+  await activate(page, page.getByRole("button", { name: "Save route provider" }))
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const root = await new Promise<Record<string, unknown>>((resolveRoot, rejectRoot) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveRoot(request.result as Record<string, unknown>)
+      request.onerror = () => rejectRoot(request.error)
+    })
+    const trips = root.trips as Array<Record<string, unknown>>
+    const trip = trips.find((item) => item.id === root.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const day = (scenario.days as Array<Record<string, unknown>>).find((item) => (item.activities as Array<Record<string, unknown>>).some((activity) => activity.id === "md-activity-1"))!
+    const activity = (day.activities as Array<Record<string, unknown>>).find((item) => item.id === "md-activity-1")!
+    const segment = (activity.segments as Array<Record<string, unknown>>)[0]
+    const coordinates = new Map<unknown, [number, number]>([[segment.fromPlaceId, [-122.42, 37.77]], [segment.toPlaceId, [-122.41, 37.78]]])
+    for (const place of trip.places as Array<Record<string, unknown>>) {
+      if (!coordinates.has(place.id)) continue
+      place.coordinate = coordinates.get(place.id)
+      place.coordinateKind = "representative_point"
+      const evidence = place.evidence as Array<Record<string, unknown>>
+      evidence.push({ id: `e2e-coordinate:${String(place.id)}`, field: "coordinate", sourceUrl: null, sourceName: "Synthetic browser test fixture", observedAt: "2030-03-14T00:00:00.000Z", validUntil: null, status: "planned", note: "Test-only coordinates; not a real itinerary claim." })
+    }
+    const transaction = db.transaction("stores", "readwrite")
+    transaction.objectStore("stores").put(root)
+    await new Promise<void>((resolveCommit, rejectCommit) => {
+      transaction.oncomplete = () => resolveCommit()
+      transaction.onerror = () => rejectCommit(transaction.error)
+      transaction.onabort = () => rejectCommit(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "Synthetic route selection" })).toBeVisible()
+  await activate(page, page.locator(".mobile-nav button:nth-child(2)"))
+  const activityCard = page.locator('.activity-card[data-activity-id="md-activity-1"]')
+  await expect(activityCard).toBeVisible()
+  await activate(page, activityCard.locator(".activity-main"))
+  const inspector = page.getByRole("complementary", { name: "Selected" })
+  const routeReference = inspector.locator(".segment-route-reference")
+  await expect(routeReference).toBeVisible()
+  await activate(page, routeReference.locator("summary"))
+  await expect(routeReference.getByRole("button", { name: "Request route reference" })).toBeEnabled()
+  await activate(page, routeReference.getByRole("button", { name: "Request route reference" }))
+  await expect.poll(() => requestCount).toBe(1)
+  await expect(inspector).toContainText("Valhalla route engine")
+
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const root = await new Promise<Record<string, unknown>>((resolveRoot, rejectRoot) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveRoot(request.result as Record<string, unknown>)
+      request.onerror = () => rejectRoot(request.error)
+    })
+    db.close()
+    const trip = (root.trips as Array<Record<string, unknown>>).find((item) => item.id === root.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const active = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const findActivity = (scenario: Record<string, unknown>) => (scenario.days as Array<{ activities: Array<Record<string, unknown>> }>).flatMap((day) => day.activities).find((item) => item.id === "md-activity-1")!
+    const baselineActivity = findActivity(baseline)
+    const activeActivity = findActivity(active)
+    const originalSegment = (baselineActivity.segments as Array<Record<string, unknown>>)[0]
+    const savedSegment = (activeActivity.segments as Array<Record<string, unknown>>).find((item) => item.id === "md-activity-1:source-mode")!
+    return {
+      baselineUnchanged: originalSegment.geometryQuality === "unknown" && originalSegment.geometry === null,
+      branchCreated: baseline.id !== active.id && baseline.immutable === true,
+      segmentIdentityPreserved: savedSegment.id === originalSegment.id,
+      routeReference: savedSegment.geometryQuality === "reference" && Array.isArray(savedSegment.geometry) && savedSegment.geometry.length === 3,
+      sourceLabelPreserved: savedSegment.sourceName === originalSegment.sourceName,
+      scheduleStillUnknown: savedSegment.departure === null && savedSegment.arrival === null && savedSegment.durationMinutes === null && savedSegment.durationStatus === "unknown",
+      modeledMetricsSeparate: savedSegment.geometryDurationMinutes === 15 && savedSegment.geometryDistanceKm === 0.8,
+      geometrySource: savedSegment.geometrySourceName === "Valhalla route engine" && savedSegment.geometryDirection === "forward",
+    }
+  })
+  expect(saved).toEqual({ baselineUnchanged: true, branchCreated: true, segmentIdentityPreserved: true, routeReference: true, sourceLabelPreserved: true, scheduleStillUnknown: true, modeledMetricsSeparate: true, geometrySource: true })
+})
+})
+
 test("a synthetic route-reference package attaches without changing the trip", async ({ page }, testInfo) => {
   const readTripState = () => page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {

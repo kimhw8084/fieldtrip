@@ -1,7 +1,11 @@
-import type { DayPlan, Place, RouteLeg, Segment } from "./model"
+import type { Activity, DayPlan, Place, RouteLeg, Segment } from "./model"
 import { attachValhallaGeometryReference, type ValhallaRouteReference } from "./valhalla"
 
 export interface WalkRouteWorkItem {
+  /** Stable identifier for a reconnectable route or imported activity segment. */
+  workItemId: string
+  target: { kind: "leg"; legId: string } | { kind: "activity-segment"; activityId: string; segmentId: string }
+  /** Kept for existing route-batch scope callers; equals workItemId for either target. */
   legId: string
   fromActivityId: string
   toActivityId: string
@@ -40,6 +44,9 @@ export function routeLegPlaceEndpoints(
 
 export function isWalkRouteWorkItemCurrent(expected: WalkRouteWorkItem, current: WalkRouteWorkItem | undefined): boolean {
   return Boolean(current
+    && expected.workItemId === current.workItemId
+    && expected.target.kind === current.target.kind
+    && JSON.stringify(expected.target) === JSON.stringify(current.target)
     && expected.legId === current.legId
     && expected.fromActivityId === current.fromActivityId
     && expected.toActivityId === current.toActivityId
@@ -80,6 +87,22 @@ export function routeLegRevision(leg: RouteLeg): string {
   return JSON.stringify(leg)
 }
 
+export function activitySegmentRouteRevision(activity: Activity, segment: Segment): string {
+  return JSON.stringify({
+    activity: {
+      id: activity.id,
+      kind: activity.kind,
+      status: activity.status,
+      transport: activity.transport ? {
+        mode: activity.transport.mode,
+        fromPlaceId: activity.transport.fromPlaceId,
+        toPlaceId: activity.transport.toPlaceId,
+      } : null,
+    },
+    segment,
+  })
+}
+
 function isUnresolvedWalk(leg: RouteLeg) {
   if (leg.mode !== "walk" && !(leg.mode === "unknown" && leg.reconnectRequired)) return false
   if (leg.segments.some((segment) => ["rail", "metro", "bus", "shuttle", "ropeway", "ferry", "flight", "drive", "taxi"].includes(segment.mode))) return false
@@ -87,6 +110,12 @@ function isUnresolvedWalk(leg: RouteLeg) {
   return leg.geometryQuality === "unknown"
     || leg.geometryQuality === "schematic"
     || !leg.segments.some((segment) => segment.geometry && segment.geometry.length >= 2)
+}
+
+function isUnresolvedWalkSegment(segment: Segment) {
+  return segment.kind === "walk" && segment.mode === "walk"
+    && segment.geometryQuality !== "verified"
+    && (segment.geometryQuality === "unknown" || segment.geometryQuality === "schematic" || !segment.geometry || segment.geometry.length < 2)
 }
 
 function hasSegmentFacts(segment: Segment) {
@@ -117,6 +146,39 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = Numbe
   const eligible: WalkRouteWorkItem[] = []
   const blocked: WalkRouteBlocker[] = []
 
+  const addWorkItem = (input: {
+    workItemId: string
+    target: WalkRouteWorkItem["target"]
+    fromActivityId: string
+    toActivityId: string
+    fromPlaceId: string | null
+    toPlaceId: string | null
+    sourceRevision: string
+  }) => {
+    const { fromPlaceId, toPlaceId } = input
+    const block = (reason: WalkRouteBlocker["reason"]) => blocked.push({ legId: input.workItemId, reason })
+    const fromPlace = fromPlaceId ? placeById.get(fromPlaceId) : undefined
+    const toPlace = toPlaceId ? placeById.get(toPlaceId) : undefined
+    if (!fromPlace?.coordinate) { block("missing_origin"); return }
+    if (!toPlace?.coordinate) { block("missing_destination"); return }
+    if (!validCoordinate(fromPlace.coordinate) || !validCoordinate(toPlace.coordinate)) { block("invalid_coordinate"); return }
+    if (fromPlace.id === toPlace.id) return
+    eligible.push({
+      workItemId: input.workItemId,
+      target: input.target,
+      legId: input.workItemId,
+      fromActivityId: input.fromActivityId,
+      toActivityId: input.toActivityId,
+      fromPlaceId: fromPlace.id,
+      toPlaceId: toPlace.id,
+      fromCoordinate: [...fromPlace.coordinate],
+      toCoordinate: [...toPlace.coordinate],
+      fromCoordinateRevision: placeCoordinateRevision(fromPlace),
+      toCoordinateRevision: placeCoordinateRevision(toPlace),
+      legRevision: input.sourceRevision,
+    })
+  }
+
   for (const leg of day.legs) {
     if (!isUnresolvedWalk(leg)) continue
     const fromActivity = activityById.get(leg.fromActivityId)
@@ -129,34 +191,34 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = Numbe
     }
 
     const { fromPlaceId, toPlaceId } = routeLegPlaceEndpoints(leg, fromActivity.placeId, toActivity.placeId)
-    const fromPlace = fromPlaceId ? placeById.get(fromPlaceId) : undefined
-    const toPlace = toPlaceId ? placeById.get(toPlaceId) : undefined
-    if (!fromPlace?.coordinate) {
-      blocked.push({ legId: leg.id, reason: "missing_origin" })
-      continue
-    }
-    if (!toPlace?.coordinate) {
-      blocked.push({ legId: leg.id, reason: "missing_destination" })
-      continue
-    }
-    if (!validCoordinate(fromPlace.coordinate) || !validCoordinate(toPlace.coordinate)) {
-      blocked.push({ legId: leg.id, reason: "invalid_coordinate" })
-      continue
-    }
-    if (fromPlace.id === toPlace.id) continue
-
-    eligible.push({
-      legId: leg.id,
+    addWorkItem({
+      workItemId: leg.id,
+      target: { kind: "leg", legId: leg.id },
       fromActivityId: fromActivity.id,
       toActivityId: toActivity.id,
-      fromPlaceId: fromPlace.id,
-      toPlaceId: toPlace.id,
-      fromCoordinate: [...fromPlace.coordinate],
-      toCoordinate: [...toPlace.coordinate],
-      fromCoordinateRevision: placeCoordinateRevision(fromPlace),
-      toCoordinateRevision: placeCoordinateRevision(toPlace),
-      legRevision: routeLegRevision(leg),
+      fromPlaceId,
+      toPlaceId,
+      sourceRevision: routeLegRevision(leg),
     })
+  }
+
+  for (const activity of day.activities) {
+    if (activity.status === "skipped" || (activity.kind !== "transport" && !activity.transport)) continue
+    for (const segment of activity.segments ?? []) {
+      if (!isUnresolvedWalkSegment(segment)) continue
+      const fromPlaceId = segment.fromPlaceId ?? activity.transport?.fromPlaceId ?? null
+      const toPlaceId = segment.toPlaceId ?? activity.transport?.toPlaceId ?? null
+      const workItemId = `activity-segment:${activity.id}:${segment.id}`
+      addWorkItem({
+        workItemId,
+        target: { kind: "activity-segment", activityId: activity.id, segmentId: segment.id },
+        fromActivityId: activity.id,
+        toActivityId: activity.id,
+        fromPlaceId,
+        toPlaceId,
+        sourceRevision: activitySegmentRouteRevision(activity, segment),
+      })
+    }
   }
 
   const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : eligible.length
@@ -165,7 +227,7 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = Numbe
 
 export function makeWalkReferenceSegment(item: WalkRouteWorkItem, route: ValhallaRouteReference, locale: "en" | "ko" = "en"): Segment {
   const segment: Segment = {
-    id: `valhalla-batch:${item.legId}`,
+    id: `valhalla-batch:${item.workItemId || item.legId}`,
     kind: "walk",
     mode: "walk",
     fromPlaceId: item.fromPlaceId,

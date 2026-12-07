@@ -83,7 +83,18 @@ export function invalidateRoutesForPlaceCoordinateChange(scenario: Scenario, pla
       changed = true
       return { ...leg, segments, geometryQuality: "unknown" as const, reconnectRequired: true }
     })
-    return legs.some((leg, index) => leg !== day.legs[index]) ? { ...day, legs } : day
+    const activities = day.activities.map((activity) => {
+      const segments = activity.segments?.map((segment) => {
+        const touchesPlace = segment.fromPlaceId === placeId || segment.toPlaceId === placeId
+          || activity.transport?.fromPlaceId === placeId || activity.transport?.toPlaceId === placeId
+        if (!touchesPlace || !segment.geometry?.length) return segment
+        changed = true
+        return staleSegment(segment)
+      })
+      if (!segments || segments.every((segment, index) => segment === activity.segments?.[index])) return activity
+      return { ...activity, segments, ...(activity.transport ? { transport: { ...activity.transport, geometryQuality: "unknown" as const } } : {}) }
+    })
+    return legs.some((leg, index) => leg !== day.legs[index]) || activities.some((activity, index) => activity !== day.activities[index]) ? { ...day, legs, activities } : day
   })
   return changed ? { ...scenario, days } : scenario
 }

@@ -11,11 +11,13 @@ type Props = {
   places: Place[]
   locale: Locale
   immutable: boolean
-  onApplyBatch: (references: { dayId: string; legId: string; candidate: MlitRailRouteCandidate }[]) => { appliedKeys: string[]; failed: number }
+  onApplyBatch: (references: { dayId: string; legId: string; target: MlitRailDayRouteCandidate["target"]; candidate: MlitRailRouteCandidate }[]) => { appliedKeys: string[]; failed: number }
 }
 
 const matchKey = (match: Pick<TripMatch, "dayId" | "legId">) => `${match.dayId}:${match.legId}`
-const eligibleRailCount = (days: DayPlan[]) => days.reduce((count, day) => count + day.legs.filter((leg) => (leg.mode === "rail" || leg.mode === "metro") && leg.segments.length === 1).length, 0)
+const eligibleRailCount = (days: DayPlan[]) => days.reduce((count, day) => count
+  + day.legs.filter((leg) => (leg.mode === "rail" || leg.mode === "metro") && leg.segments.length === 1).length
+  + day.activities.filter((activity) => activity.status !== "skipped").reduce((total, activity) => total + (activity.segments ?? []).filter((segment) => segment.mode === "rail" || segment.mode === "metro").length, 0), 0)
 const candidateCache = new WeakMap<MlitRailNetwork, Map<string, TripMatch[]>>()
 
 function tripMatchInputKey(days: DayPlan[], places: Place[]) {
@@ -28,7 +30,7 @@ function tripMatchInputKey(days: DayPlan[], places: Place[]) {
         const endpoints = resolveMlitRailRouteEndpointPlaces(day, leg, places)
         return [leg.id, leg.mode, leg.fromActivityId, leg.toActivityId, leg.segments.map((segment) => [segment.mode === "unknown" ? leg.mode : segment.mode, endpoints?.origin.id ?? null, endpoints?.destination.id ?? null])]
       }),
-      day.activities.map((activity) => [activity.id, activity.status, activity.placeId ?? null, activity.transport?.mode ?? null, activity.transport?.fromPlaceId ?? null, activity.transport?.toPlaceId ?? null]),
+      day.activities.map((activity) => [activity.id, activity.status, activity.kind, activity.placeId ?? null, activity.transport?.mode ?? null, activity.transport?.fromPlaceId ?? null, activity.transport?.toPlaceId ?? null, (activity.segments ?? []).map((segment) => [segment.id, segment.mode, segment.fromPlaceId ?? null, segment.toPlaceId ?? null, Boolean(segment.geometry?.length)])]),
     ]),
   })
 }
@@ -86,14 +88,17 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
     }
   }
 
-  const hasReference = (match: TripMatch) => days.find((day) => day.id === match.dayId)?.legs
-    .find((leg) => leg.id === match.legId)
-    ?.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1)) ?? false
+  const hasReference = (match: TripMatch) => {
+    const day = days.find((item) => item.id === match.dayId)
+    const target = match.target
+    if (target.kind === "leg") return day?.legs.find((leg) => leg.id === target.legId)?.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1)) ?? false
+    return Boolean(day?.activities.find((activity) => activity.id === target.activityId)?.segments?.find((segment) => segment.id === target.segmentId)?.geometry?.length)
+  }
   const unappliedUniqueMatches = (matches ?? []).filter((match) => candidateCounts.get(matchKey(match)) === 1 && !hasReference(match) && !applied.includes(matchKey(match)))
 
   const applyBatch = () => {
     setError("")
-    const result = onApplyBatch(unappliedUniqueMatches.map(({ dayId, legId, candidate }) => ({ dayId, legId, candidate })))
+    const result = onApplyBatch(unappliedUniqueMatches.map(({ dayId, legId, target, candidate }) => ({ dayId, legId, target, candidate })))
     setApplied((current) => [...new Set([...current, ...result.appliedKeys])])
     setLastBatch(result.appliedKeys.length)
     if (result.failed) setError(locale === "ko" ? `고유 선로 참조 ${result.appliedKeys.length}개를 추가했고 ${result.failed}개는 시나리오에 반영하지 못했습니다.` : `Added ${result.appliedKeys.length} unique corridor references; ${result.failed} could not be applied to the current scenario.`)
@@ -138,7 +143,7 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
               : isAmbiguous
                 ? (locale === "ko" ? `후보 ${candidateCounts.get(key)}개 · 검토 필요` : `${candidateCounts.get(key)} candidates · review needed`)
                 : (locale === "ko" ? "고유 일치" : "Unique match")
-            return <li className="mlit-day-review-row" data-day-index={match.dayIndex + 1} data-leg-id={match.legId} key={`${key}:${match.candidate.id}`}>
+            return <li className="mlit-day-review-row" data-day-index={match.dayIndex + 1} data-leg-id={match.legId} data-route-target={match.target.kind} key={`${key}:${match.candidate.id}`}>
               <div className="mlit-day-review-route">
                 <strong><span className="mlit-day-review-day">{locale === "ko" ? `${match.dayIndex + 1}일` : `Day ${match.dayIndex + 1}`} · {match.legLabel || match.candidate.routeName}</span>{match.candidate.routeName}</strong>
                 <span>{match.originName} → {match.destinationName}</span>
