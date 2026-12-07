@@ -14,6 +14,16 @@ const addressFieldPriority = [
   "address_line_2",
 ] as const
 
+const localizedAddressFields = new Set([
+  "주소",
+  "도로명주소",
+  "상세주소",
+  "장소주소",
+  "住所",
+  "所在地",
+  "所在地住所",
+])
+
 function normalizedFieldName(value: string): string {
   return value
     .normalize("NFKC")
@@ -25,6 +35,8 @@ function normalizedFieldName(value: string): string {
 
 function addressFieldRank(value: string): number | null {
   const normalized = normalizedFieldName(value)
+  if (localizedAddressFields.has(normalized)) return 0
+  if (/^(?:주소|도로명주소|상세주소|장소주소|住所|所在地|所在地住所)_(?:ko|kr|ja|jp|en)(?:_[a-z0-9]{2,8})?$/u.test(normalized)) return 0
   for (const [rank, base] of addressFieldPriority.entries()) {
     if (normalized === base) return rank
     const localized = normalized.match(new RegExp(`^${base}_(?:[a-z]{2,3})(?:_[a-z0-9]{2,8})?$`, "u"))

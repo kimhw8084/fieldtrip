@@ -176,10 +176,15 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
       return Math.hypot(gapX, gapY) - 22
     })) : 0
     const labelClearance = occupiedPoints.length ? Math.min(...occupiedPoints.map((point) => Math.hypot(point.x - x, point.y - y) - halfWidth - 34)) : 1000
+    const routeClearance = Math.abs((x - beforePoint.x) * normalX + (y - beforePoint.y) * normalY)
+      - Math.abs(normalX) * halfWidth
+      - Math.abs(normalY) * halfHeight
+      - 16
     const markerPenalty = markerPoints.length && markerClearance < 0 ? 10_000 : 0
     const actualMarkerCollision = markerBoxes.some((box) => x + halfWidth >= box.left && x - halfWidth <= box.right && y + halfHeight >= box.top && y - halfHeight <= box.bottom)
     const labelPenalty = occupiedPoints.length && labelClearance < 0 ? 10_000 : 0
-    return Math.min(markerClearance, labelClearance) - overlayPenalty - markerPenalty - (actualMarkerCollision ? 10_000 : 0) - labelPenalty - Math.hypot(offsetX, offsetY) * 0.18
+    const routePenalty = routeClearance < 0 ? 10_000 : 0
+    return Math.min(markerClearance, labelClearance, routeClearance) - overlayPenalty - markerPenalty - (actualMarkerCollision ? 10_000 : 0) - labelPenalty - routePenalty - Math.hypot(offsetX, offsetY) * 0.18
   }
   const offset = offsets.reduce((best, candidate) => score(candidate) > score(best) ? candidate : best)
   if (score(offset) <= -5_000) return null
@@ -237,11 +242,15 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
       const coordinates = mapSegmentCoordinates(segment)
       if (!coordinates) continue
       const coordinateIndex = Math.floor((coordinates.length - 1) / 2)
-      const departure = segment.departure ?? activity.targetStart
-      const arrival = segment.arrival ?? activity.targetEnd
+      const departure = segment.departure
+      const arrival = segment.arrival
       const duration = segment.durationMinutes === null ? (locale === "ko" ? "소요 시간 미확인" : "duration unknown") : `${Math.round(segment.durationMinutes)} min${segment.durationStatus === "estimate" ? (locale === "ko" ? " 추정" : " est.") : ""}`
       const part = activity.segments!.length > 1 ? ` · ${segmentIndex + 1}/${activity.segments!.length}` : ""
-      const timingLabel = departure && arrival ? `${departure} → ${arrival} · ${duration}` : `depart ${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
+      const timingLabel = departure || arrival
+        ? `depart ${departure ?? "—"} · arrive ${arrival ?? "—"} · ${duration}`
+        : activity.targetStart && activity.targetEnd
+          ? `${locale === "ko" ? "활동 시간창" : "activity window"} ${activity.targetStart}–${activity.targetEnd} · ${locale === "ko" ? "이동 시각 미확인" : "travel time unknown"}`
+          : `${locale === "ko" ? "이동 시각 미확인" : "travel time unknown"} · ${duration}`
       const endpoints = endpointLabel(segment)
       const boarding = boardingLabel(segment)
       const label = `${activity.title}${part}${endpoints ? ` · ${endpoints}` : ""}\n${segment.mode} · ${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}${boarding ? `\n${boarding}` : ""}`
@@ -852,7 +861,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
         const timing = connectionTiming(day, leg)
         return leg.segments.map((segment) => ({ segment, departure: segment.departure ?? (leg.segments.length === 1 ? timing.departure : null), arrival: segment.arrival ?? (leg.segments.length === 1 ? timing.arrival : null) }))
       }),
-      ...day.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => (activity.segments ?? []).map((segment) => ({ segment, departure: segment.departure ?? activity.targetStart, arrival: segment.arrival ?? activity.targetEnd }))),
+      ...day.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => (activity.segments ?? []).map((segment) => ({ segment, departure: segment.departure, arrival: segment.arrival }))),
     ]
     const position = timedSegments.map(({ segment, departure, arrival }) => plannedPositionOnRoute(
       mapSegmentCoordinates(segment), departure, arrival, playbackTime,

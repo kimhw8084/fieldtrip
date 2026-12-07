@@ -155,10 +155,29 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       bundle.source.profile,
     ].join(":")
     const day = next.days.find((item) => item.date === reference.date)
-    const endpointMatches = day?.legs.filter((item) => item.segments.some((segment) =>
+    const endpointMatches = day ? [
+      ...day.legs.map((leg) => ({
+        id: leg.id,
+        activityId: leg.toActivityId,
+        legacySource: leg.legacySource,
+        segments: leg.segments,
+        type: "leg" as const,
+        leg,
+        activity: null,
+      })),
+      ...day.activities.flatMap((activity) => activity.segments?.length ? [{
+        id: activity.id,
+        activityId: activity.id,
+        legacySource: activity.legacySource,
+        segments: activity.segments,
+        type: "activity" as const,
+        leg: null,
+        activity,
+      }] : []),
+    ].filter((target) => target.segments.some((segment) =>
       segment.fromPlaceId === reference.fromPlaceId
         && segment.toPlaceId === reference.toPlaceId
-        && segment.mode === reference.mode)) ?? []
+        && segment.mode === reference.mode)) : []
     const exactSourceMatches = endpointMatches.filter((item) => sourceRouteId(item.legacySource) === reference.sourceRouteId)
     const matchingRouteLegs = exactSourceMatches.length ? exactSourceMatches : endpointMatches
     const exactLeg = matchingRouteLegs.find((item) => {
@@ -242,12 +261,17 @@ export function applyLocalRouteReferencePackage(scenario: Scenario, bundle: Loca
       ...(relationChanged && reference.routeRelation ? { routeRelation: reference.routeRelation } : {}),
       note,
     }
-    leg.segments = leg.segments.map((item) => item.id === segment.id ? updated : item)
-    if (geometryChanged && leg.segments.length === 1) leg.geometryQuality = "reference"
+    const nextSegments = leg.segments.map((item) => item.id === segment.id ? updated : item)
+    if (leg.type === "leg" && leg.leg) {
+      leg.leg.segments = nextSegments
+      if (geometryChanged && leg.leg.segments.length === 1) leg.leg.geometryQuality = "reference"
+    } else if (leg.activity) {
+      leg.activity.segments = nextSegments
+    }
     next.edits.push({
       id: `local-route-reference:${reference.sourceRouteIndex}:${reference.date}:${bundle.source.pbfSha256.slice(0, 12)}-${bundle.source.routingGraphManifestSha256.slice(0, 12)}`,
       action: "evidence",
-      activityId: leg.toActivityId,
+      activityId: leg.activityId,
       before,
       after: {
         geometryQuality: geometryChanged ? "reference" : segment.geometryQuality,

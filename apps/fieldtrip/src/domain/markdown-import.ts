@@ -53,7 +53,7 @@ type ParsedRow = {
   sourceModeLabel: string | null
   placeLabel: string | null
   placeAddress: string | null
-  endpoints: { from: string; to: string } | null
+  endpoints: { from: string | null; to: string | null } | null
   start: string | null
   end: string | null
 }
@@ -221,7 +221,7 @@ function sourceTransportMode(value: string): TransportMode | null {
   return aliases[source] ?? aliases[token] ?? null
 }
 
-function explicitEndpoints(value: string): { from: string; to: string } | null {
+function explicitEndpoints(value: string): { from: string | null; to: string | null } | null {
   const source = toText(value).normalize("NFKC")
   const matches = [...source.matchAll(/→|->|⇒|➔/gu)]
   if (matches.length !== 1) return null
@@ -244,10 +244,21 @@ function explicitEndpoints(value: string): { from: string; to: string } | null {
     }
     return endpoint.replace(/[\s·•,，;；:：.!?。！？]+$/u, "").trim().slice(0, 120)
   }
-  const from = cleanEndpoint(left, "from")
-  const to = cleanEndpoint(right, "to")
-  if (from.length < 2 || to.length < 2) return null
+  const asPlaceEndpoint = (raw: string, side: "from" | "to") => {
+    const endpoint = cleanEndpoint(raw, side)
+    if (endpoint.length < 2 || isTransportOnlyEndpoint(endpoint)) return null
+    return endpoint
+  }
+  const from = asPlaceEndpoint(left, "from")
+  const to = asPlaceEndpoint(right, "to")
+  if (!from && !to) return null
   return { from, to }
+}
+
+function isTransportOnlyEndpoint(value: string): boolean {
+  const endpoint = value.normalize("NFKC").trim().toLocaleLowerCase()
+  if (/^(?:(?:jr|coastal|airport|city|local|express|rapid|shuttle)\s+)*(?:train|rail|railway|subway|metro|bus|taxi|flight|airplane|plane|ferry|shuttle|ropeway|cable car|walk|walking|transfer|station)$/iu.test(endpoint)) return true
+  return /^[\p{L}\p{N}\s·-]{0,32}(?:열차|기차|철도|전철|지하철|버스|택시|항공편|항공|비행기|페리|셔틀|로프웨이|케이블카|徒歩|電車|鉄道|地下鉄|バス|タクシー|フェリー|ロープウェイ)$/u.test(endpoint)
 }
 
 function endpointKey(value: string): string {
@@ -667,8 +678,8 @@ export function importMarkdownItinerary(
     return id
   }
   for (const [index, row] of parsed.rows.entries()) {
-    const fromPlaceId = row.transportMode && row.endpoints ? sourcePlaceId(row.endpoints.from, null, true) : null
-    const toPlaceId = row.transportMode && row.endpoints ? sourcePlaceId(row.endpoints.to, null, true) : null
+    const fromPlaceId = row.transportMode && row.endpoints?.from ? sourcePlaceId(row.endpoints.from, null, true) : null
+    const toPlaceId = row.transportMode && row.endpoints?.to ? sourcePlaceId(row.endpoints.to, null, true) : null
     const activityPlaceId = row.placeLabel ? sourcePlaceId(row.placeLabel, row.placeAddress, false) : null
     const activity: Activity = {
       id: `md-activity-${index + 1}`,
@@ -710,10 +721,10 @@ export function importMarkdownItinerary(
         sourceName: (options.fileName ?? "Imported Markdown itinerary").slice(0, 240),
         note: isKoreanSource
           ? row.endpoints
-            ? `원본 교통수단 ${row.sourceModeLabel ?? row.transportMode}과 명시된 출발·도착지 이름을 보존했습니다. 장소 식별, 좌표, 운행 시간표, 이동 시간, 거리, 경로 형상은 확인되지 않았습니다.`
+            ? `원본 교통수단 ${row.sourceModeLabel ?? row.transportMode}과 명시된 장소 이름을 보존했습니다${row.endpoints.from && row.endpoints.to ? " (출발지·도착지)" : ""}. 장소 식별, 좌표, 운행 시간표, 이동 시간, 거리, 경로 형상은 확인되지 않았습니다.`
             : `원본 교통수단 ${row.sourceModeLabel ?? row.transportMode}을 보존했습니다. 출발지, 도착지, 운행 시간표, 이동 시간, 거리, 경로 형상은 원본에 명시되지 않았습니다.`
           : row.endpoints
-            ? `Source mode ${row.sourceModeLabel ?? row.transportMode} and explicit endpoint labels retained. Place identity, coordinates, service schedule, travel duration, distance, and route geometry were not verified.`
+            ? `Source mode ${row.sourceModeLabel ?? row.transportMode} and explicit place labels retained${row.endpoints.from && row.endpoints.to ? " for origin and destination" : ""}. Place identity, coordinates, service schedule, travel duration, distance, and route geometry were not verified.`
             : `Source mode ${row.sourceModeLabel ?? row.transportMode} retained. Endpoints, service schedule, travel duration, distance, and route geometry were not specified.`,
       }] } : {}),
       branchKind: "main",
@@ -723,6 +734,12 @@ export function importMarkdownItinerary(
       notes: isKoreanSource
         ? "원본 시간대는 확인된 행사 시각이나 이동 시간이 아닙니다. 장소, 경로, 운영 시간, 티켓 비용, 가족 편의 정보는 출처로 확인될 때까지 미확인입니다."
         : "The source window is not a verified event time or travel duration. Place identity, route, operating hours, ticket cost, and family access remain unknown until sourced.",
+      ...(row.transportMode ? {
+        legacySource: {
+          sourceRouteId: `markdown:${sourceHash}`,
+          sourceRouteIndex: index,
+        },
+      } : {}),
     }
     const dayActivities = activitiesByDay.get(row.day.number) ?? []
     dayActivities.push(activity)

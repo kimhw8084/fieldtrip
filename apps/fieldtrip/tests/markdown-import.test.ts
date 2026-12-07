@@ -253,6 +253,24 @@ describe("Markdown itinerary draft import", () => {
     expect(ambiguous.segments?.[0]).toMatchObject({ fromPlaceId: null, toPlaceId: null })
   })
 
+  it("does not turn a transport phrase into a place and keeps the named destination", () => {
+    const source = `# Otaru day\n\n## 2/12 Aquarium\n|Time|Mode|Activity|Priority|\n|---|---|---|---|\n|08:45–10:30|jr|JR 해안열차·10:00 평일 버스 목표 또는 예약차 → 오타루 수족관|P1|`
+    const trip = importMarkdownItinerary(source, {
+      name: "Otaru day",
+      firstDate: "2030-02-12",
+      timezone: "Asia/Tokyo",
+    })
+    const [activity] = trip.scenarios[0].days[0].activities
+    expect(trip.places.map((place) => place.name)).toEqual(["오타루 수족관"])
+    expect(activity.segments?.[0]).toMatchObject({
+      mode: "rail",
+      fromPlaceId: null,
+      toPlaceId: trip.places[0].id,
+      geometry: null,
+      geometryQuality: "unknown",
+    })
+  })
+
   it("preserves explicit location and address columns without inferring missing place facts", () => {
     const source = `# Addressed city day\n\n| Day | Window | Activity | Priority | Location | Street Address |\n| --- | --- | --- | --- | --- | --- |\n| 1 Mar 14 | 09:00–10:00 | Visit the tower | P1 | Clock Tower | 1 North Street, Sapporo |`
     const trip = importMarkdownItinerary(source, {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { applyLocalRouteReferencePackage, localRouteReferencePackageSchema, parseLocalRouteReferencePackage } from "../src/domain/local-route-references"
+import { importMarkdownItinerary } from "../src/domain/markdown-import"
 import type { Scenario } from "../src/domain/model"
 
 const source = {
@@ -205,6 +206,43 @@ describe("local route reference imports", () => {
 
     expect(result).toMatchObject({ added: 1, unmatched: 0 })
     expect(result.scenario.days[0].legs[0].segments[0].geometry).toEqual(reference.coordinates)
+  })
+
+  it("applies route references to imported itinerary activity segments", () => {
+    const trip = importMarkdownItinerary(`# Family city walk\n\n| Day | Window | Mode | Activity | Priority |\n| --- | --- | --- | --- | --- |\n| 1 May 10 | 09:00–09:20 | walk | Central Station → Riverside Museum | P1 |`, {
+      name: "Family city walk",
+      firstDate: "2030-05-10",
+      timezone: "America/Los_Angeles",
+    })
+    const scenario = structuredClone(trip.scenarios[0])
+    scenario.immutable = false
+    const activity = scenario.days[0].activities[0]
+    const identity = activity.legacySource as { sourceRouteId: string; sourceRouteIndex: number }
+    const routeBundle = localRouteReferencePackageSchema.parse({
+      schema: "fieldtrip-local-route-references/v1",
+      source,
+      references: [{
+        ...reference,
+        date: scenario.days[0].date,
+        sourceRouteId: identity.sourceRouteId,
+        sourceRouteIndex: identity.sourceRouteIndex,
+        fromPlaceId: trip.places.find((place) => place.name === "Central Station")!.id,
+        toPlaceId: trip.places.find((place) => place.name === "Riverside Museum")!.id,
+      }],
+    })
+
+    const result = applyLocalRouteReferencePackage(scenario, routeBundle)
+
+    expect(result).toMatchObject({ added: 1, unmatched: 0 })
+    expect(result.scenario.days[0].activities[0].segments?.[0]).toMatchObject({
+      geometry: reference.coordinates,
+      geometryQuality: "reference",
+      geometryDirection: "forward",
+      durationMinutes: null,
+      durationStatus: "unknown",
+    })
+    expect(result.scenario.edits[0].activityId).toBe(activity.id)
+    expect(trip.scenarios[0].days[0].activities[0].segments?.[0].geometry).toBeNull()
   })
 
   it("does not guess when changed route IDs leave duplicate endpoint matches", () => {
