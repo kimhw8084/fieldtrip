@@ -336,9 +336,9 @@ test("install metadata and platform icons are complete", async ({ page }) => {
   expect(install.display).toBe("standalone")
   expect(install.themeColor).toBe("#fafaf8")
   expect(install.icons).toEqual(expect.arrayContaining([
-    expect.objectContaining({ src: "/fieldtrip-192.png", purpose: "any", ok: true, type: "image/png", width: 192, height: 192 }),
-    expect.objectContaining({ src: "/fieldtrip-512.png", purpose: "any", ok: true, type: "image/png", width: 512, height: 512 }),
-    expect.objectContaining({ src: "/fieldtrip-maskable-512.png", purpose: "maskable", ok: true, type: "image/png", width: 512, height: 512 }),
+    expect.objectContaining({ src: "./fieldtrip-192.png", purpose: "any", ok: true, type: "image/png", width: 192, height: 192 }),
+    expect.objectContaining({ src: "./fieldtrip-512.png", purpose: "any", ok: true, type: "image/png", width: 512, height: 512 }),
+    expect.objectContaining({ src: "./fieldtrip-maskable-512.png", purpose: "maskable", ok: true, type: "image/png", width: 512, height: 512 }),
   ]))
   expect(install.apple).toEqual({ ok: true, width: 180, height: 180 })
 })

@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
-import { extractSourceAddress, isSourceAddressField } from "./source-normalization"
+import { extractSourceAddressRecord, isSourceAddressField } from "./source-normalization"
 import { strFromU8, unzipSync, type UnzipFileInfo } from "fflate"
 import type { Activity, ActivityKind, Booking, ConditionalPlan, CostLine, Evidence, EvidenceStatus, FamilyProfile, OpenItem, Place, PreflightTask, RouteLeg, Scenario, Segment, TransportMode, Trip } from "./model"
 
@@ -53,8 +53,8 @@ function placeSourceAliases(source: Row): string[] {
   }
   return [...aliases]
 }
-function placeAddress(...sources: Row[]): string | null {
-  return extractSourceAddress(...sources)
+function placeAddress(...sources: Row[]) {
+  return extractSourceAddressRecord(...sources)
 }
 function list(value: unknown, max = 200): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, max) : [] }
 function sourceOptions(value: unknown): string[] { return list(value, 100).map((item) => item.slice(0, 160)) }
@@ -298,8 +298,9 @@ function importHokkaidoTripFiles(files: Record<string, Uint8Array>): Trip {
     const sourced = /^sourced_(representative_point|facility_proxy)$/.test(coordinateStatus) ? coordinate(item.coordinate) : null
     const linked = [...new Set([...list(item.source_ids), ...list(guide.source_ids)])].map((sourceId) => evidenceById.get(sourceId)).filter((value): value is Evidence => value !== undefined)
     const locationEvidence: Evidence[] = sourced ? [{ id: ("coordinate:" + id).slice(0, 160), field: "coordinate", sourceUrl: null, sourceName: null, observedAt: null, validUntil: null, status: "estimate", note: "Imported " + coordinateStatus + "; representative point only, not a confirmed venue entrance." }] : []
-    const address = placeAddress(item, guide)
-    const addressEvidence: Evidence[] = address ? [{ id: ("address:" + id).slice(0, 160), field: "address", sourceUrl: null, sourceName: "Imported source place record", observedAt: null, validUntil: null, status: "unverified", note: "Copied from an explicit address field in the imported source place record. The original record is preserved; the address was not independently rechecked." }] : []
+    const addressRecord = placeAddress(item, guide)
+    const address = addressRecord?.address ?? null
+    const addressEvidence: Evidence[] = addressRecord ? [{ id: ("address:" + id).slice(0, 160), field: "address", sourceUrl: null, sourceName: "Imported source place record", observedAt: null, validUntil: null, status: "unverified", note: `Copied from explicit ${addressRecord.field} source field. The original record is preserved; the address was not independently rechecked.` }] : []
     const coordinateKind = coordinateStatus === "sourced_representative_point" ? "representative_point" : coordinateStatus === "sourced_facility_proxy" ? "facility_proxy" : null
     return { id, name: limit(item.name_ko, 500, str(item.name_ja, id)), localName: limit(item.name_ja, 500) || null, coordinate: sourced, coordinateKind, address, sourceUrl: linked.find((evidence) => evidence.status === "verified" && evidence.sourceUrl)?.sourceUrl ?? null, evidence: [...linked, ...locationEvidence, ...addressEvidence], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [], legacySource: { source: item, fieldGuide: guide, coordinateStatus } }
   })

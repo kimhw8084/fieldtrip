@@ -49,18 +49,28 @@ export function isSourceAddressField(value: string): boolean {
   return addressFieldRank(value) !== null
 }
 
-/** Returns only an explicitly named, scalar address field and preserves its text. */
-export function extractSourceAddress(...sources: SourceRecord[]): string | null {
+export interface SourceAddressRecord {
+  field: string
+  address: string
+}
+
+/** Returns the original field name and only an explicitly named scalar address. */
+export function extractSourceAddressRecord(...sources: SourceRecord[]): SourceAddressRecord | null {
   for (const source of sources) {
     const candidates = Object.entries(source)
       .flatMap(([key, value]) => {
         const rank = addressFieldRank(key)
         if (rank === null || typeof value !== "string" || !value.trim()) return []
-        return [{ rank, value: value.trim() }]
+        return [{ rank, field: key, value: value.trim() }]
       })
       .sort((left, right) => left.rank - right.rank)
-    const address = candidates[0]?.value
-    if (address) return address.slice(0, 800)
+    const best = candidates[0]
+    if (best) return { field: best.field, address: best.value.slice(0, 800) }
   }
   return null
+}
+
+/** Returns only the address text for consumers that do not need field provenance. */
+export function extractSourceAddress(...sources: SourceRecord[]): string | null {
+  return extractSourceAddressRecord(...sources)?.address ?? null
 }

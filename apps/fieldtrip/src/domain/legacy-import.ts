@@ -1,6 +1,7 @@
 import rawData from "../data/legacy-sf-source.json"
 import rawGeometry from "../data/legacy-sf-geometry.json"
 import type { Activity, ActivityKind, DayPlan, Evidence, Place, Priority, RouteLeg, Scenario, Segment, Trip } from "./model"
+import { extractSourceAddressRecord } from "./source-normalization"
 
 const LEGACY_DATA_SHA256 = "e3573ad0890f7b0019d471984c8321cdd234c90ce69d70f011f0df27ac30bc16"
 const LEGACY_GEOMETRY_SHA256 = "340879a7c59fce5fec3fcdac5c8e35ec2a6a791100b0001be8d7e8c6c964f878"
@@ -27,6 +28,7 @@ type LegacyEndpointAnchor = {
   region?: string
   privacy_classification?: string
   coordinate_provenance?: string
+  [field: string]: unknown
 }
 
 type LegacyMarker = {
@@ -36,6 +38,7 @@ type LegacyMarker = {
   lon: number
   maps_url?: string
   occurrences?: { title_en?: string; date_key?: string; time?: string }[]
+  [field: string]: unknown
 }
 
 type LegacyLeg = {
@@ -130,16 +133,20 @@ function sourceEvidence(field: string, url: string | null, note: string, status:
   return { id: id("evidence", `${field}:${url ?? "unknown"}`), field, sourceUrl: url, sourceName: null, observedAt: null, validUntil: null, status, note }
 }
 
-function makePlace(marker: LegacyMarker): Place {
+export function normalizeLegacyPlace(marker: LegacyMarker): Place {
+  const addressRecord = extractSourceAddressRecord(marker)
   return {
     id: marker.place_key,
     name: marker.name,
     localName: null,
     coordinate: [marker.lon, marker.lat],
     coordinateKind: null,
-    address: null,
+    address: addressRecord?.address ?? null,
     sourceUrl: marker.maps_url ?? null,
-    evidence: [sourceEvidence("identity", marker.maps_url ?? null, "Migrated place identity; operating details need current verification.", "planned")],
+    evidence: [
+      sourceEvidence("identity", marker.maps_url ?? null, "Migrated place identity; operating details need current verification.", "planned"),
+      ...(addressRecord ? [sourceEvidence("address", null, `Copied from explicit ${addressRecord.field} field in the imported source record. The address was not independently rechecked.`)] : []),
+    ],
     familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null },
     photoIds: [],
     legacySource: marker,
@@ -164,15 +171,19 @@ function endpointPlaceId(name: string): string | null {
 function makePublicEndpointPlaces(): Place[] {
   return Object.entries(data.endpoint_anchors ?? {}).flatMap(([name, anchor]) => {
     if (!isPublicEndpointAnchor(anchor) || !Number.isFinite(anchor.lat) || !Number.isFinite(anchor.lon)) return []
+    const addressRecord = extractSourceAddressRecord(anchor)
     return [{
       id: endpointAnchorPlaceId(name),
       name,
       localName: null,
       coordinate: [anchor.lon, anchor.lat],
       coordinateKind: null,
-      address: null,
+      address: addressRecord?.address ?? null,
       sourceUrl: null,
-      evidence: [sourceEvidence("coordinate", null, anchor.coordinate_provenance ?? "Explicit public embarkation anchor; exact vessel track is not asserted.")],
+      evidence: [
+        sourceEvidence("coordinate", null, anchor.coordinate_provenance ?? "Explicit public embarkation anchor; exact vessel track is not asserted."),
+        ...(addressRecord ? [sourceEvidence("address", null, `Copied from explicit ${addressRecord.field} field in the imported source record. The address was not independently rechecked.`)] : []),
+      ],
       familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null },
       photoIds: [],
       legacySource: { endpointAnchor: anchor },
@@ -334,7 +345,7 @@ function connectLegacyLegs(sourceLegs: LegacyLeg[], activities: Activity[]): Rou
 
 export function migrateLegacyTrip(): Trip {
   const scenarioId = "baseline:sf"
-  const places = [...data.markers.map(makePlace), ...makePublicEndpointPlaces()]
+  const places = [...data.markers.map(normalizeLegacyPlace), ...makePublicEndpointPlaces()]
   const days: DayPlan[] = data.dates.map((date) => {
     const sourceDay = data.timeline.filter((item) => item.date_key === date.key)
     const activities = sourceDay.map(makeActivity)

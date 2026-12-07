@@ -53,7 +53,7 @@ describe("interchange trip package import", () => {
     expect(trip.places.find((place) => place.id === "station-a")).toMatchObject({ address: "1 Example Street" })
     expect(trip.places.find((place) => place.id === "station-a")?.evidence.map((item) => item.id)).toContain("address-source")
     expect(trip.places.find((place) => place.id === "station-a")?.evidence).toEqual(expect.arrayContaining([
-      expect.objectContaining({ field: "address", status: "unverified", observedAt: null }),
+      expect.objectContaining({ field: "address", status: "unverified", observedAt: null, note: expect.stringContaining("address_ja_jp") }),
     ]))
     expect(trip.scenarios[0].days[0].legs[0]).toMatchObject({
       fromActivityId: "start", toActivityId: "end", mode: "rail",

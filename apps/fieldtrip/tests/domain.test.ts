@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { scheduleIssueMessage, scheduleIssueSeverityLabel } from "../src/domain/issue-copy"
 import { createFirstRunStore } from "../src/domain/first-run"
-import { legacyMigrationEvidence, migrateLegacyTrip } from "../src/domain/legacy-import"
+import { legacyMigrationEvidence, migrateLegacyTrip, normalizeLegacyPlace } from "../src/domain/legacy-import"
 import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities, nextTravelCheck } from "../src/domain/schedule"
 import { appStoreSchema } from "../src/domain/schema"
 import { buildWalkRouteBatch } from "../src/domain/route-batch"
@@ -49,6 +49,23 @@ function tripWith(scenarios: Scenario[]): Trip {
 }
 
 describe("legacy SF migration", () => {
+  it("preserves explicit source addresses with an unknown verification state", () => {
+    const place = normalizeLegacyPlace({
+      place_key: "legacy-address",
+      name: "Legacy venue",
+      lat: 37.7,
+      lon: -122.4,
+      address_ja_jp: "1 Example Street, Sapporo",
+    })
+    expect(place).toMatchObject({ address: "1 Example Street, Sapporo" })
+    expect(place.evidence).toContainEqual(expect.objectContaining({
+      field: "address",
+      status: "unverified",
+      sourceUrl: null,
+      note: expect.stringContaining("address_ja_jp"),
+    }))
+  })
+
   it("preserves the exact latest canonical source and geometry payloads with their recorded hashes", () => {
     const trip = migrateLegacyTrip()
     const files = trip.legacySource?.files ?? []
