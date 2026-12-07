@@ -5,6 +5,7 @@ import { defineConfig } from "vite"
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: process.env.FIELDTRIP_BASE_PATH || "/",
   plugins: [react(), tailwindcss()],
   build: { manifest: "asset-manifest.json" },
   resolve: {

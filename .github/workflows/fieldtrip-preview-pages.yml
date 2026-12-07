@@ -1,0 +1,61 @@
+name: Fieldtrip candidate preview
+
+on:
+  push:
+    branches:
+      - codex/automatic-travel-intelligence
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: fieldtrip-candidate-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the sanitized candidate
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: apps/fieldtrip/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/fieldtrip/package-lock.json
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Install dependencies
+        working-directory: apps/fieldtrip
+        run: npm ci
+
+      - name: Check candidate
+        working-directory: apps/fieldtrip
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run test:unit
+
+      - name: Build for the repository Pages path
+        working-directory: apps/fieldtrip
+        env:
+          FIELDTRIP_BASE_PATH: /fieldtrip/
+        run: npm run build
+
+      - name: Upload the static candidate
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/fieldtrip/dist
+
+      - name: Deploy candidate preview
+        id: deployment
+        uses: actions/deploy-pages@v4
