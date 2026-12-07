@@ -457,6 +457,10 @@ a { color: inherit; }
 .segment-route-reference summary { display: inline-flex; min-height: 36px; align-items: center; gap: 6px; color: var(--soft-text); cursor: pointer; font-size: var(--ft-type-caption); font-weight: 570; list-style-position: inside; }
 .segment-route-reference summary:hover { color: var(--foreground); }
 .segment-route-reference summary:focus-visible { border-radius: 3px; outline: 2px solid var(--ring); outline-offset: 3px; }
+.segment-note-details { margin-top: 3px; border-top: 1px solid var(--line); }
+.segment-note-details summary { min-height: 40px; display: flex; align-items: center; color: var(--soft-text); cursor: pointer; font-size: var(--ft-type-caption); font-weight: 560; list-style-position: inside; }
+.segment-note-details summary:hover { color: var(--foreground); }
+.segment-note-details summary:focus-visible { border-radius: 3px; outline: 2px solid var(--ring); outline-offset: 3px; }
 .geometry-source { margin: 6px 0; overflow-wrap: anywhere; }
 .route-request-status { font-variant-numeric: tabular-nums; }
 .gtfs-route-importer { margin: 11px 0 3px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -928,7 +932,8 @@ a { color: inherit; }
   .maplibregl-ctrl-top-right { top: 72px; right: 8px; }
   .maplibregl-ctrl-bottom-right { bottom: calc(var(--map-sheet-clearance, calc(var(--sheet-height, 58dvh) + 58px + env(safe-area-inset-bottom))) + 12px)!important; right: 7px!important; }
   .workspace.has-inspector .plan-pane { display: none; }
-  .inspector { position: absolute; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); z-index: 11; display: flex; height: min(68dvh, calc(100dvh - 72px - env(safe-area-inset-top))); max-height: calc(100dvh - 72px - env(safe-area-inset-top)); border: 1px solid var(--line); border-bottom: 0; border-radius: 13px 13px 0 0; background: var(--panel); box-shadow: 0 -5px 18px rgb(15 16 18 / 14%); }
+  .inspector { position: absolute; inset: auto 0 calc(58px + env(safe-area-inset-bottom)); z-index: 11; display: flex; height: min(54dvh, calc(100dvh - 72px - env(safe-area-inset-top))); max-height: calc(100dvh - 72px - env(safe-area-inset-top)); border: 1px solid var(--line); border-bottom: 0; border-radius: 13px 13px 0 0; background: var(--panel); box-shadow: 0 -5px 18px rgb(15 16 18 / 14%); }
+  .workspace.has-inspector .map-route-tray { display: none; }
   .inspector-head { min-height: 64px; padding: 12px 14px; }
   .inspector-head h2 { font-size: 16px; }
   .inspector-body { padding: 12px 14px 28px; }

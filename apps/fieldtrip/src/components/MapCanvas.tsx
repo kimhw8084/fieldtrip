@@ -360,10 +360,10 @@ function fitMapCoordinates(
     ? mapRect.right - Math.max(mapRect.left, inspectorRect.left) + 24
     : 100
   const topPadding = providerNoteRect && providerNoteRect.height > 0
-    ? Math.max(mobile ? 24 : 100, providerNoteRect.bottom - mapRect.top + 40)
+    ? Math.max(mobile ? 24 : 100, providerNoteRect.bottom - mapRect.top + (mobile ? 18 : 40))
     : mobile ? 24 : 100
   const padding = mobile
-    ? { top: topPadding, right: 24, bottom: mapRect.height - visibleHeight + 34, left: 24 }
+    ? { top: topPadding, right: 24, bottom: mapRect.height - visibleHeight + 18, left: 24 }
     : { top: topPadding, right: inspectorRightInset, bottom: 180, left: 100 }
   if (frame) {
     frame.dataset.cameraTarget = target
@@ -997,9 +997,10 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
         ? "겹치는 점을 분리하려고 핀을 이동했습니다. 작은 점이 저장된 좌표입니다."
         : "Pin offset to separate overlapping points; the small dot marks the stored coordinate."
       const stopDayLabel = stopPosition ? shownDays.find((shownDay) => shownDay.id === stopPosition.dayId)?.label : null
+      const visibleStopOrder = stopPosition ? String(stopPosition.order).padStart(2, "0") : null
       const visitOrderLabel = !stopPosition
         ? (locale === "ko" ? "방문 순서 미확인" : "Visit order unknown")
-        : locale === "ko" ? `${stopDayLabel ? `${stopDayLabel} · ` : ""}방문 순서 ${stopPosition.order}` : `${stopDayLabel ? `${stopDayLabel} · ` : ""}Stop ${stopPosition.order}`
+        : locale === "ko" ? `${stopDayLabel ? `${stopDayLabel} · ` : ""}방문 순서 ${visibleStopOrder}` : `${stopDayLabel ? `${stopDayLabel} · ` : ""}Stop ${visibleStopOrder}`
       element.setAttribute("aria-label", `${visitOrderLabel}: ${place.name}${isDisplaced ? `. ${offsetDescription}` : ""}`)
       element.title = `${visitOrderLabel} · ${place.name}${isDisplaced ? ` · ${offsetDescription}` : ""}`
       const leaderX = -offsetX
@@ -1010,7 +1011,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       element.style.setProperty("--leader-angle", `${Math.atan2(leaderY, leaderX)}rad`)
       const point = document.createElement("span")
       point.className = `map-place-dot${stopPosition ? " has-stop-order" : ""}${place.id === day.activities.find((activity) => activity.id === selectedActivityId)?.placeId ? " is-selected" : ""}`
-      if (stopPosition) point.textContent = String(stopPosition.order).padStart(2, "0")
+      if (visibleStopOrder) point.textContent = visibleStopOrder
       const placeDayIndex = shownDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
       const stableDayIndex = stopPosition
         ? sourceDays.findIndex((shownDay) => shownDay.id === stopPosition.dayId)

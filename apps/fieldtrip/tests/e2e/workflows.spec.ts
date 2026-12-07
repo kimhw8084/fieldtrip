@@ -969,6 +969,9 @@ test("route references are explicit, sourced, and separate from schedule facts",
   }, `${routeEndpoint}/route`)
   expect(savedRoute).toEqual({ baselineQuality: "unknown", activeQuality: "reference", routeQuality: "reference", durationStatus: "estimate", durationMinutes: 30, timeFieldsRemainUnknown: true, operatorFactsPreserved: true, activityScheduleUnchanged: true, geometryPoints: 3, sourcePresent: true, workingBranch: true })
   await activate(page, page.locator(".mobile-nav button").nth(0))
+  if (await page.locator(".inspector").isVisible()) {
+    await activate(page, page.locator(".inspector-head .icon-button"))
+  }
   const activeRouteRow = page.locator(".route-tray-row.active")
   await expect(activeRouteRow).toBeVisible()
   await expect(activeRouteRow).toContainText(/route reference/i)
@@ -1526,7 +1529,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const secondPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-b"]')
   const thirdPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-c"]')
   await expect(firstPlaceMarker).toHaveAttribute("data-stop-order", "1")
-  await expect(firstPlaceMarker).toHaveAttribute("aria-label", /Day 1 · Stop 1: Example Garden/)
+  await expect(firstPlaceMarker).toHaveAttribute("aria-label", /Day 1 · Stop 01: Example Garden/)
   await expect(firstPlaceMarker).toHaveAttribute("data-stop-day-id", "day:portland-1")
   await expect(thirdPlaceMarker).toHaveAttribute("data-stop-order", "3")
   // Skipping the second stop replans it later; its pin follows the updated itinerary sequence.
@@ -1564,6 +1567,15 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const routeId = await firstRoute.getAttribute("data-leg-id")
   await activate(page, firstRoute)
   await expect(mapFrame).toHaveAttribute("data-selected-leg-id", routeId ?? "")
+  if ((page.viewportSize()?.width ?? 1440) < 600) {
+    await expect(mapFrame).toHaveAttribute("data-selected-route-geometry", "true")
+    await expect(page.locator(".inspector")).toBeVisible()
+    await expect(page.locator(".map-route-tray")).toBeHidden()
+    const inspectorTop = await page.locator(".inspector").evaluate((element) => element.getBoundingClientRect().top)
+    const mapFrameRect = await mapFrame.boundingBox()
+    expect(mapFrameRect).not.toBeNull()
+    expect(inspectorTop - mapFrameRect!.y).toBeGreaterThan(mapFrameRect!.height * 0.25)
+  }
   if (testInfo.project.name === "chromium") {
     const dayTabs = page.locator(".date-strip .date-chip:not(.all-days)")
     await expect(page.locator(".inspector")).toBeVisible()
@@ -1581,6 +1593,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect.poll(() => playbackClock.textContent(), { timeout: 2_000 }).not.toBe(clockAtPlay)
   const playhead = page.locator(".map-plan-playhead")
   await expect(playhead).toHaveCount(1)
+  await expect.poll(() => playhead.boundingBox(), { timeout: 2_000 }).not.toBeNull()
   const firstPlayheadPosition = await playhead.boundingBox()
   expect(firstPlayheadPosition, "the planned cursor must be visible on the map").not.toBeNull()
   const clockAtFirstPosition = await playbackClock.textContent()

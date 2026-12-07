@@ -3347,6 +3347,15 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
   const gtfsToPlace = toPlace ?? trip.places.find((place) => place.id === to?.placeId)
   const activeDay = trip.scenarios.find((scenario) => scenario.id === trip.activeScenarioId)?.days.find((item) => item.id === dayId)
   const routeTiming = activeDay ? connectionTiming(activeDay, leg) : null
+  const modeNames: Record<TransportMode, string> = locale === "ko"
+    ? { walk: "도보", rail: "철도", metro: "지하철", bus: "버스", shuttle: "셔틀", ropeway: "로프웨이", ferry: "페리", flight: "항공", bike: "자전거", drive: "자동차", taxi: "택시", transfer: "환승", unknown: "미확인" }
+    : { walk: "Walk", rail: "Rail", metro: "Metro", bus: "Bus", shuttle: "Shuttle", ropeway: "Ropeway", ferry: "Ferry", flight: "Flight", bike: "Bike", drive: "Drive", taxi: "Taxi", transfer: "Transfer", unknown: "Unknown" }
+  const segmentKinds: Record<SegmentKind, string> = locale === "ko"
+    ? { ride: "승차", walk: "도보", wait: "대기", transfer: "환승", buffer: "여유", unknown: "미확인" }
+    : { ride: "Ride", walk: "Walk", wait: "Wait", transfer: "Transfer", buffer: "Buffer", unknown: "Unknown" }
+  const geometryLabel = (quality: Segment["geometryQuality"]) => locale === "ko"
+    ? ({ verified: "확인됨", reference: "참고 경로", schematic: "도식", unknown: "미확인" } as const)[quality]
+    : quality
   return <div className="inspector-body"><p className="inspector-reason">{fromPlace?.name ?? from?.title ?? t("unknown")} → {toPlace?.name ?? to?.title ?? t("unknown")}</p>
     {leg.segments.map((segment) => {
       const segmentFromId = segment.fromPlaceId ?? (leg.segments.length === 1 ? from?.placeId ?? null : null)
@@ -3354,9 +3363,11 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
       const segmentFromPlace = trip.places.find((place) => place.id === segmentFromId)
       const segmentToPlace = trip.places.find((place) => place.id === segmentToId)
       const segmentLookup = routeLookup?.targetId === segment.id ? routeLookup : null
-      return <section className="segment-detail" key={segment.id}><div className="segment-title"><span>{segment.mode} · {segment.kind}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{segment.geometryQuality}</span></div>
+      return <section className="segment-detail" key={segment.id}><div className="segment-title"><span>{modeNames[segment.mode]} · {segmentKinds[segment.kind]}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{geometryLabel(segment.geometryQuality)}</span></div>
         <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>
-        <p>{segment.note || t("noEvidence")}</p>
+        {segment.note.length > 160
+          ? <details className="segment-note-details"><summary>{locale === "ko" ? "경로 안내 및 근거" : "Route guidance and evidence"}</summary><p>{segment.note}</p></details>
+          : <p>{segment.note || t("noEvidence")}</p>}
         {segment.sourceUrl && <a href={segment.sourceUrl} target="_blank" rel="noopener noreferrer">{segment.sourceName ?? "Route source"} ↗</a>}
         {segment.geometrySourceUrl && <p className="geometry-source"><a href={segment.geometrySourceUrl} target="_blank" rel="noopener noreferrer">{segment.geometrySourceName ?? "Geometry source"} · {segment.geometrySourceModel ?? "route reference"} ↗</a>{geometrySourceMetrics(segment, locale)}</p>}
         {segment.kind !== "wait" && segment.kind !== "buffer" && segment.geometryQuality !== "verified" && ["walk", "drive", "taxi", "bike", "unknown"].includes(segment.mode) && <details className="segment-route-reference" open={segmentLookup?.status === "loading" || segmentLookup?.status === "error"}>

@@ -23,17 +23,12 @@ export type EvidenceStatus =
   | "stale"
   | "conflict"
   | "unknown"
-export type PlaceCoordinateKind = "venue_entrance" | "representative_point" | "facility_proxy"
+export type PlaceCoordinateKind =
+  "venue_entrance" | "representative_point" | "facility_proxy"
 export type Priority = "core" | "strong" | "optional" | "recovery"
 export type ActivityStatus = "planned" | "done" | "skipped"
 export type ActivityKind =
-  | "place"
-  | "meal"
-  | "rest"
-  | "transport"
-  | "logistics"
-  | "event"
-  | "other"
+  "place" | "meal" | "rest" | "transport" | "logistics" | "event" | "other"
 
 export interface Evidence {
   id: string
@@ -86,10 +81,21 @@ export interface Activity {
   delayMinutes: number
   fixed: boolean
   fixedReason: string | null
-  openingWindow: { opens: string | null; closes: string | null; status: EvidenceStatus; validUntil?: string | null } | null
+  openingWindow: {
+    opens: string | null
+    closes: string | null
+    status: EvidenceStatus
+    validUntil?: string | null
+  } | null
   dependencies: string[]
   evidenceIds?: string[]
-  operationalNotes?: { action: string | null; decision: string | null; guideDecision: string | null; onSite: string | null; sourceLabel: string | null }
+  operationalNotes?: {
+    action: string | null
+    decision: string | null
+    guideDecision: string | null
+    onSite: string | null
+    sourceLabel: string | null
+  }
   segments?: Segment[]
   branchKind: "main" | "conditional" | "swap" | "bonus" | "recovery" | "choice"
   reason: string
@@ -114,9 +120,11 @@ export interface Activity {
   legacySource?: unknown
 }
 
-export type SegmentKind = "ride" | "walk" | "wait" | "transfer" | "buffer" | "unknown"
+export type SegmentKind =
+  "ride" | "walk" | "wait" | "transfer" | "buffer" | "unknown"
 export type GeometryQuality = "verified" | "reference" | "schematic" | "unknown"
-export type GeometryReferenceModel = "pedestrian" | "auto" | "bicycle" | "multimodal" | "transit"
+export type GeometryReferenceModel =
+  "pedestrian" | "auto" | "bicycle" | "multimodal" | "transit"
 
 export interface RouteRelationReference {
   id: string
@@ -126,6 +134,17 @@ export interface RouteRelationReference {
   routeType: string
   directionInItinerary: string
   orderedStops: string[]
+  sourceUrl: string
+}
+
+export interface RouteWayReference {
+  id: string
+  version: number
+  timestamp: string
+  name: string
+  routeType: string
+  directionInItinerary: string
+  orderedNodes: string[]
   sourceUrl: string
 }
 
@@ -159,6 +178,7 @@ export interface Segment {
   geometrySourceModel?: GeometryReferenceModel | null
   geometrySourceRevision?: string | null
   routeRelation?: RouteRelationReference | null
+  routeWay?: RouteWayReference | null
   routeGuidanceSourceUrl?: string | null
   routeGuidanceSourceName?: string | null
   routeGuidanceObservedAt?: string | null
@@ -194,15 +214,33 @@ export interface DayPlan {
   label: string
   startTime: string | null
   endTime: string | null
-  protectedWindows: { start: string | null; end: string | null; kind: "nap" | "meal" | "rest"; label: string }[]
-  lastDeparture: { at: string | null; source: EvidenceStatus; label: string } | null
+  protectedWindows: {
+    start: string | null
+    end: string | null
+    kind: "nap" | "meal" | "rest"
+    label: string
+  }[]
+  lastDeparture: {
+    at: string | null
+    source: EvidenceStatus
+    label: string
+  } | null
   activities: Activity[]
   legs: RouteLeg[]
 }
 
 export interface ScenarioEdit {
   id: string
-  action: "skip" | "restore" | "complete" | "move" | "replace" | "delay" | "reorder" | "evidence" | "fix"
+  action:
+    | "skip"
+    | "restore"
+    | "complete"
+    | "move"
+    | "replace"
+    | "delay"
+    | "reorder"
+    | "evidence"
+    | "fix"
   activityId: string
   before: unknown
   after: unknown
@@ -308,8 +346,26 @@ export interface Trip {
   conditionalPlans?: ConditionalPlan[]
   preflightTasks?: PreflightTask[]
   openItems?: OpenItem[]
-  legacySource?: { files: { file: string; sha256: string; payload: unknown; mimeType?: string }[] }
-  sourceBundles?: { id: string; label: string; sha256: string; importedAt: string; files: { file: string; sha256: string; payload: unknown; mimeType?: string }[] }[]
+  legacySource?: {
+    files: {
+      file: string
+      sha256: string
+      payload: unknown
+      mimeType?: string
+    }[]
+  }
+  sourceBundles?: {
+    id: string
+    label: string
+    sha256: string
+    importedAt: string
+    files: {
+      file: string
+      sha256: string
+      payload: unknown
+      mimeType?: string
+    }[]
+  }[]
 }
 
 export interface AppStore {
