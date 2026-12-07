@@ -708,6 +708,14 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
     const updateRouteLabel = () => {
       syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current, localeRef.current, visibleModesRef.current, sourceDaysRef.current)
     }
+    const updateOfflineBaseFeatureCount = () => {
+      if (!offlineMapPack || offlineMapPack.tileType !== "vector") return
+      const frame = mapContainer.closest<HTMLElement>(".map-frame")
+      if (!frame) return
+      const layerIds = baseLayers.map((layer) => layer.id).filter((id) => map.getLayer(id))
+      frame.dataset.offlineBaseFeatureCount = String(map.queryRenderedFeatures({ layers: layerIds }).length)
+    }
+    let offlineBaseFeatureSnapshotRecorded = false
     const updateViewport = () => {
       const center = map.getCenter()
       lastViewRef.current = { center: [center.lng, center.lat], zoom: map.getZoom() }
@@ -734,7 +742,13 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       map.on("click", "route-lines-schematic", handleRouteClick)
     })
     map.on("movestart", () => setMapIdle(false))
-    map.on("idle", () => setMapIdle(true))
+    map.on("idle", () => {
+      if (!offlineBaseFeatureSnapshotRecorded && offlineMapPack?.tileType === "vector") {
+        updateOfflineBaseFeatureCount()
+        offlineBaseFeatureSnapshotRecorded = true
+      }
+      setMapIdle(true)
+    })
     map.on("moveend", () => { updateRouteLabel(); updateViewport() })
     map.on("resize", updateRouteLabel)
     const routeLabelOverlayObserver = new ResizeObserver(() => requestAnimationFrame(updateRouteLabel))

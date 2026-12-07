@@ -7,7 +7,7 @@ import { parseRouteSourcePreview } from "@/domain/route-source-preview"
 import { validateFamilySyncEndpoint, type FamilySyncCredentials } from "@/domain/family-sync"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { buildWalkRouteBatch } from "@/domain/route-batch"
-import { automaticPlaceResolutionCandidate, buildPlaceResolutionJobs, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
+import { automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
 import type { AppStore, ConditionalPlan, DayPlan, Trip } from "@/domain/model"
 import type { OfflineMapPack } from "@/lib/database"
 
@@ -48,7 +48,12 @@ function resolutionBiasesForTrip(trip: Trip): Map<string, [number, number]> {
 type ImportedSourceFile = NonNullable<Trip["legacySource"]>["files"][number] & { bundleLabel?: string }
 type PlaceResolutionSave = { placeId: string; expectedRevision: string; candidate: PlaceResolutionCandidate }
 type PlaceResolutionReview = { key: string; requestId: number; job: PlaceResolutionJob; revisions: Record<string, string>; candidates: PlaceResolutionCandidate[] }
-type PlaceResolutionBatch = { tripId: string; requestId: number; results: PlaceResolutionReview[]; completed: number; total: number; jobsCount: number; automaticallyResolved: number; isRunning: boolean; staleCount: number; message: string }
+type PlaceResolutionBatch = { tripId: string; requestId: number; referenceRevision: string; results: PlaceResolutionReview[]; completed: number; total: number; jobsCount: number; automaticallyResolved: number; noCandidatePlaces: number; isRunning: boolean; staleCount: number; message: string }
+
+function placeReferenceRevision(files: ImportedSourceFile[]): string {
+  return files.filter((file) => file.file.toLowerCase().endsWith(".geojson") || file.mimeType === "application/geo+json")
+    .map((file) => `${file.file}:${file.sha256}`).sort().join("\n")
+}
 
 function readableSourceText(file: ImportedSourceFile): string {
   if (file.mimeType === "application/pdf") return "PDF source document. Open the original PDF to review the pages."
@@ -163,10 +168,20 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   const [familySyncError, setFamilySyncError] = useState("")
   const [familySyncMessage, setFamilySyncMessage] = useState("")
   const unresolvedPlaces = trip.places.filter((place) => !place.coordinate)
+  const placeReferenceFiles = useMemo(() => [
+    ...(trip.legacySource?.files ?? []),
+    ...(trip.sourceBundles ?? []).flatMap((bundle) => bundle.files.map((file) => ({ ...file, bundleLabel: bundle.label }))),
+  ], [trip.legacySource, trip.sourceBundles])
+  const localReferenceCandidateIndex = useMemo(
+    () => buildPlaceResolutionReferenceIndex(placeReferenceFiles, trip.places),
+    [placeReferenceFiles, trip.places],
+  )
+  const referenceRevision = placeReferenceRevision(placeReferenceFiles)
+  const localReferencePlaceCount = unresolvedPlaces.filter((place) => localReferenceCandidateIndex.has(place.id)).length
   const placeRevisionMap = new Map(trip.places.map((place) => [place.id, placeResolutionRevision(place)]))
   const resolutionBiasMap = resolutionBiasesForTrip(trip)
-  const placeRevisionContext = useRef({ tripId: trip.id, revisions: placeRevisionMap, biases: resolutionBiasMap, endpoint: placeResolverEndpoint })
-  placeRevisionContext.current = { tripId: trip.id, revisions: placeRevisionMap, biases: resolutionBiasMap, endpoint: placeResolverEndpoint }
+  const placeRevisionContext = useRef({ tripId: trip.id, revisions: placeRevisionMap, biases: resolutionBiasMap, endpoint: placeResolverEndpoint, referenceRevision })
+  placeRevisionContext.current = { tripId: trip.id, revisions: placeRevisionMap, biases: resolutionBiasMap, endpoint: placeResolverEndpoint, referenceRevision }
   useEffect(() => () => {
     resolutionSequence.current += 1
     resolutionController.current?.abort()
@@ -179,7 +194,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   const tripWalkRoutesNeedReview = tripWalkRoutePlans.reduce((total, plan) => total + plan.blocked.filter((item) => item.reason === "needs_review").length, 0)
   const walkRoutesNeedCoordinates = walkRoutePlan?.blocked.filter((item) => item.reason !== "needs_review").length ?? 0
   const walkRoutesNeedReview = walkRoutePlan?.blocked.filter((item) => item.reason === "needs_review").length ?? 0
-  const currentResolutionBatch = resolutionBatch?.tripId === trip.id ? resolutionBatch : null
+  const currentResolutionBatch = resolutionBatch?.tripId === trip.id && resolutionBatch.referenceRevision === referenceRevision ? resolutionBatch : null
   let localPlaceResolver = false
   try { localPlaceResolver = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(placeResolverEndpoint).hostname) } catch { /* no resolver is configured */ }
   let publicNominatim = false
@@ -225,13 +240,11 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
     }
   }
   const searchAllTripPlaces = async () => {
-    if (!placeResolverEndpoint || !unresolvedPlaces.length) return
+    if (!unresolvedPlaces.length || (!placeResolverEndpoint && !localReferencePlaceCount)) return
     let localProvider = false
     try { localProvider = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(placeResolverEndpoint).hostname) } catch { /* endpoint validation reports the input */ }
-    if (!localProvider && !allowExternalPlaceLookup) {
-      setResolutionBatch({ tripId: trip.id, requestId: resolutionSequence.current, results: [], completed: 0, total: 0, jobsCount: 0, automaticallyResolved: 0, isRunning: false, staleCount: 0, message: locale === "ko" ? "외부 검색 전에 장소 이름과 주소 전송에 동의해 주세요." : "Allow the provider to receive place names and addresses before searching." })
-      return
-    }
+    const externalLookupAllowed = Boolean(placeResolverEndpoint) && (localProvider || allowExternalPlaceLookup)
+    const consentRequired = Boolean(placeResolverEndpoint) && !localProvider && !allowExternalPlaceLookup
     resolutionController.current?.abort()
     const requestId = ++resolutionSequence.current
     const controller = new AbortController()
@@ -240,13 +253,14 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
     const expectedRevisions = new Map(unresolvedPlaces.map((place) => [place.id, placeResolutionRevision(place)]))
     const geographicBiases = resolutionBiasesForTrip(trip)
     const jobs = buildPlaceResolutionJobs(unresolvedPlaces, geographicBiases)
-    const total = jobs.reduce((count, job) => count + job.queries.length, 0)
-    setResolutionBatch({ tripId: requestedTripId, requestId, results: [], completed: 0, total, jobsCount: jobs.length, automaticallyResolved: 0, isRunning: true, staleCount: 0, message: "" })
+    const total = jobs.length + (externalLookupAllowed ? jobs.reduce((count, job) => count + job.queries.length, 0) : 0)
+    setResolutionBatch({ tripId: requestedTripId, requestId, referenceRevision, results: [], completed: 0, total, jobsCount: jobs.length, automaticallyResolved: 0, noCandidatePlaces: 0, isRunning: true, staleCount: 0, message: consentRequired ? locale === "ko" ? "첨부된 로컬 좌표만 확인했습니다. 외부 검색은 장소 이름 전송 동의 후 사용할 수 있습니다." : "Checking attached local points only. External search needs your consent to send place names." : "" })
     const currentRequest = () => {
       const context = placeRevisionContext.current
       return resolutionSequence.current === requestId
         && context.tripId === requestedTripId
         && context.endpoint === placeResolverEndpoint
+        && context.referenceRevision === referenceRevision
     }
     const currentJob = (job: PlaceResolutionJob) => isPlaceResolutionJobCurrent(
       job,
@@ -256,6 +270,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
     )
     let completed = 0
     let staleCount = 0
+    let noCandidatePlaces = 0
     let lastNetworkRequestAt = 0
     const automaticSelections: PlaceResolutionSave[] = []
     const automaticReviews: PlaceResolutionReview[] = []
@@ -263,7 +278,12 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
       if (!currentRequest() || controller.signal.aborted) break
       if (!currentJob(job)) { staleCount += 1; continue }
       const candidatesById = new Map<string, PlaceResolutionCandidate>()
-      for (const query of job.queries) {
+      for (const placeId of job.placeIds) {
+        for (const candidate of localReferenceCandidateIndex.get(placeId) ?? []) candidatesById.set(placeResolutionCandidateIdentity(candidate), candidate)
+      }
+      completed += 1
+      if (currentRequest()) setResolutionBatch((current) => current?.requestId === requestId ? { ...current, completed } : current)
+      for (const query of externalLookupAllowed ? job.queries : []) {
         if (!currentRequest() || controller.signal.aborted || !currentJob(job)) break
         try {
           let candidates = readPlaceResolutionCache(window.localStorage, placeResolverEndpoint, query, locale, job.geographicBias)?.candidates ?? null
@@ -278,7 +298,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
             if (!localProvider) lastNetworkRequestAt = Date.now()
             writePlaceResolutionCache(window.localStorage, placeResolverEndpoint, query, locale, candidates, job.geographicBias)
           }
-          for (const candidate of candidates) candidatesById.set(`${candidate.osmType}:${candidate.osmId}`, candidate)
+          for (const candidate of candidates) candidatesById.set(placeResolutionCandidateIdentity(candidate), candidate)
         } catch (error) {
           if (controller.signal.aborted || !currentRequest()) break
           setResolutionBatch((current) => current?.requestId === requestId
@@ -301,7 +321,12 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
         const rank = { strong: 0, possible: 1, weak: 2 }
         return rank[placeResolutionMatch(job.place, left)] - rank[placeResolutionMatch(job.place, right)]
       }).slice(0, 8)
-      const automaticCandidate = automaticPlaceResolutionCandidate(job, candidates)
+      if (!candidates.length) {
+        noCandidatePlaces += job.placeIds.length
+        setResolutionBatch((current) => current?.requestId === requestId ? { ...current, noCandidatePlaces } : current)
+        continue
+      }
+      const automaticCandidate = automaticPlaceResolutionCandidate(job, candidates) ?? automaticReferencePlaceResolutionCandidate(job, candidates)
       if (automaticCandidate) {
         const eligiblePlaceIds = job.placeIds.filter((placeId) => placeRevisionContext.current.revisions.get(placeId) === revisions[placeId])
         for (const placeId of eligiblePlaceIds) automaticSelections.push({ placeId, expectedRevision: revisions[placeId], candidate: automaticCandidate })
@@ -329,6 +354,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
           ...current,
           results,
           automaticallyResolved: current.automaticallyResolved + savedPlaceIds.size,
+          noCandidatePlaces,
           isRunning: false,
           staleCount: staleCount + failedAutomaticPlaceIds.size,
           message: failedAutomaticPlaceIds.size ? (locale === "ko" ? "일부 자동 후보는 장소 변경 후 결과가 바뀌어 검토 대기열로 이동했습니다." : "Some automatic matches changed during search and were moved to the review queue.") : "",
@@ -347,7 +373,8 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   }
   const chooseResolutionCandidate = (review: PlaceResolutionReview, candidate: PlaceResolutionCandidate) => {
     const context = placeRevisionContext.current
-    if (context.tripId !== trip.id || resolutionBatch?.tripId !== trip.id || review.requestId !== resolutionBatch.requestId || review.requestId !== resolutionSequence.current
+    const batch = currentResolutionBatch
+    if (!batch || context.tripId !== trip.id || batch.referenceRevision !== context.referenceRevision || review.requestId !== batch.requestId || review.requestId !== resolutionSequence.current
       || !isPlaceResolutionJobCurrent(review.job, new Map(Object.entries(review.revisions)), context.revisions, context.biases)) {
       setResolutionBatch((current) => current ? { ...current, message: locale === "ko" ? "장소가 검색 후 바뀌었습니다. 결과를 버렸습니다." : "The place changed after search. Its result was discarded." } : current)
       return
@@ -360,7 +387,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
       return
     }
     const savedIdSet = new Set(savedIds)
-    setResolutionBatch((current) => current?.requestId === resolutionBatch.requestId ? {
+    setResolutionBatch((current) => current?.requestId === batch.requestId ? {
       ...current,
       results: current.results.flatMap((item) => item.key !== review.key ? [item] : item.job.placeIds.filter((id) => !savedIdSet.has(id)).length ? [{ ...item, job: { ...item.job, placeIds: item.job.placeIds.filter((id) => !savedIdSet.has(id)) } }] : []),
       message: locale === "ko" ? `${applied}개 좌표 후보를 미확인 대표점으로 저장했습니다.` : `Saved ${applied} unverified representative point${applied === 1 ? "" : "s"}.`,
@@ -553,7 +580,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
         <div className="route-batch-summary">
           <span className="route-tool-icon" aria-hidden="true"><MapPin size={16} /></span>
           <div><strong>{locale === "ko" ? "여행 전체의 장소 좌표" : "Resolve places across the trip"}</strong>
-            <small>{locale === "ko" ? `${unresolvedPlaces.length}개 좌표 미확인 · 예약과 가족 메모는 검색에서 제외` : `${unresolvedPlaces.length} places without coordinates · bookings and family notes stay out of search`}</small>
+            <small>{locale === "ko" ? `${unresolvedPlaces.length}개 좌표 미확인 · 로컬 출처 점 ${localReferencePlaceCount}개 · 예약과 가족 메모는 검색에서 제외` : `${unresolvedPlaces.length} places without coordinates · ${localReferencePlaceCount} local source matches · bookings and family notes stay out of search`}</small>
           </div>
         </div>
         <div className="tool-actions provider-presets">
@@ -569,7 +596,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
         {publicNominatim && <p className="form-note" role="note">{locale === "ko" ? <>공개 Nominatim은 소규모 1회 검색용 공유 서비스입니다. 한 번에 하나씩, 초당 최대 1회로 요청하고 결과를 캐시합니다. 개인정보나 비밀 정보를 보내지 마세요. 반복·대량 검색에는 로컬 서버를 사용하세요. <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">공식 사용 정책 ↗</a></> : <>Public Nominatim is a shared service for a small, one-time lookup. Requests run serially, at most one per second, and results are cached. Do not send personal or confidential information. Use a local server for recurring or larger batches. <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">Official usage policy ↗</a></>}</p>}
         {placeResolverEndpoint && !localPlaceResolver && <label className="check-field place-lookup-consent"><input type="checkbox" checked={allowExternalPlaceLookup} onChange={(event) => setAllowExternalPlaceLookup(event.currentTarget.checked)} />{locale === "ko" ? "이 외부 geocoder에 장소 이름, 주소, 근처 검색 영역을 보내는 데 동의합니다." : "Allow this external geocoder to receive place names, addresses, and the nearby search area."}</label>}
         <div className="tool-actions">
-          <Button type="button" size="sm" variant="outline" disabled={!placeResolverEndpoint || !unresolvedPlaces.length || (Boolean(placeResolverEndpoint) && !localPlaceResolver && !allowExternalPlaceLookup) || Boolean(currentResolutionBatch?.isRunning)} onClick={() => void searchAllTripPlaces()}>
+          <Button type="button" size="sm" variant="outline" disabled={!unresolvedPlaces.length || (!placeResolverEndpoint && !localReferencePlaceCount) || (Boolean(placeResolverEndpoint) && !localPlaceResolver && !allowExternalPlaceLookup && !localReferencePlaceCount) || Boolean(currentResolutionBatch?.isRunning)} onClick={() => void searchAllTripPlaces()}>
             {currentResolutionBatch?.isRunning ? (locale === "ko" ? `검색 중 ${currentResolutionBatch.completed}/${currentResolutionBatch.total}` : `Searching ${currentResolutionBatch.completed}/${currentResolutionBatch.total}`) : locale === "ko" ? `${unresolvedPlaces.length}개 미해결 장소 찾기` : `Find ${unresolvedPlaces.length} unresolved ${unresolvedPlaces.length === 1 ? "place" : "places"}`}
           </Button>
           {currentResolutionBatch?.isRunning && <Button type="button" size="sm" variant="ghost" onClick={cancelPlaceResolution}>{locale === "ko" ? "취소" : "Cancel"}</Button>}
@@ -577,8 +604,9 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
       </div>
       {currentResolutionBatch && <section className="place-resolution-results" aria-label={locale === "ko" ? "장소 예외 검토 대기열" : "Place match exception review queue"}>
         <div className="source-library-heading"><h4>{locale === "ko" ? "장소 예외 검토" : "Place exceptions"}</h4><span>{currentResolutionBatch.completed} / {currentResolutionBatch.total} {locale === "ko" ? "검색" : "searches"}</span></div>
-        {currentResolutionBatch.automaticallyResolved > 0 && <p className="form-note" role="status">{locale === "ko" ? `${currentResolutionBatch.automaticallyResolved}개 고유 이름·근접도 일치가 미확인 참조점으로 저장되었습니다.` : `Automatically saved ${currentResolutionBatch.automaticallyResolved} nearby name match${currentResolutionBatch.automaticallyResolved === 1 ? "" : "es"} as unverified reference point${currentResolutionBatch.automaticallyResolved === 1 ? "" : "s"}.`}</p>}
+        {currentResolutionBatch.automaticallyResolved > 0 && <p className="form-note" role="status">{locale === "ko" ? `${currentResolutionBatch.automaticallyResolved}개 고유 이름 일치를 미확인 참조점으로 저장했습니다.` : `Saved ${currentResolutionBatch.automaticallyResolved} unique name match${currentResolutionBatch.automaticallyResolved === 1 ? "" : "es"} as unverified reference point${currentResolutionBatch.automaticallyResolved === 1 ? "" : "s"}.`}</p>}
         {currentResolutionBatch.message && <p className="form-note" role="status">{currentResolutionBatch.message}</p>}
+        {currentResolutionBatch.noCandidatePlaces > 0 && <p className="form-note" role="status">{locale === "ko" ? `${currentResolutionBatch.noCandidatePlaces}개 장소에 출처 후보가 없어 좌표를 미확인 상태로 유지했습니다.` : `${currentResolutionBatch.noCandidatePlaces} places had no source match; their coordinates remain unknown.`}</p>}
         {currentResolutionBatch.staleCount > 0 && <p className="form-note" role="status">{locale === "ko" ? `${currentResolutionBatch.staleCount}개 결과는 장소 변경으로 버렸습니다.` : `${currentResolutionBatch.staleCount} results were discarded because a place changed during search.`}</p>}
         {currentResolutionBatch.results.map((review) => {
           const validPlaces = review.job.placeIds.map((placeId) => trip.places.find((place) => place.id === placeId)).filter((place): place is Trip["places"][number] => Boolean(place))
@@ -591,9 +619,12 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
             {!review.candidates.length ? <p className="form-note">{locale === "ko" ? "후보가 없습니다. 좌표는 변경하지 않았습니다." : "No candidates found. Coordinates were left unchanged."}</p> : review.candidates.map((candidate) => {
               const match = placeResolutionMatch(review.job.place, candidate)
               const confidence = match === "strong" ? locale === "ko" ? "이름 일치" : "Name agrees" : match === "possible" ? locale === "ko" ? "부분 일치" : "Partial match" : locale === "ko" ? "불확실" : "Weak match"
-              return <article className="place-resolution-candidate" key={`${candidate.osmType}:${candidate.osmId}`}>
+              const sourceLabel = candidate.sourceKind === "openstreetmap"
+                ? locale === "ko" ? "OpenStreetMap 검색 후보" : "OpenStreetMap search candidate"
+                : locale === "ko" ? `첨부 GeoJSON · ${candidate.sourceName ?? candidate.referenceFile}` : `Attached GeoJSON · ${candidate.sourceName ?? candidate.referenceFile}`
+              return <article className="place-resolution-candidate" key={placeResolutionCandidateIdentity(candidate)}>
                 <div><strong>{candidate.displayName}</strong><small>{[confidence, candidate.category, candidate.type, `${candidate.coordinate[1].toFixed(5)}, ${candidate.coordinate[0].toFixed(5)}`].filter(Boolean).join(" · ")}</small>
-                  <a href={candidate.sourceUrl} target="_blank" rel="noopener noreferrer">{locale === "ko" ? "OpenStreetMap 출처 ↗" : "OpenStreetMap source ↗"}</a></div>
+                  {candidate.sourceUrl ? <a href={candidate.sourceUrl} target="_blank" rel="noopener noreferrer">{sourceLabel} ↗</a> : <small>{sourceLabel} · {candidate.referenceSha256?.slice(0, 12)}</small>}</div>
                 <Button type="button" size="sm" variant="outline" aria-label={`${locale === "ko" ? "미확인 대표점 후보로 선택" : "Use as unverified point candidate"}: ${candidate.displayName}`} onClick={() => chooseResolutionCandidate(review, candidate)}>{review.job.placeIds.length > 1 ? locale === "ko" ? `${review.job.placeIds.length}개 장소에 적용` : `Use for ${review.job.placeIds.length} places` : locale === "ko" ? "후보 선택" : "Use candidate"}</Button>
               </article>
             })}

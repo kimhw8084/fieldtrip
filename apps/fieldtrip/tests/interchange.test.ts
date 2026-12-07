@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from "fflate"
 import { describe, expect, it } from "vitest"
-import { attachSourcePdf, attachV11ReferencePackage, importV11TripZip } from "../src/domain/fieldtrip-interchange"
+import { attachPlaceGeoJsonSource, attachSourcePdf, attachV11ReferencePackage, importV11TripZip } from "../src/domain/fieldtrip-interchange"
 import { appStoreSchema } from "../src/domain/schema"
 
 function packageBytes(overrides: Record<string, unknown> = {}) {
@@ -251,6 +251,33 @@ describe("interchange trip package import", () => {
       "README_V16_71.md", "V16_71_SOURCE_MANIFEST.json", "booking_action71.csv", "route_endpoints69.csv", "route_query_queue71.csv",
     ])
     expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: trip.id, trips: [attached.trip] }).success).toBe(true)
+  })
+
+  it("attaches a bounded GeoJSON place source without modifying itinerary data", () => {
+    const trip = importV11TripZip(packageBytes())
+    const baseline = trip.scenarios[0]
+    const places = trip.places
+    const source = new TextEncoder().encode(JSON.stringify({
+      type: "FeatureCollection",
+      features: [{ type: "Feature", geometry: { type: "Point", coordinates: [139, 36] }, properties: { name: "Station A", source: "https://official.example/station" } }],
+    }))
+    const attached = attachPlaceGeoJsonSource(trip, source, "place-points.geojson", "2030-01-10T12:00:00.000Z")
+    expect(attached).toMatchObject({ addedFiles: 1, skippedFiles: 0, alreadyAttached: false })
+    expect(attached.trip.scenarios[0]).toBe(baseline)
+    expect(attached.trip.places).toBe(places)
+    expect(attached.trip.sourceBundles?.[0]?.files[0]).toMatchObject({ file: "place-points.geojson", payload: { type: "FeatureCollection" } })
+    expect(appStoreSchema.safeParse({ schemaVersion: 1, activeTripId: attached.trip.id, trips: [attached.trip] }).success).toBe(true)
+    expect(attachPlaceGeoJsonSource(attached.trip, source, "place-points.geojson").alreadyAttached).toBe(true)
+    expect(() => attachPlaceGeoJsonSource(trip, new TextEncoder().encode("{}"), "invalid.geojson")).toThrow(/FeatureCollection/)
+  })
+
+  it("keeps point GeoJSON from a reference ZIP even when its filename is not trip-specific", () => {
+    const trip = importV11TripZip(packageBytes())
+    const pointSource = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [139, 36] }, properties: { name: "Reference point" } }] }
+    const reference = zipSync({ "points.geojson": strToU8(JSON.stringify(pointSource)) })
+    const attached = attachV11ReferencePackage(trip, reference, "generic points.zip")
+    expect(attached.addedFiles).toBe(1)
+    expect(attached.trip.sourceBundles?.[0]?.files[0]?.file).toBe("points.geojson")
   })
 
   it("attaches a valid PDF privately without changing the trip plan and deduplicates it", () => {

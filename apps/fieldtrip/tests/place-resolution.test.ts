@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Place } from "../src/domain/model"
-import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, buildPlaceResolutionJobs, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache } from "../src/domain/place-resolution"
+import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache } from "../src/domain/place-resolution"
 
 function place(values: Partial<Place> = {}): Place {
   return {
@@ -140,6 +140,44 @@ describe("optional place coordinate resolution", () => {
     expect(automaticPlaceResolutionCandidate({ ...job, geographicBias: null }, [candidate])).toBeNull()
     expect(automaticPlaceResolutionCandidate(job, [candidate, { ...candidate, osmId: 6 }])).toBeNull()
     expect(automaticPlaceResolutionCandidate(job, [{ ...candidate, coordinate: [141.5, 43.06] }])).toBeNull()
+  })
+
+  it("indexes attached GeoJSON point references without treating map links as coordinate provenance", () => {
+    const geojson = {
+      type: "FeatureCollection",
+      features: [
+        { type: "Feature", id: "one", geometry: { type: "Point", coordinates: [141.35, 43.06] }, properties: { name_ja: "例駅", source: "https://official.example/station", map: "https://www.google.com/maps/search/?api=1" } },
+        { type: "Feature", id: "two", geometry: { type: "Point", coordinates: [141.36, 43.07] }, properties: { name: "Example station", source: "https://official.example/other" } },
+        { type: "Feature", id: "similar", geometry: { type: "Point", coordinates: [141.37, 43.08] }, properties: { name: "Example station west", source: "https://official.example/west" } },
+        { type: "Feature", id: "bad", geometry: { type: "Point", coordinates: [null, 43.07] }, properties: { name: "Example station" } },
+      ],
+    }
+    const index = buildPlaceResolutionReferenceIndex([{ file: "points.geojson", sha256: "a".repeat(64), payload: geojson }], [place()])
+    const candidates = index.get("place-a") ?? []
+    expect(candidates).toHaveLength(2)
+    expect(candidates.map(placeResolutionCandidateIdentity)).toEqual([
+      `reference:${"a".repeat(64)}:points.geojson:one`,
+      `reference:${"a".repeat(64)}:points.geojson:two`,
+    ])
+    expect(candidates.every((candidate) => candidate.sourceKind === "local_reference" && candidate.sourceUrl?.startsWith("https://official.example/"))).toBe(true)
+    expect(candidates.some((candidate) => candidate.sourceUrl?.includes("google.com"))).toBe(false)
+    const job = buildPlaceResolutionJobs([place()])[0]
+    expect(automaticReferencePlaceResolutionCandidate(job, candidates)).toBeNull()
+    expect(automaticReferencePlaceResolutionCandidate(job, candidates.slice(0, 1))).toEqual(candidates[0])
+    const saved = applyPlaceCoordinateCandidate(place(), candidates[0], "2026-12-06T12:00:00.000Z")
+    expect(saved).toMatchObject({ coordinate: [141.35, 43.06], coordinateKind: "representative_point" })
+    expect(saved.evidence[0]).toMatchObject({ status: "unverified", sourceUrl: "https://official.example/station" })
+    expect(saved.evidence[0].note).toContain(`SHA-256 ${"a".repeat(64)}`)
+  })
+
+  it("keeps local source candidates reviewable when they lack a source URL or share a place group", () => {
+    const geojson = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [141.35, 43.06] }, properties: { name: "Example station" } }] }
+    const candidate = buildPlaceResolutionReferenceIndex([{ file: "points.geojson", sha256: "b".repeat(64), payload: geojson }], [place()]).get("place-a")?.[0]
+    expect(candidate).toBeDefined()
+    if (!candidate) return
+    const job = buildPlaceResolutionJobs([place()])[0]
+    expect(automaticReferencePlaceResolutionCandidate(job, [candidate])).toBeNull()
+    expect(automaticReferencePlaceResolutionCandidate({ ...job, placeIds: ["place-a", "place-b"] }, [{ ...candidate, sourceUrl: "https://official.example/place" }])).toBeNull()
   })
 
   it("uses geographic context to discard exact-name duplicates outside the itinerary area", () => {

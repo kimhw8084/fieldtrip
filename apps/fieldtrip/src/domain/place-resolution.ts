@@ -4,13 +4,19 @@ import { sha256 } from "@noble/hashes/sha2.js"
 export type PlaceCoordinate = [longitude: number, latitude: number]
 
 export interface PlaceResolutionCandidate {
-  osmType: "node" | "way" | "relation"
-  osmId: number
+  sourceKind: "openstreetmap" | "local_reference"
+  osmType?: "node" | "way" | "relation"
+  osmId?: number
   coordinate: PlaceCoordinate
   displayName: string
   category: string | null
   type: string | null
-  sourceUrl: string
+  sourceUrl: string | null
+  sourceName?: string | null
+  matchedNames?: string[]
+  referenceFile?: string
+  referenceSha256?: string
+  referenceFeatureId?: string
 }
 
 export type PlaceResolutionMatch = "strong" | "possible" | "weak"
@@ -86,6 +92,7 @@ export function parsePlaceResolutionCandidates(value: unknown): PlaceResolutionC
     const coordinate: PlaceCoordinate = [longitude, latitude]
     if (!validCoordinate(coordinate)) continue
     candidates.push({
+      sourceKind: "openstreetmap",
       osmType: entry.osm_type,
       osmId,
       coordinate,
@@ -125,6 +132,109 @@ export async function findPlaceResolutionCandidatesForQuery(
   try { body = await response.json() }
   catch { throw new Error("Place resolver returned unreadable results.") }
   return parsePlaceResolutionCandidates(body)
+}
+
+export function placeResolutionCandidateIdentity(candidate: PlaceResolutionCandidate): string {
+  if (candidate.sourceKind === "local_reference") {
+    return `reference:${candidate.referenceSha256 ?? ""}:${candidate.referenceFile ?? ""}:${candidate.referenceFeatureId ?? ""}`
+  }
+  return `osm:${candidate.osmType ?? ""}:${candidate.osmId ?? ""}`
+}
+
+type PlaceResolutionReferenceFile = {
+  file: string
+  sha256: string
+  payload: unknown
+  mimeType?: string
+}
+
+function featureNames(properties: Record<string, unknown>): string[] {
+  const aliases = new Set<string>()
+  const aliasField = /^(?:name(?:_[a-z]{2,3}(?:-[a-z0-9]+)?)?|local_name|localized_name|title|label|aliases?|alt_name|official_name|alternative_names?|search_aliases|map_query|address)$/i
+  for (const [key, raw] of Object.entries(properties)) {
+    if (!aliasField.test(key)) continue
+    for (const value of Array.isArray(raw) ? raw : [raw]) {
+      if (typeof value === "string" && value.trim() && value.trim().length <= 500) aliases.add(value.trim())
+    }
+  }
+  return [...aliases]
+}
+
+function safeReferenceUrl(properties: Record<string, unknown>): string | null {
+  const sourceField = /^(?:coordinate_source_url|source_url|source_urls|coordinate_source|source|source_reference)$/i
+  for (const [key, raw] of Object.entries(properties)) {
+    if (!sourceField.test(key)) continue
+    for (const value of Array.isArray(raw) ? raw : [raw]) {
+      if (typeof value !== "string") continue
+      try {
+        const source = new URL(value.trim())
+        if (source.protocol === "https:" && !source.username && !source.password) return source.href.slice(0, 2048)
+      } catch { /* File provenance remains available when a source URL is absent. */ }
+    }
+  }
+  return null
+}
+
+function geoJsonPointFeatures(payload: unknown): Record<string, unknown>[] {
+  const collection = record(payload)
+  if (!collection || (collection.type !== "FeatureCollection" && !Array.isArray(collection.features))) return []
+  if (!Array.isArray(collection.features) || collection.features.length > 20_000) return []
+  return collection.features.flatMap((value) => {
+    const feature = record(value)
+    if (!feature || feature.type !== "Feature") return []
+    const geometry = record(feature.geometry)
+    if (!geometry || geometry.type !== "Point" || !Array.isArray(geometry.coordinates) || geometry.coordinates.length < 2) return []
+    const longitude = geometry.coordinates[0]
+    const latitude = geometry.coordinates[1]
+    if (typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
+      || typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) return []
+    return [{ ...feature, properties: record(feature.properties), coordinate: [longitude, latitude] }]
+  })
+}
+
+/** Indexes named point features from user-attached geographic source files. */
+export function buildPlaceResolutionReferenceIndex(
+  files: PlaceResolutionReferenceFile[],
+  places: Place[],
+): Map<string, PlaceResolutionCandidate[]> {
+  const result = new Map<string, Map<string, PlaceResolutionCandidate>>()
+  const eligiblePlaces = places.filter((place) => !place.coordinate)
+  for (const file of files) {
+    if (!file.file.toLowerCase().endsWith(".geojson") && file.mimeType !== "application/geo+json") continue
+    if (!/^[a-f\d]{64}$/i.test(file.sha256)) continue
+    const features = geoJsonPointFeatures(file.payload)
+    for (const [featureIndex, feature] of features.entries()) {
+      const properties = record(feature.properties) ?? {}
+      const names = featureNames(properties)
+      if (!names.length) continue
+      const featureId = String(feature.id ?? properties.id ?? featureIndex + 1).slice(0, 240)
+      const candidate: PlaceResolutionCandidate = {
+        sourceKind: "local_reference",
+        coordinate: feature.coordinate as PlaceCoordinate,
+        displayName: names[0],
+        category: typeof properties.category === "string" ? properties.category.slice(0, 120) : typeof properties.kind === "string" ? properties.kind.slice(0, 120) : null,
+        type: typeof properties.type === "string" ? properties.type.slice(0, 120) : null,
+        sourceUrl: safeReferenceUrl(properties),
+        sourceName: file.file,
+        matchedNames: names,
+        referenceFile: file.file,
+        referenceSha256: file.sha256.toLowerCase(),
+        referenceFeatureId: featureId,
+      }
+      for (const place of eligiblePlaces) {
+        const match = placeResolutionMatch({
+          name: place.name,
+          localName: place.localName,
+          aliases: placeSearchAliases(place),
+        }, candidate)
+        if (match !== "strong") continue
+        const candidates = result.get(place.id) ?? new Map<string, PlaceResolutionCandidate>()
+        candidates.set(placeResolutionCandidateIdentity(candidate), candidate)
+        result.set(place.id, candidates)
+      }
+    }
+  }
+  return new Map([...result].map(([placeId, candidates]) => [placeId, [...candidates.values()]]))
 }
 
 function normalizeAlias(value: string): string {
@@ -215,9 +325,10 @@ export function buildPlaceResolutionJobs(
 
 export function placeResolutionMatch(place: Pick<Place, "name" | "localName"> & { aliases?: string[] }, candidate: PlaceResolutionCandidate): PlaceResolutionMatch {
   const aliases = [...new Set([place.name, place.localName, ...("aliases" in place && Array.isArray(place.aliases) ? place.aliases : [])].filter((value): value is string => Boolean(value?.trim())).map(normalizeAlias).filter(Boolean))]
+  const candidateNames = [candidate.displayName, ...(candidate.matchedNames ?? [])].map(normalizeAlias).filter(Boolean)
   const primaryName = normalizeAlias(candidate.displayName.split(",", 1)[0])
-  if (aliases.some((alias) => alias === primaryName)) return "strong"
-  const display = normalizeAlias(candidate.displayName)
+  if (aliases.some((alias) => alias === primaryName || candidateNames.includes(alias))) return "strong"
+  const display = candidateNames.join(" ")
   if (aliases.some((alias) => alias.length >= 4 && display.includes(alias))) return "possible"
   const words = aliases.flatMap((alias) => alias.match(/[\p{L}\p{N}]{3,}/gu) ?? [])
   const uniqueWords = [...new Set(words)]
@@ -249,6 +360,37 @@ export function automaticPlaceResolutionCandidate(
   return nearbyExactMatches.length === 1 ? nearbyExactMatches[0] : null
 }
 
+export function automaticReferencePlaceResolutionCandidate(
+  job: PlaceResolutionJob,
+  candidates: PlaceResolutionCandidate[],
+): PlaceResolutionCandidate | null {
+  if (job.placeIds.length !== 1) return null
+  const strongMatches = candidates.filter((candidate) => placeResolutionMatch(job.place, candidate) === "strong")
+  if (strongMatches.length !== 1) return null
+  const [candidate] = strongMatches
+  return candidate.sourceKind === "local_reference" && Boolean(candidate.sourceUrl) ? candidate : null
+}
+
+export function isValidPlaceResolutionCandidate(candidate: PlaceResolutionCandidate): boolean {
+  if (!validCoordinate(candidate.coordinate) || (candidate.sourceUrl !== null && safeHttpsUrl(candidate.sourceUrl) !== candidate.sourceUrl)) return false
+  if (candidate.sourceKind === "openstreetmap") {
+    return (candidate.osmType === "node" || candidate.osmType === "way" || candidate.osmType === "relation")
+      && Number.isSafeInteger(candidate.osmId) && (candidate.osmId ?? 0) > 0
+      && candidate.sourceUrl === `https://www.openstreetmap.org/${candidate.osmType}/${candidate.osmId}`
+  }
+  return candidate.sourceKind === "local_reference"
+    && Boolean(candidate.referenceFile?.trim())
+    && /^[a-f\d]{64}$/i.test(candidate.referenceSha256 ?? "")
+    && Boolean(candidate.referenceFeatureId?.trim())
+}
+
+function safeHttpsUrl(value: string): string | null {
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null
+  } catch { return null }
+}
+
 export function placeResolutionCacheKey(endpoint: string, query: string, language: string, geographicBias: PlaceCoordinate | null = null): string {
   const context = geographicBias?.map((value) => value.toFixed(4)).join(",") ?? ""
   const digest = Array.from(sha256(new TextEncoder().encode(`${endpoint}\u0000${query}\u0000${language}\u0000${context}`)), (byte) => byte.toString(16).padStart(2, "0")).join("")
@@ -267,7 +409,9 @@ export function readPlaceResolutionCache(storage: Pick<Storage, "getItem">, endp
       if (!entry || !(entry.osmType === "node" || entry.osmType === "way" || entry.osmType === "relation") || typeof entry.osmId !== "number" || !Number.isSafeInteger(entry.osmId) || !Array.isArray(entry.coordinate) || typeof entry.displayName !== "string" || typeof entry.sourceUrl !== "string") throw new Error()
       const coordinate = entry.coordinate as unknown[]
       if (coordinate.length !== 2 || typeof coordinate[0] !== "number" || typeof coordinate[1] !== "number" || !validCoordinate([coordinate[0], coordinate[1]])) throw new Error()
-      return { osmType: entry.osmType as PlaceResolutionCandidate["osmType"], osmId: entry.osmId, coordinate: [coordinate[0], coordinate[1]] as PlaceCoordinate, displayName: entry.displayName, category: typeof entry.category === "string" ? entry.category : null, type: typeof entry.type === "string" ? entry.type : null, sourceUrl: entry.sourceUrl }
+      const parsedCandidate: PlaceResolutionCandidate = { sourceKind: "openstreetmap", osmType: entry.osmType as PlaceResolutionCandidate["osmType"], osmId: entry.osmId, coordinate: [coordinate[0], coordinate[1]] as PlaceCoordinate, displayName: entry.displayName, category: typeof entry.category === "string" ? entry.category : null, type: typeof entry.type === "string" ? entry.type : null, sourceUrl: entry.sourceUrl }
+      if (!isValidPlaceResolutionCandidate(parsedCandidate)) throw new Error()
+      return parsedCandidate
     })
     return { fetchedAt: item.fetchedAt, candidates }
   } catch { return null }
@@ -279,9 +423,10 @@ export function writePlaceResolutionCache(storage: Pick<Storage, "setItem">, end
 
 export function applyPlaceCoordinateCandidate(place: Place, candidate: PlaceResolutionCandidate, observedAt = new Date().toISOString()): Place {
   if (place.coordinate) throw new Error("This place already has coordinates. Existing coordinates are protected.")
-  if (!validCoordinate(candidate.coordinate)) throw new Error("The selected place candidate has invalid coordinates.")
-  if (candidate.sourceUrl !== `https://www.openstreetmap.org/${candidate.osmType}/${candidate.osmId}`) throw new Error("The selected place candidate has invalid source identity.")
-  const evidenceId = `coordinate:osm:${candidate.osmType}:${candidate.osmId}`
+  if (!isValidPlaceResolutionCandidate(candidate)) throw new Error("The selected place candidate has invalid source identity or coordinates.")
+  const evidenceId = candidate.sourceKind === "openstreetmap"
+    ? `coordinate:osm:${candidate.osmType}:${candidate.osmId}`
+    : `coordinate:reference:${candidate.referenceSha256}:${candidate.referenceFeatureId}`
   const alreadyRecorded = place.evidence.some((item) => item.id === evidenceId)
   if (alreadyRecorded) throw new Error("This source coordinate is already recorded for the place.")
   return {
@@ -292,11 +437,11 @@ export function applyPlaceCoordinateCandidate(place: Place, candidate: PlaceReso
       id: evidenceId,
       field: "coordinate",
       sourceUrl: candidate.sourceUrl,
-      sourceName: "OpenStreetMap place resolution candidate",
+      sourceName: candidate.sourceKind === "openstreetmap" ? "OpenStreetMap place resolution candidate" : `Attached GeoJSON reference · ${candidate.sourceName ?? candidate.referenceFile}`,
       observedAt,
       validUntil: null,
       status: "unverified",
-      note: `Selected place match: ${candidate.displayName}. Representative point only; this does not confirm a venue entrance, stroller route, or current access.`,
+      note: `Selected place match: ${candidate.displayName}. ${candidate.sourceKind === "local_reference" ? `Imported from ${candidate.referenceFile} (SHA-256 ${candidate.referenceSha256}). ` : ""}Representative point only; this does not confirm a venue entrance, route, schedule, or current access.`,
     }],
   }
 }

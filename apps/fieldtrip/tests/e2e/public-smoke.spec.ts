@@ -769,7 +769,7 @@ test("selected place resolution automatically refreshes only the affected walkin
   await page.screenshot({ path: testInfo.outputPath("place-resolution-and-route-batch.png"), fullPage: true })
 
   await activate(page, page.getByRole("button", { name: "Find 1 unresolved place" }))
-  await expect(page.getByText("Automatically saved 1 nearby name match as unverified reference point.")).toBeVisible()
+  await expect(page.getByText("Saved 1 unique name match as unverified reference point.")).toBeVisible()
   await expect(page.getByText("No ambiguous place matches remain.")).toBeVisible()
   await expect(page.locator(".toast-message")).toContainText("Walking references · 4 saved")
 
@@ -925,6 +925,90 @@ test.describe("lazy panel recovery", () => {
     await expect(page.getByRole("button", { name: "Reload Fieldtrip" })).toBeVisible()
     await expect(page.locator(".app-shell")).toBeVisible()
   })
+})
+
+test("attached GeoJSON point sources resolve exact places without an external provider", async ({ page }, testInfo) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const place = (trip.places as Array<Record<string, unknown>>).find((item) => item.id === "pdx-c")!
+    place.coordinate = null
+    place.coordinateKind = null
+    await new Promise<void>((resolveWrite, rejectDb) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectDb(transaction.error)
+      transaction.onabort = () => rejectDb(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await activate(page, page.getByRole("button", { name: "Add source file" }))
+  await page.locator('input[aria-label="Add a source file"]').setInputFiles({
+    name: "point-references.geojson",
+    mimeType: "application/geo+json",
+    buffer: Buffer.from(JSON.stringify({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature", id: "museum-point",
+        geometry: { type: "Point", coordinates: [-122.667, 45.515] },
+        properties: { name: "Example Children's Museum", source: "https://official.example/museum", map: "https://www.google.com/maps/search/?api=1" },
+      }],
+    })),
+  })
+  await expect(page.locator(".toast-message")).toContainText("Attached 1 source files")
+  await activate(page, page.getByRole("button", { name: "Find 1 unresolved place" }))
+  await expect(page.getByText("Saved 1 unique name match as unverified reference point.")).toBeVisible()
+  await expect(page.getByText("No ambiguous place matches remain.")).toBeVisible()
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const place = (trip.places as Array<Record<string, unknown>>).find((item) => item.id === "pdx-c")!
+    const evidence = (place.evidence as Array<Record<string, unknown>>).find((item) => item.field === "coordinate")!
+    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    return {
+      coordinate: place.coordinate,
+      coordinateKind: place.coordinateKind,
+      evidenceStatus: evidence.status,
+      evidenceSource: evidence.sourceUrl,
+      evidenceNotesLocalHash: String(evidence.note).includes("point-references.geojson") && String(evidence.note).includes("SHA-256"),
+      sourceBundleCount: (trip.sourceBundles as unknown[]).length,
+      baselineImmutable: baseline.immutable,
+    }
+  })
+  expect(saved).toEqual({
+    coordinate: [-122.667, 45.515],
+    coordinateKind: "representative_point",
+    evidenceStatus: "unverified",
+    evidenceSource: "https://official.example/museum",
+    evidenceNotesLocalHash: true,
+    sourceBundleCount: 1,
+    baselineImmutable: true,
+  })
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("local-geojson-place-resolution.png"), fullPage: true })
 })
 
 test("service-worker upgrade removes the previous shell cache before claiming the new shell", async ({ page }) => {

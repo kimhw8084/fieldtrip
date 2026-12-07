@@ -6,6 +6,7 @@ type Row = Record<string, unknown>
 export const MAX_TRIP_PACKAGE_BYTES = 100_000_000
 export const MAX_REFERENCE_PACKAGE_BYTES = 300_000_000
 export const MAX_SOURCE_PDF_BYTES = 25_000_000
+export const MAX_PLACE_GEOJSON_BYTES = 5_000_000
 const MAX_EXPANDED_BYTES = 20_000_000
 const MAX_ENTRY_BYTES = 5_000_000
 const MAX_ENTRIES = 100
@@ -157,7 +158,7 @@ function archiveFiles(data: Uint8Array, maxBytes = MAX_TRIP_PACKAGE_BYTES, archi
   let count = 0
   const seen = new Set<string>()
   const filter = (info: UnzipFileInfo) => {
-    if (!supportedSourceFiles.has(info.name)) return false
+    if (!supportedSourceFiles.has(info.name) && !info.name.toLowerCase().endsWith(".geojson")) return false
     if (info.name === "FIELD_BOOK.html" && info.originalSize > 1_000_000) return false
     if (seen.has(info.name)) throw new Error("Trip package contains duplicate file names.")
     seen.add(info.name)
@@ -560,6 +561,47 @@ export function attachSourcePdf(trip: Trip, data: Uint8Array, fileName: string, 
     importedAt,
     files: [sourceFile],
   }
+  return { trip: { ...trip, sourceBundles: [...bundles, bundle] }, addedFiles: 1, skippedFiles: 0, alreadyAttached: false }
+}
+
+/** Attaches a bounded, non-executable GeoJSON point source for local place review. */
+export function attachPlaceGeoJsonSource(trip: Trip, data: Uint8Array, fileName: string, importedAt = new Date().toISOString()) {
+  if (data.byteLength > MAX_PLACE_GEOJSON_BYTES) throw new Error("GeoJSON place source exceeds the 5 MB attachment limit.")
+  const safeName = fileName.replace(/[\\/]+/g, "-").trim().slice(0, 240) || "Place references.geojson"
+  if (!safeName.toLowerCase().endsWith(".geojson")) throw new Error("Choose a GeoJSON place reference file.")
+  let payload: unknown
+  try { payload = JSON.parse(strFromU8(data)) as unknown }
+  catch { throw new Error("GeoJSON place source is not valid JSON.") }
+  const source = row(payload)
+  if (source.type !== "FeatureCollection" || !Array.isArray(source.features) || source.features.length > 20_000) {
+    throw new Error("GeoJSON place source must be a FeatureCollection with at most 20,000 features.")
+  }
+  const hasValidPoint = source.features.some((value) => {
+    const feature = row(value)
+    const geometry = row(feature.geometry)
+    const coordinates = Array.isArray(geometry.coordinates) ? geometry.coordinates : []
+    const [longitude, latitude] = coordinates
+    return feature.type === "Feature" && geometry.type === "Point"
+      && typeof longitude === "number" && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180
+      && typeof latitude === "number" && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
+  })
+  if (!hasValidPoint) throw new Error("GeoJSON place source contains no valid point features.")
+  const [sourceFile] = sourceFileRecords({ [safeName]: data })
+  if (!sourceFile) throw new Error("GeoJSON place source could not be read.")
+  const bundles = trip.sourceBundles ?? []
+  if (bundles.length >= 5) throw new Error("This trip already has five attached reference packages. Remove one in a backup before adding another.")
+  const packageHash = hash(new TextEncoder().encode(`${sourceFile.file}\u0000${sourceFile.sha256}`))
+  if (bundles.some((bundle) => bundle.sha256 === packageHash)) return { trip, addedFiles: 0, skippedFiles: 0, alreadyAttached: true }
+  const existingFiles = [...(trip.legacySource?.files ?? []), ...bundles.flatMap((bundle) => bundle.files)]
+  const existingHashes = new Set(existingFiles.map((file) => file.sha256))
+  if (existingHashes.has(sourceFile.sha256)) return { trip, addedFiles: 0, skippedFiles: 1, alreadyAttached: true }
+  if (existingFiles.length >= 100) throw new Error("This trip's searchable source library is full. Export a backup before attaching another source.")
+  const usedLabels = new Set(bundles.map((bundle) => bundle.label))
+  const baseLabel = safeName
+  let label = baseLabel
+  let suffix = 2
+  while (usedLabels.has(label)) { label = `${baseLabel.slice(0, 230)} (${suffix}).geojson`; suffix += 1 }
+  const bundle = { id: `source-bundle:${packageHash.slice(0, 24)}`, label, sha256: packageHash, importedAt, files: [sourceFile] }
   return { trip: { ...trip, sourceBundles: [...bundles, bundle] }, addedFiles: 1, skippedFiles: 0, alreadyAttached: false }
 }
 

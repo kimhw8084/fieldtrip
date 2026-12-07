@@ -11,7 +11,7 @@ import { useTheme } from "@/components/theme-provider"
 import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities, nextTravelCheck } from "@/domain/schedule"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { scheduleIssueMessage, scheduleIssueSeverityLabel } from "@/domain/issue-copy"
-import { attachHokkaidoReferencePackage, attachSourcePdf, importHokkaidoTripZip, MAX_REFERENCE_PACKAGE_BYTES, MAX_SOURCE_PDF_BYTES, MAX_TRIP_PACKAGE_BYTES } from "@/domain/fieldtrip-interchange"
+import { attachHokkaidoReferencePackage, attachPlaceGeoJsonSource, attachSourcePdf, importHokkaidoTripZip, MAX_PLACE_GEOJSON_BYTES, MAX_REFERENCE_PACKAGE_BYTES, MAX_SOURCE_PDF_BYTES, MAX_TRIP_PACKAGE_BYTES } from "@/domain/fieldtrip-interchange"
 import { findGtfsRouteCandidates, parseGtfsScheduleZip, type GtfsFeed, type GtfsRouteCandidate, type GtfsFeedSummary } from "@/domain/gtfs"
 import { importMarkdownItinerary, inspectMarkdownItinerary, type MarkdownItineraryPreview } from "@/domain/markdown-import"
 import { preparePrivatePhoto } from "@/domain/private-photo"
@@ -25,7 +25,7 @@ import { loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, loadUndoHistory,
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestRouteReference, routeProviderUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
-import { placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
+import { isValidPlaceResolutionCandidate, placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
 import { activitySegmentRouteRevision, buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, routeLegPlaceEndpoints, routeLegRevision } from "@/domain/route-batch"
 import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
 import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailDayRouteCandidate, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
@@ -1041,15 +1041,17 @@ export default function App() {
       seenPlaceIds.add(selection.placeId)
       const place = nextTrip.places.find((item) => item.id === selection.placeId)
       const { candidate } = selection
+      const sourceFiles = [...(nextTrip.legacySource?.files ?? []), ...(nextTrip.sourceBundles ?? []).flatMap((bundle) => bundle.files)]
+      const attachedReference = candidate.sourceKind === "openstreetmap"
+        || sourceFiles.some((file) => file.file === candidate.referenceFile && file.sha256.toLowerCase() === candidate.referenceSha256?.toLowerCase())
       if (!place || place.coordinate || placeResolutionRevision(place) !== selection.expectedRevision
-        || candidate.sourceUrl !== `https://www.openstreetmap.org/${candidate.osmType}/${candidate.osmId}`
-        || !Number.isSafeInteger(candidate.osmId) || candidate.osmId < 1
+        || !attachedReference || !isValidPlaceResolutionCandidate(candidate)
         || !Number.isFinite(candidate.coordinate[0]) || candidate.coordinate[0] < -180 || candidate.coordinate[0] > 180
         || !Number.isFinite(candidate.coordinate[1]) || candidate.coordinate[1] < -90 || candidate.coordinate[1] > 90) continue
       const evidence: Evidence = {
-        id: `coordinate:${id()}`, field: "coordinate", sourceUrl: candidate.sourceUrl, sourceName: "www.openstreetmap.org",
+        id: `coordinate:${id()}`, field: "coordinate", sourceUrl: candidate.sourceUrl, sourceName: candidate.sourceKind === "openstreetmap" ? "OpenStreetMap place resolution candidate" : `Attached GeoJSON reference · ${candidate.sourceName ?? candidate.referenceFile}`,
         observedAt, validUntil: null, status: "unverified",
-        note: `Selected place match: ${candidate.displayName}. Unverified representative point; confirm the exact venue entrance, winter path and family access before relying on it.`,
+        note: `Selected place match: ${candidate.displayName}. ${candidate.sourceKind === "local_reference" ? `Imported from ${candidate.referenceFile} (SHA-256 ${candidate.referenceSha256}). ` : ""}Unverified representative point; this does not confirm a venue entrance, route, schedule, winter path or family access.`,
       }
       place.coordinate = [...candidate.coordinate]
       place.coordinateKind = "representative_point"
@@ -2052,14 +2054,17 @@ export default function App() {
     if (!file || !store || !activeTrip) return
     const isPdf = file.name.toLowerCase().endsWith(".pdf")
     const isZip = file.name.toLowerCase().endsWith(".zip")
-    if (!isPdf && !isZip) { announce(activeTrip.locale === "ko" ? "PDF 또는 지원되는 여행 자료 ZIP을 선택해 주세요." : "Choose a PDF or supported trip research ZIP."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
-    const maxBytes = isPdf ? MAX_SOURCE_PDF_BYTES : MAX_REFERENCE_PACKAGE_BYTES
-    if (file.size > maxBytes) { announce(isPdf ? activeTrip.locale === "ko" ? "PDF 원본 자료는 25MB를 초과할 수 없습니다." : "PDF source exceeds the 25 MB attachment limit." : activeTrip.locale === "ko" ? "참고 자료 ZIP은 300MB를 초과할 수 없습니다." : "Reference ZIP exceeds the 300 MB source attachment limit."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
+    const isGeoJson = file.name.toLowerCase().endsWith(".geojson")
+    if (!isPdf && !isZip && !isGeoJson) { announce(activeTrip.locale === "ko" ? "PDF, GeoJSON 장소 원본 또는 지원되는 여행 자료 ZIP을 선택해 주세요." : "Choose a PDF, GeoJSON place source, or supported trip research ZIP."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
+    const maxBytes = isPdf ? MAX_SOURCE_PDF_BYTES : isGeoJson ? MAX_PLACE_GEOJSON_BYTES : MAX_REFERENCE_PACKAGE_BYTES
+    if (file.size > maxBytes) { announce(isPdf ? activeTrip.locale === "ko" ? "PDF 원본 자료는 25MB를 초과할 수 없습니다." : "PDF source exceeds the 25 MB attachment limit." : isGeoJson ? activeTrip.locale === "ko" ? "GeoJSON 장소 원본은 5MB를 초과할 수 없습니다." : "GeoJSON place source exceeds the 5 MB attachment limit." : activeTrip.locale === "ko" ? "참고 자료 ZIP은 300MB를 초과할 수 없습니다." : "Reference ZIP exceeds the 300 MB source attachment limit."); if (sourceFileRef.current) sourceFileRef.current.value = ""; return }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
       const attached = isPdf
         ? attachSourcePdf(activeTrip, bytes, file.name)
-        : attachHokkaidoReferencePackage(activeTrip, bytes, file.name)
+        : isGeoJson
+          ? attachPlaceGeoJsonSource(activeTrip, bytes, file.name)
+          : attachHokkaidoReferencePackage(activeTrip, bytes, file.name)
       if (attached.alreadyAttached) {
         announce(activeTrip.locale === "ko"
           ? attached.skippedFiles ? "이 원본 자료는 이미 여행 자료실에 있습니다." : "이 참고 자료 파일은 이미 첨부되었습니다."
@@ -2508,7 +2513,7 @@ export default function App() {
     </div>
 
     <input ref={importRef} className="visually-hidden" type="file" aria-label={t("import")} accept="application/json,.json,application/zip,.zip,text/markdown,.md,.markdown,.fieldtrip.enc.json,.ftbackup" onChange={(event) => void importBackup(event.currentTarget.files?.[0])} />
-    <input ref={sourceFileRef} className="visually-hidden" type="file" aria-label={activeTrip.locale === "ko" ? "원본 자료 추가" : "Add a source file"} accept="application/pdf,.pdf,application/zip,.zip" onChange={(event) => void attachSourceFile(event.currentTarget.files?.[0])} />
+    <input ref={sourceFileRef} className="visually-hidden" type="file" aria-label={activeTrip.locale === "ko" ? "원본 자료 추가" : "Add a source file"} accept="application/geo+json,.geojson,application/pdf,.pdf,application/zip,.zip" onChange={(event) => void attachSourceFile(event.currentTarget.files?.[0])} />
     {modal && <ModalShell title={modal === "trip" ? t("newTrip") : modal === "activity" ? t("addActivity") : modal === "replace" ? (activeTrip.locale === "ko" ? "활동 대체" : "Replace activity") : modal === "cost" ? t("addCost") : modal === "booking" ? t("addBooking") : modal === "scenario" ? t("createScenario") : modal === "alternative" ? (activeTrip.locale === "ko" ? "대안 시나리오 만들기" : "Explore alternative") : modal === "markdown" ? (activeTrip.locale === "ko" ? "일정 초안 검토" : "Review itinerary draft") : modal === "encrypted-backup" ? (activeTrip.locale === "ko" ? "암호화 백업 열기" : "Open encrypted backup") : t("confirmSkip")} onClose={() => { setModal(null); setPendingSkip(null); setPendingReplace(null); setPendingAlternative(null); setPendingMarkdownImport(null); setPendingEncryptedBackup(null); setModalError("") }}>
       {modal === "encrypted-backup" && <form className="modal-form" onSubmit={(event) => void handleEncryptedBackupImport(event)} data-testid="encrypted-backup-import-form">
         <p>{activeTrip.locale === "ko" ? `${pendingEncryptedBackup?.name ?? "암호화 백업"} · 암호문은 이 기기에서만 열립니다.` : `${pendingEncryptedBackup?.name ?? "Encrypted backup"} · Decryption happens on this device.`}</p>
