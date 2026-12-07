@@ -28,7 +28,7 @@ test("OpenFreeMap renders a real basemap for a synthetic Portland itinerary", as
   page.on("response", (response) => {
     const url = response.url()
     if (url === "https://tiles.openfreemap.org/styles/positron") styleResponses.push(response.status())
-    if (url.includes("/backup_planet/")) vectorTileResponses.push(response.status())
+    if (url.startsWith("https://tiles.openfreemap.org/") && new URL(url).pathname.endsWith(".pbf")) vectorTileResponses.push(response.status())
   })
 
   await page.goto("/", { waitUntil: "domcontentloaded" })
