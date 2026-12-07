@@ -230,7 +230,11 @@ test("mobile Today takes over cleanly from an open place inspector", async ({ pa
   await activate(page, page.getByRole("button", { name: "Today" }))
   await expect(page.locator(".inspector")).toBeHidden()
   await expect(page.locator(".today-panel")).toBeVisible()
-  await expect.poll(() => page.locator(".plan-pane").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThan(600)
+  const viewportHeight = page.viewportSize()?.height ?? 844
+  await expect.poll(() => page.locator(".plan-pane").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThan(viewportHeight * 0.48)
+  await expect.poll(() => page.locator(".plan-pane").evaluate((element) => element.getBoundingClientRect().height)).toBeLessThan(viewportHeight * 0.65)
+  await expect(page.locator(".map-frame")).toBeVisible()
+  await expect.poll(() => page.locator(".map-frame").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThan(viewportHeight * 0.3)
   await expect(page.locator(".map-route-tray")).toBeHidden()
   await expect(page.locator(".time-scrubber")).toBeHidden()
   await expect(page.locator(".today-actions")).toBeVisible()
