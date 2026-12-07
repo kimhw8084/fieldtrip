@@ -2,7 +2,7 @@ export const labels = {
   en: {
     trip: "Trip", days: "Days", plan: "Plan", map: "Map", today: "Today", bookings: "Bookings", more: "More",
     library: "Trip library", newTrip: "New trip", archive: "Archive trip", duplicate: "Duplicate", restore: "Restore",
-    allDates: "All dates", dayMap: "Day map", tripMap: "Trip map", selected: "Selected", itinerary: "Itinerary",
+    allDates: "All dates", dayMap: "Day map", tripMap: "Trip map", selected: "Selected", itinerary: "Itinerary", compareWith: "Compare routes with",
     maximumPlan: "Maximum plan", baseline: "Immutable baseline", scenario: "Scenario", branch: "Explore a scenario",
     restoreBaseline: "Return to baseline", reviewChanges: "Review changes", addActivity: "Add activity", skip: "Skip",
     done: "Mark done", moveUp: "Move earlier", moveDown: "Move later", fixed: "Fixed event", optional: "Optional",
@@ -31,7 +31,7 @@ export const labels = {
   ko: {
     trip: "여행", days: "날짜", plan: "일정", map: "지도", today: "오늘", bookings: "예약", more: "더보기",
     library: "여행 모음", newTrip: "새 여행", archive: "여행 보관", duplicate: "복제", restore: "복원",
-    allDates: "전체 날짜", dayMap: "일별 지도", tripMap: "여행 지도", selected: "선택됨", itinerary: "일정표",
+    allDates: "전체 날짜", dayMap: "일별 지도", tripMap: "여행 지도", selected: "선택됨", itinerary: "일정표", compareWith: "경로 비교 일정",
     maximumPlan: "최대 일정", baseline: "변경 불가 기준 일정", scenario: "시나리오", branch: "시나리오 탐색",
     restoreBaseline: "기준 일정으로 돌아가기", reviewChanges: "변경 사항 확인", addActivity: "활동 추가", skip: "건너뛰기",
     done: "완료 표시", moveUp: "앞으로 이동", moveDown: "뒤로 이동", fixed: "고정 일정", optional: "선택",

@@ -14,6 +14,7 @@ import { label, type Locale } from "@/domain/labels"
 
 type Props = {
   day: DayPlan
+  contextDays?: DayPlan[]
   allDays?: DayPlan[]
   comparisonDays?: DayPlan[]
   layoutKey: string
@@ -393,11 +394,21 @@ function makeArrowImage() {
   return context.getImageData(0, 0, 24, 24)
 }
 
-function initialCenter(day: DayPlan, places: Place[], offlineMapPack: OfflineMapPack | null): [number, number] {
+function initialCenter(day: DayPlan, places: Place[], offlineMapPack: OfflineMapPack | null, contextDays: DayPlan[] = [day]): [number, number] {
   if (offlineMapPack) return offlineMapPack.center
   const dayPlaceIds = new Set(day.activities.flatMap((activity) => activity.placeId ? [activity.placeId] : []))
   const points = places.filter((place) => dayPlaceIds.has(place.id) && place.coordinate).map((place) => place.coordinate!)
-  if (!points.length) return [0, 0]
+  // On days without sourced points, keep the map in the trip's known region instead of
+  // dropping a family into the Gulf of Guinea. The empty-state still makes today's
+  // missing geometry explicit; this only provides geographic context.
+  if (!points.length) {
+    const firstTripCoordinate = places.find((place) => place.coordinate)?.coordinate
+    const firstTripRoutePoint = contextDays.flatMap((contextDay) => [
+      ...contextDay.legs.flatMap((leg) => leg.segments),
+      ...contextDay.activities.flatMap((activity) => activity.segments ?? []),
+    ]).map(mapSegmentCoordinates).find((coordinates) => coordinates?.length)?.[0]
+    return firstTripCoordinate ?? firstTripRoutePoint ?? [0, 0]
+  }
   return [
     points.reduce((sum, point) => sum + point[0], 0) / points.length,
     points.reduce((sum, point) => sum + point[1], 0) / points.length,
@@ -505,7 +516,7 @@ function collisionOffsets(map: MapLibreMap, places: Place[], clearance = 56): [n
   return offsets
 }
 
-export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, selectedActivityId, selectedLegId, playbackTime, dark, locale, offlineMapPack, onlineBasemap, coordinatePicking, previewCoordinate, onOfflinePackError, onSelectActivity, onSelectLeg, onSelectDay, onPickCoordinate, onMapCenterChange, onOpenOfflineMaps }: Props) {
+export function MapCanvas({ day, contextDays, allDays, comparisonDays, layoutKey, places, selectedActivityId, selectedLegId, playbackTime, dark, locale, offlineMapPack, onlineBasemap, coordinatePicking, previewCoordinate, onOfflinePackError, onSelectActivity, onSelectLeg, onSelectDay, onPickCoordinate, onMapCenterChange, onOpenOfflineMaps }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null)
@@ -514,6 +525,8 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
   const previewMarkerRef = useRef<Marker | null>(null)
   const playbackMarkerRef = useRef<Marker | null>(null)
   const mapLoadReadyRef = useRef(false)
+  const mapContextCenteredRef = useRef(false)
+  const mapContextKeyRef = useRef("")
   const selectedLegIdRef = useRef(selectedLegId)
   const selectedActivityIdRef = useRef(selectedActivityId)
   const localeRef = useRef(locale)
@@ -529,6 +542,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
   const [showAllRoutes, setShowAllRoutes] = useState(false)
   const routeTrayRef = useRef<HTMLDivElement>(null)
   const sourceDays = useMemo(() => allDays?.length ? allDays : [day], [allDays, day])
+  const contextKey = (contextDays ?? [day]).map((item) => item.id).join("|")
   const sourceDayKey = sourceDays.map((item) => item.id).join("|")
   const visibleMapDayIds = dayFilterState.sourceKey === sourceDayKey ? dayFilterState.ids : null
   const setVisibleMapDayIds = (next: string[] | null | ((current: string[] | null) => string[] | null)) => setDayFilterState((current) => {
@@ -699,10 +713,14 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       ],
     }
     const lastView = lastViewRef.current
+    const hasTripMapContext = places.some((place) => place.coordinate) || (contextDays ?? [day]).some((contextDay) => [
+      ...contextDay.legs.flatMap((leg) => leg.segments),
+      ...contextDay.activities.flatMap((activity) => activity.segments ?? []),
+    ].some((segment) => Boolean(mapSegmentCoordinates(segment)?.length)))
     const map = new MapLibreMap({
       container: mapContainer,
-      center: lastView?.center ?? initialCenter(day, places, offlineMapPack),
-      zoom: lastView?.zoom ?? (offlineMapPack ? Math.max(offlineMapPack.minZoom, Math.min(offlineMapPack.maxZoom, activePlaces.length > 2 ? 12 : 13)) : activePlaces.length > 0 ? activePlaces.length > 2 ? 12 : 13 : 1.5),
+      center: lastView?.center ?? initialCenter(day, places, offlineMapPack, contextDays),
+      zoom: lastView?.zoom ?? (offlineMapPack ? Math.max(offlineMapPack.minZoom, Math.min(offlineMapPack.maxZoom, activePlaces.length > 2 ? 12 : 13)) : activePlaces.length > 0 ? activePlaces.length > 2 ? 12 : 13 : hasTripMapContext ? 10 : 1.5),
       maxZoom: offlineDisplayZoomCap,
       attributionControl: false,
       style: usesOnlineBasemap ? (dark ? DARK_ONLINE_MAP_STYLE : ONLINE_MAP_STYLE) : inlineStyle,
@@ -957,6 +975,30 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
   }, [activePlaces, comparisonVisibleDays, day.id, layoutKey, offlineMapPack?.maxZoom, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute, shownDays, visibleModes])
 
   useEffect(() => {
+    if (mapContextKeyRef.current !== contextKey) {
+      mapContextKeyRef.current = contextKey
+      mapContextCenteredRef.current = false
+    }
+    const map = mapRef.current
+    if (!map || selectedRoute || activePlaces.length > 0 || mapContextCenteredRef.current) return
+    const contextSegments = (contextDays ?? [day]).flatMap((contextDay) => [
+      ...contextDay.legs.flatMap((leg) => leg.segments),
+      ...contextDay.activities.flatMap((activity) => activity.segments ?? []),
+    ])
+    const routePoint = contextSegments.map(mapSegmentCoordinates).find((coordinates) => coordinates?.length)?.[0]
+    const contextPoint = places.find((place) => place.coordinate)?.coordinate ?? routePoint
+    if (!contextPoint) return
+    const centerFromContext = () => {
+      if (mapContextCenteredRef.current) return
+      mapContextCenteredRef.current = true
+      map.flyTo({ center: contextPoint, zoom: 10, duration: 350 })
+    }
+    if (mapLoadReadyRef.current || map.isStyleLoaded()) centerFromContext()
+    else map.once("load", centerFromContext)
+    return () => { map.off("load", centerFromContext) }
+  }, [activePlaces.length, contextDays, contextKey, day, places, selectedRoute])
+
+  useEffect(() => {
     const map = mapRef.current
     if (!map || !selectedRoute) return
     const fitSelectedRoute = () => fitMapCoordinates(map, selectedRoute, layoutKey, Math.min(18, offlineDisplayZoomCap), "route", false)
@@ -1102,7 +1144,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       </div>
       {(routeEntries.length > 0 || day.activities.length > 0 || day.legs.length > 0) && <div ref={routeTrayRef} className="map-route-tray" aria-label={allDays?.length ? (locale === "ko" ? "여행 지도 경로" : "Trip map routes") : (locale === "ko" ? "오늘 경로" : "Day routes")}>
         <div className="map-tray-title"><span>{allDays?.length ? (locale === "ko" ? `전체 여행 · ${shownDays.length}/${allDays.length}일` : `Trip · ${shownDays.length}/${allDays.length} days`) : day.label}</span><small data-testid="map-route-geometry-status" aria-label={routeGeometrySummary}><span className="map-route-geometry-full">{routeGeometrySummary}</span><span className="map-route-geometry-compact" aria-hidden="true">{compactRouteGeometrySummary}</span></small>{showOfflineMapAction && <button type="button" className="map-tray-offline-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={15} aria-hidden="true" /></button>}{showMapRetryAction && <button type="button" className="map-tray-retry-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={15} aria-hidden="true" /></button>}</div>
-        {comparisonDays && visibleBaselineGeometryCount === 0 && <div className="map-tray-empty baseline-map-empty" role="status" data-testid="baseline-map-empty">{locale === "ko" ? "선택한 날짜와 교통수단의 기준안 경로 참조가 없습니다." : "No baseline route geometry for these dates and modes."}</div>}
+        {comparisonDays && visibleBaselineGeometryCount === 0 && <div className="map-tray-empty baseline-map-empty" role="status" data-testid="baseline-map-empty">{locale === "ko" ? "선택한 날짜와 교통수단의 비교 일정에 경로 참조가 없습니다." : "The comparison plan has no route geometry for these dates and modes."}</div>}
         {allDays && allDays.length > 1 && <div className="map-filter-strip" role="group" aria-label={locale === "ko" ? "표시할 날짜" : "Days shown"}>
           <button type="button" className={`map-filter-chip${visibleMapDayIds === null ? " active" : ""}`} aria-pressed={visibleMapDayIds === null} onClick={() => { setShowAllRoutes(false); setVisibleMapDayIds(null) }}>{locale === "ko" ? "전체" : "All"}</button>
           {allDays.map((mapDay, index) => {

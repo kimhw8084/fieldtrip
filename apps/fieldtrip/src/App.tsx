@@ -254,7 +254,7 @@ export default function App() {
   const [mapCenter, setMapCenter] = useState<[number, number] | null>(null)
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [mapAllDates, setMapAllDates] = useState(false)
-  const [showBaselineOverlay, setShowBaselineOverlay] = useState(false)
+  const [mapComparisonScenarioId, setMapComparisonScenarioId] = useState<string | null>(null)
   const [onlineBasemap, setOnlineBasemap] = useState(false)
   const [scrubTime, setScrubTime] = useState(9 * 60)
   const [isTimePlaying, setIsTimePlaying] = useState(false)
@@ -374,7 +374,9 @@ export default function App() {
   const activeTrip = store?.trips.find((trip) => trip.id === store.activeTripId) ?? null
   const scenario = activeTrip?.scenarios.find((item) => item.id === activeTrip.activeScenarioId) ?? null
   const baselineScenario = activeTrip?.scenarios.find((item) => item.id === activeTrip.baseScenarioId) ?? null
-  const comparisonDays = showBaselineOverlay && scenario && baselineScenario && scenario.id !== baselineScenario.id ? baselineScenario.days : undefined
+  const comparisonChoices = activeTrip?.scenarios.filter((item) => item.id !== scenario?.id) ?? []
+  const comparisonScenario = activeTrip?.scenarios.find((item) => item.id === mapComparisonScenarioId && item.id !== scenario?.id) ?? null
+  const comparisonDays = comparisonScenario?.days
   const days = scenario?.days ?? []
   const selectedDay = days.find((day) => day.id === selectedDayId) ?? days[0] ?? null
   const selectedActivity = selectedDay?.activities.find((activity) => activity.id === selectedActivityId) ?? null
@@ -2485,7 +2487,7 @@ export default function App() {
       </aside>
 
       <main className="map-region" aria-label={t("map")}>
-        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} allDays={section !== "today" && mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={mapSelectedActivityId} selectedLegId={selectedLegId} playbackTime={scrubTime} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectDay={(dayId) => {
+        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} contextDays={days} allDays={section !== "today" && mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={mapSelectedActivityId} selectedLegId={selectedLegId} playbackTime={scrubTime} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectDay={(dayId) => {
           setSelectedDayId(dayId)
           setSelectedLegId(null)
           setSelectedActivityId(null)
@@ -2506,7 +2508,22 @@ export default function App() {
         <div className="map-top-controls">
           <div className="map-scope-switch"><button type="button" className={!mapAllDates ? "active" : ""} onClick={() => setMapAllDates(false)}>{t("dayMap")}</button><button type="button" className={mapAllDates ? "active" : ""} onClick={() => setMapAllDates(true)}>{t("tripMap")}</button></div>
           <div className="map-status-pills">
-            {baselineScenario && scenario && scenario.id !== baselineScenario.id && <button type="button" className={`map-provider-pill baseline-toggle${showBaselineOverlay ? " active" : ""}`} data-testid="baseline-map-toggle" aria-pressed={showBaselineOverlay} onClick={() => setShowBaselineOverlay((enabled) => !enabled)}><i aria-hidden="true" />{showBaselineOverlay ? (activeTrip.locale === "ko" ? "기준안 표시 중" : "Baseline on") : (activeTrip.locale === "ko" ? "기준안 비교" : "Compare baseline")}</button>}
+            {scenario && comparisonChoices.length > 0 && <>
+              <button type="button" className={`map-provider-pill baseline-toggle${comparisonScenario ? " active" : ""}`} data-testid="baseline-map-toggle" aria-pressed={Boolean(comparisonScenario)} onClick={() => {
+                if (comparisonScenario) setMapComparisonScenarioId(null)
+                else setMapComparisonScenarioId((baselineScenario && baselineScenario.id !== scenario.id ? baselineScenario.id : comparisonChoices[0]?.id) ?? null)
+              }}><i aria-hidden="true" />{comparisonScenario
+                ? comparisonScenario.id === baselineScenario?.id
+                  ? (activeTrip.locale === "ko" ? "기준안 표시 중" : "Baseline on")
+                  : (activeTrip.locale === "ko" ? "다른 시나리오 비교 중" : "Comparing another plan")
+                : baselineScenario && baselineScenario.id !== scenario.id
+                  ? (activeTrip.locale === "ko" ? "기준안 비교" : "Compare baseline")
+                  : (activeTrip.locale === "ko" ? "다른 시나리오 비교" : "Compare another plan")}</button>
+              {comparisonChoices.length > 1 && <select className="map-comparison-select" data-testid="map-comparison-scenario" aria-label={t("compareWith")} value={comparisonScenario?.id ?? ""} onChange={(event) => setMapComparisonScenarioId(event.target.value || null)}>
+                <option value="">{activeTrip.locale === "ko" ? "비교 끔" : "No comparison"}</option>
+                {comparisonChoices.map((item) => <option key={item.id} value={item.id}>{item.immutable ? t("maximumPlan") : item.name}</option>)}
+              </select>}
+            </>}
             {offlineMapPack ? <span className="map-provider-pill"><Compass size={13} /> {activeTrip.locale === "ko" ? "오프라인 지역 팩" : "Offline regional pack"}</span> : <button type="button" className="map-provider-pill" aria-describedby="map-provider-note" onClick={() => setOnlineBasemap((enabled) => !enabled)}><Compass size={13} /> {onlineBasemap ? "OpenFreeMap · online" : (activeTrip.locale === "ko" ? "온라인 지도 불러오기" : "Load online map")}</button>}
             <span className="route-day-legend"><i style={{ backgroundColor: routePaletteColor(activeDateIndex) }} /> {shortDate(selectedDay.date, activeTrip.locale)}</span>
           </div>

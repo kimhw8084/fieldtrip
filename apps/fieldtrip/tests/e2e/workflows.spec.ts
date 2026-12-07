@@ -1428,6 +1428,16 @@ test("mobile sheet exposes one-handed Today actions without horizontal overflow"
   await page.screenshot({ path: "evidence/screenshots/mobile-today-375.png", fullPage: false })
 })
 
+test("mobile Today keeps a mapped trip context when the selected day has no sourced point", async ({ page, isMobile }) => {
+  if (!isMobile) test.skip()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedLegacyRegressionTrip(page)
+  await activate(page, page.getByRole("button", { name: "Today", exact: true }))
+  await expect(page.locator(".map-frame")).toHaveAttribute("data-map-idle", "true")
+  await expect(page.locator(".map-empty-geometry")).toBeVisible()
+  await expect.poll(() => page.locator(".map-frame").getAttribute("data-map-center"), { timeout: 5_000 }).not.toBe("0.00000,0.00000")
+})
+
 test("trip map filters days and modes, selects routes, compares baseline and plays plan time", async ({ page }, testInfo) => {
   await page.goto("/")
   await seedPortlandFamilyTrip(page)
@@ -1510,6 +1520,11 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
       geometrySourceRevision: "test-only",
       note: "Synthetic route used only to verify filters and playback.",
     })
+    const alternateScenario = structuredClone(scenario) as Record<string, unknown>
+    alternateScenario.id = "scenario:comparison-test"
+    alternateScenario.name = "Alternate comparison fixture"
+    alternateScenario.immutable = false
+    ;(trip.scenarios as Array<Record<string, unknown>>).push(alternateScenario)
     await new Promise<void>((resolveWrite, rejectWrite) => {
       const transaction = db.transaction("stores", "readwrite")
       transaction.objectStore("stores").put(store)
@@ -1563,6 +1578,13 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await activate(page, comparison)
   await expect(comparison).toHaveAttribute("aria-pressed", "true")
   await expect(mapFrame).toHaveAttribute("data-baseline-segment-count", "11")
+  const comparisonSelect = page.getByTestId("map-comparison-scenario")
+  await expect(comparisonSelect).toBeVisible()
+  await comparisonSelect.selectOption("scenario:comparison-test")
+  await expect(comparisonSelect).toHaveValue("scenario:comparison-test")
+  await expect(comparison).toContainText("Comparing another plan")
+  await comparisonSelect.selectOption("")
+  await expect(comparison).toHaveAttribute("aria-pressed", "false")
   const firstRoute = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
   const routeId = await firstRoute.getAttribute("data-leg-id")
   await activate(page, firstRoute)
