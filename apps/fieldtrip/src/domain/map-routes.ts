@@ -150,7 +150,7 @@ export function routeSegmentSummary(segment: Segment, locale: Locale): string {
 function segmentsForDay(day: DayPlan) {
   return [
     ...day.legs.flatMap((leg) => leg.segments),
-    ...day.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => activity.segments ?? []),
+    ...day.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => activity.segments ?? []),
   ]
 }
 
@@ -274,8 +274,8 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
         })
       }
     }
-    const transport = day.activities.filter((activity) => activity.status !== "skipped" && activity.transport)
-    for (const [activityIndex, activity] of transport.entries()) {
+    const segmentActivities = day.activities.filter((activity) => activity.status !== "skipped" && (activity.transport || activity.segments?.length))
+    for (const [activityIndex, activity] of segmentActivities.entries()) {
       const activitySegments = activity.segments ?? []
       for (const { segment, segmentIndex } of usableSegments(activitySegments)) {
         features.push({
@@ -295,7 +295,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             directional: geometryHasForwardDirection(segment),
             color: dayColor,
             weight: activity.id === selectedActivityId ? 6 : 3.5,
-            offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (activityIndex - (transport.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
+            offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (activityIndex - (segmentActivities.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
         })

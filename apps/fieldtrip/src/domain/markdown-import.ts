@@ -5,6 +5,7 @@ import type {
   DayPlan,
   Evidence,
   Priority,
+  TransportMode,
   Trip,
 } from "./model"
 
@@ -46,6 +47,8 @@ type ParsedRow = {
   prioritySource: string
   priorityEvidenceStatus: "planned" | "unknown"
   kind: ActivityKind
+  transportMode: TransportMode | null
+  sourceModeLabel: string | null
   start: string | null
   end: string | null
 }
@@ -185,6 +188,26 @@ function activityKind(title: string): ActivityKind {
   return "place"
 }
 
+function sourceTransportMode(value: string): TransportMode | null {
+  const source = toText(value).normalize("NFKC").toLocaleLowerCase()
+  const token = source.match(/^[\p{L}\p{N}]+/u)?.[0] ?? source
+  const aliases: Record<string, TransportMode> = {
+    walk: "walk", walking: "walk", 도보: "walk", 걷기: "walk", 徒歩: "walk",
+    jr: "rail", rail: "rail", train: "rail", railway: "rail", 철도: "rail", 기차: "rail", 전철: "rail", 鉄道: "rail", 電車: "rail",
+    metro: "metro", subway: "metro", 지하철: "metro", 地下鉄: "metro",
+    bus: "bus", 버스: "bus", バス: "bus",
+    shuttle: "shuttle", 셔틀: "shuttle",
+    rope: "ropeway", ropeway: "ropeway", cablecar: "ropeway", 로프웨이: "ropeway", 케이블카: "ropeway", ロープウェイ: "ropeway",
+    ferry: "ferry", 페리: "ferry", フェリー: "ferry",
+    flight: "flight", plane: "flight", airplane: "flight", 항공: "flight", 비행기: "flight", 航空: "flight",
+    bike: "bike", bicycle: "bike", 자전거: "bike",
+    drive: "drive", car: "drive", 자동차: "drive",
+    taxi: "taxi", 택시: "taxi", タクシー: "taxi",
+    transfer: "transfer", 환승: "transfer", 乗換: "transfer",
+  }
+  return aliases[source] ?? aliases[token] ?? null
+}
+
 function priority(value: string): Priority {
   const source = toText(value).toUpperCase()
   if (/\bP0\b/.test(source))
@@ -292,11 +315,13 @@ function parseSectionedMarkdown(
       day: currentDay.day,
       dayLabel: currentDay.label,
       window,
-      title: mode ? `${mode} · ${activity}`.slice(0, 500) : activity,
+      title: activity.slice(0, 500),
       priority: priority(sourcePriority),
       prioritySource: sourcePriority,
       priorityEvidenceStatus: priorityEvidenceStatus(sourcePriority),
       kind: activityKind(mode ? `${mode} ${activity}` : activity),
+      transportMode: sourceTransportMode(mode || activity),
+      sourceModeLabel: mode || null,
       start: times.start,
       end: times.end,
     })
@@ -327,6 +352,7 @@ function parseMarkdown(source: string): ParsedMarkdown {
     window: number
     activity: number
     priority: number
+    mode: number
   } | null = null
   let tableStart = -1
   for (let index = 0; index < lines.length; index += 1) {
@@ -340,8 +366,9 @@ function parseMarkdown(source: string): ParsedMarkdown {
       /activity|transfer|stop|itinerary item/.test(header)
     )
     const rank = headers.findIndex((header) => /priority/.test(header))
+    const mode = headers.findIndex((header) => /mode|transport|수단|교통/.test(header))
     if ([day, window, activity, rank].every((value) => value >= 0)) {
-      columnIndexes = { day, window, activity, priority: rank }
+      columnIndexes = { day, window, activity, priority: rank, mode }
       tableStart = index + 1
       break
     }
@@ -363,7 +390,8 @@ function parseMarkdown(source: string): ParsedMarkdown {
       columnIndexes.day,
       columnIndexes.window,
       columnIndexes.activity,
-      columnIndexes.priority
+      columnIndexes.priority,
+      columnIndexes.mode
     )
     if (row.length <= maxIndex) continue
     const title = toText(row[columnIndexes.activity]).slice(0, 500)
@@ -379,6 +407,7 @@ function parseMarkdown(source: string): ParsedMarkdown {
     const window = toText(row[columnIndexes.window]).slice(0, 300)
     const times = parseTimeWindow(window)
     const prioritySource = toText(row[columnIndexes.priority]).slice(0, 300)
+    const sourceModeLabel = columnIndexes.mode >= 0 ? toText(row[columnIndexes.mode]).slice(0, 100) : ""
     rows.push({
       day,
       dayLabel: null,
@@ -387,7 +416,9 @@ function parseMarkdown(source: string): ParsedMarkdown {
       priority: priority(prioritySource),
       prioritySource,
       priorityEvidenceStatus: priorityEvidenceStatus(prioritySource),
-      kind: activityKind(title),
+      kind: activityKind(sourceModeLabel ? `${sourceModeLabel} ${title}` : title),
+      transportMode: sourceTransportMode(sourceModeLabel || title),
+      sourceModeLabel: sourceModeLabel || null,
       start: times.start,
       end: times.end,
     })
@@ -542,6 +573,26 @@ export function importMarkdownItinerary(
       openingWindow: null,
       dependencies: [],
       evidenceIds: [evidence.id],
+      ...(row.transportMode ? { segments: [{
+        id: `md-activity-${index + 1}:source-mode`,
+        kind: row.transportMode === "walk" ? "walk" as const : "ride" as const,
+        mode: row.transportMode,
+        fromPlaceId: null,
+        toPlaceId: null,
+        departure: null,
+        arrival: null,
+        durationMinutes: null,
+        durationStatus: "unknown" as const,
+        distanceKm: null,
+        geometry: null,
+        geometryQuality: "unknown" as const,
+        boardAt: null,
+        exitAt: null,
+        operatorPolicy: null,
+        sourceUrl: null,
+        sourceName: (options.fileName ?? "Imported Markdown itinerary").slice(0, 240),
+        note: `Source mode ${row.sourceModeLabel ?? row.transportMode} retained. Endpoints, service schedule, travel duration, distance, and route geometry were not specified.`,
+      }] } : {}),
       branchKind: "main",
       reason: `Imported locally · source priority: ${row.prioritySource || "not provided"}.`,
       notes:

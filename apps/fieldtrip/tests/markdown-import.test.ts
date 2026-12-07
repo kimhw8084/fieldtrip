@@ -191,7 +191,7 @@ describe("Markdown itinerary draft import", () => {
     expect(first).toMatchObject({ date: "2030-03-10", label: "Park day" })
     expect(second).toMatchObject({ date: "2030-03-11", label: "Easy morning" })
     expect(first.activities[0]).toMatchObject({
-      title: "walk · Walk to the park entrance",
+      title: "Walk to the park entrance",
       kind: "transport",
       priority: "optional",
       priorityEvidenceStatus: "unknown",
@@ -200,8 +200,20 @@ describe("Markdown itinerary draft import", () => {
       placeId: null,
       durationMinutes: null,
     })
+    expect(first.activities[0].segments).toHaveLength(1)
+    expect(first.activities[0].segments?.[0]).toMatchObject({
+      mode: "walk",
+      kind: "walk",
+      fromPlaceId: null,
+      toPlaceId: null,
+      durationMinutes: null,
+      geometry: null,
+      geometryQuality: "unknown",
+    })
+    expect(first.activities[1].segments).toBeUndefined()
     expect(first.activities[1].priorityEvidenceStatus).toBe("unknown")
     expect(second.activities[0]).toMatchObject({ kind: "meal", priorityEvidenceStatus: "unknown" })
+    expect(second.activities[0].segments).toBeUndefined()
     expect(dropFirstActivities(first).map((activity) => activity.id)).toEqual([])
     expect(() => setActivityStatus(createScenario(trip, "Review"), first.activities[0].id, "skipped")).toThrow(/unknown-priority/i)
     expect(trip.places).toEqual([])

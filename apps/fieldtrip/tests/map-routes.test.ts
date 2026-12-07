@@ -127,4 +127,15 @@ describe("segment-level map geometry", () => {
     expect(features.map((feature) => feature.properties?.segmentId)).toEqual(["ride-a", "transfer"])
     expect(features.every((feature) => feature.properties?.activityId === "transport")).toBe(true)
   })
+
+  it("counts and renders source-mode segments on travel activities without fabricated endpoints", () => {
+    const sourceOnly = { ...missing, id: "source-walk", kind: "walk" as const, mode: "walk" as const, fromPlaceId: null, toPlaceId: null }
+    const sourced = { ...first, id: "sourced-walk", kind: "walk" as const, mode: "walk" as const, fromPlaceId: null, toPlaceId: null, geometryQuality: "reference" as const }
+    const activity = { id: "source-activity", status: "planned", kind: "transport", segments: [sourceOnly, sourced] } as Activity
+    const sourceDay = { ...day, legs: [], activities: [activity] }
+    expect(routeGeometryCoverage([sourceDay])).toEqual({ total: 2, verified: 0, reference: 1, schematic: 0, mapped: 1, unknown: 1 })
+    const features = buildMapRouteFeatures([sourceDay], null, null).features
+    expect(features).toHaveLength(1)
+    expect(features[0].properties).toMatchObject({ activityId: "source-activity", segmentId: "sourced-walk", mode: "walk" })
+  })
 })

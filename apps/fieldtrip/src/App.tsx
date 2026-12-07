@@ -141,11 +141,12 @@ function activityName(activity: Activity, locale: Locale) {
 }
 
 function durationSummary(activity: Activity, locale: Locale) {
-  if (activity.transport) {
+  const sourceMode = activity.transport?.mode ?? activity.segments?.find((segment) => segment.kind !== "wait" && segment.kind !== "buffer")?.mode
+  if (sourceMode) {
     const modeName: Record<NonNullable<Activity["transport"]>["mode"], string> = locale === "ko"
       ? { walk: "도보", rail: "철도", metro: "지하철", bus: "버스", shuttle: "셔틀", ropeway: "로프웨이", ferry: "페리", flight: "항공", bike: "자전거", drive: "자동차", taxi: "택시", transfer: "환승", unknown: "미확인 이동" }
       : { walk: "Walk", rail: "Rail", metro: "Metro", bus: "Bus", shuttle: "Shuttle", ropeway: "Ropeway", ferry: "Ferry", flight: "Flight", bike: "Bike", drive: "Drive", taxi: "Taxi", transfer: "Transfer", unknown: "Unknown travel" }
-    return `${modeName[activity.transport.mode]} · ${activity.durationMinutes === null ? label(locale, "unknown") : `${activity.durationMinutes} min`}`
+    return `${modeName[sourceMode]} · ${activity.durationMinutes === null ? label(locale, "unknown") : `${activity.durationMinutes} min`}`
   }
   if (activity.kind === "transport") return `${locale === "ko" ? "이동" : "Travel"} · ${label(locale, "unknown")}`
   return activity.durationMinutes === null ? `${label(locale, "dwell")}: ${label(locale, "unknown")}` : `${label(locale, "dwell")}: ${activity.durationMinutes} min`
@@ -2609,6 +2610,7 @@ function BookingsPanel({ trip, locale, onAddBooking, onAddCost, totals, unknownC
 
 function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, onSetFixed, onSaveOpeningHours, onSaveOperatorSchedule, onSavePlaceCoordinate, onBeginCoordinatePick, onSaveFamilyAccess, onAddPhoto, onRemovePhoto, onDirections, routeProviderEndpoint, routeLookup, onRequestRouteReference, onSaveGtfsRouteReference, onSaveMlitRailReference, onOpenRouteSettings }: { trip: Trip; activity: Activity; place: Trip["places"][number] | undefined; dayId: string; visitDate: string; locale: Locale; onSetFixed: (activityId: string, fixed: boolean, reason: string) => boolean; onSaveOpeningHours: (activityId: string, values: OpeningHoursInput) => boolean; onSaveOperatorSchedule: (dayId: string, activityId: string, values: OperatorScheduleInput) => boolean; onSavePlaceCoordinate: (placeId: string, values: PlaceCoordinateInput) => boolean; onBeginCoordinatePick: (placeId: string) => void; onSaveFamilyAccess: (placeId: string, field: FamilyAccessField, values: FamilyAccessInput) => boolean; onAddPhoto: (placeId: string, photo: TripPhoto) => boolean; onRemovePhoto: (placeId: string, photoId: string) => boolean; onDirections: () => void; routeProviderEndpoint: string; routeLookup: RouteLookupState; onRequestRouteReference: (target: RouteReferenceTarget, model: ValhallaTravelModel) => void; onSaveGtfsRouteReference: (dayId: string, activityId: string, candidate: GtfsRouteCandidate, source: GtfsRouteSource) => boolean; onSaveMlitRailReference: (dayId: string, target: RouteReferenceTarget, candidate: MlitRailRouteCandidate) => boolean; onOpenRouteSettings: () => void }) {
   const t = (key: LabelKey) => label(locale, key)
+  const isTransportActivity = activity.kind === "transport" || Boolean(activity.transport) || Boolean(activity.segments?.some((segment) => segment.kind !== "wait" && segment.kind !== "buffer"))
   const unknownFields = ["stroller", "carrier", "elevator", "restroom", "feeding", "warming", "carSeat", "seatBelt"] as const
   const fieldLabel: Record<(typeof unknownFields)[number], LabelKey> = { stroller: "stroller", carrier: "carrier", elevator: "elevator", restroom: "restroom", feeding: "feeding", warming: "warming", carSeat: "carSeat", seatBelt: "seatBelt" }
   const modeNames: Record<TransportMode, string> = locale === "ko"
@@ -2865,7 +2867,7 @@ function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, on
       {fixedError && <p className="form-error" role="alert">{fixedError}</p>}
       {(fixedChecked !== activity.fixed || fixedReason !== (activity.fixedReason ?? "")) && <Button type="submit" size="sm" variant="outline">{locale === "ko" ? "고정 일정 저장" : "Save fixed event"}</Button>}
     </form>
-    <dl className="inspector-facts"><div><dt>{t("date")}</dt><dd>{itineraryTime(activity, locale)}</dd></div><div><dt>{activity.transport ? t("duration") : t("dwell")}</dt><dd>{activity.durationMinutes === null ? t("unknown") : `${activity.durationMinutes} min`}</dd></div><div><dt>{t("priority")}</dt><dd>{statusLabel(activity, locale)}{activity.fixed ? ` · ${t("fixed")}` : ""}</dd></div>{!activity.transport && <div><dt>{t("weather")}</dt><dd><CloudSun size={13} /> {weatherLookup?.status === "forecast" ? weatherCondition(weatherLookup.value.weatherCode, locale) : t("unknown")}</dd></div>}</dl>
+    <dl className="inspector-facts"><div><dt>{t("date")}</dt><dd>{itineraryTime(activity, locale)}</dd></div><div><dt>{isTransportActivity ? t("duration") : t("dwell")}</dt><dd>{activity.durationMinutes === null ? t("unknown") : `${activity.durationMinutes} min`}</dd></div><div><dt>{t("priority")}</dt><dd>{statusLabel(activity, locale)}{activity.fixed ? ` · ${t("fixed")}` : ""}</dd></div>{!isTransportActivity && <div><dt>{t("weather")}</dt><dd><CloudSun size={13} /> {weatherLookup?.status === "forecast" ? weatherCondition(weatherLookup.value.weatherCode, locale) : t("unknown")}</dd></div>}</dl>
     {activity.segments && activity.segments.length > 0 && <details className="transport-reference" open={activity.segments.length <= 2}>
       <summary>{activity.segments.length === 1 ? (locale === "ko" ? "경로 근거" : "Route evidence") : locale === "ko" ? `이동 단계 · ${activity.segments.length}` : `Travel breakdown · ${activity.segments.length}`}</summary>
       <ol className="transport-subsegments">{activity.segments.map((segment) => {
@@ -3045,7 +3047,7 @@ function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, on
       {activity.operationalNotes.guideDecision && <p className="operational-note"><strong>{locale === "ko" ? "현장 안내 결정" : "Field-guide decision"}</strong><span>{activity.operationalNotes.guideDecision}</span></p>}
       {activity.operationalNotes.sourceLabel && <small>{locale === "ko" ? "가져온 원본 상태 표기" : "Imported source label"}: {activity.operationalNotes.sourceLabel}</small>}
     </div>}
-    {!activity.transport && <><div className="inspector-section"><h3>{t("meals")}</h3><p>{activity.kind === "rest" || activity.kind === "meal" ? activity.notes || t("unknown") : t("unknown")}</p></div><section className="inspector-section weather-section" aria-label={t("weather")}>
+    {!isTransportActivity && <><div className="inspector-section"><h3>{t("meals")}</h3><p>{activity.kind === "rest" || activity.kind === "meal" ? activity.notes || t("unknown") : t("unknown")}</p></div><section className="inspector-section weather-section" aria-label={t("weather")}>
       <h3>{t("weather")}</h3>
       {weatherLookup?.status === "forecast" ? <div className="weather-forecast-card" role="status">
         <div className="weather-forecast-heading"><CloudSun size={15} /><strong>{weatherCondition(weatherLookup.value.weatherCode, locale)}</strong><span className="evidence-pill estimate">{locale === "ko" ? "예보" : "Forecast"}</span></div>

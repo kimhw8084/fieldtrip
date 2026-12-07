@@ -522,7 +522,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
   const visibleModeNames = useMemo(() => {
     const segments = [...sourceDays, ...comparisonVisibleDays].flatMap((item) => [
       ...item.legs.flatMap((leg) => leg.segments),
-      ...item.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => activity.segments ?? []),
+      ...item.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => activity.segments ?? []),
     ])
     return [...new Set(segments.map((segment) => segment.mode))].sort()
   }, [sourceDays, comparisonVisibleDays])
@@ -561,10 +561,12 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       return [{ day: shownDay, id: leg.id, title: leg.label, segmentCount: segments.length, modes: [...new Set(segments.map((segment) => segment.mode).concat(segments.length === 0 ? [leg.mode] : []))], summary: segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown"), time: segments.find((segment) => segment.departure)?.departure ?? connectionTiming(shownDay, leg).departure, kind: "leg" as const }]
     })
     const activities = shownDay.activities.flatMap((activity) => {
-      if (activity.status === "skipped" || !activity.transport) return []
+      if (activity.status === "skipped") return []
       const segments = visibleSegments(activity.segments ?? [])
-      if (visibleModes !== null && segments.length === 0 && !visibleModes.includes(activity.transport.mode)) return []
-      return [{ day: shownDay, id: activity.id, title: activity.title, segmentCount: segments.length, modes: [...new Set(segments.map((segment) => segment.mode).concat(segments.length === 0 ? [activity.transport.mode] : []))], summary: segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown"), time: activity.targetStart, kind: "activity" as const }]
+      const fallbackMode = activity.transport?.mode ?? segments.find((segment) => segment.kind !== "wait" && segment.kind !== "buffer")?.mode
+      if (!activity.transport && !fallbackMode) return []
+      if (visibleModes !== null && segments.length === 0 && (!fallbackMode || !visibleModes.includes(fallbackMode))) return []
+      return [{ day: shownDay, id: activity.id, title: activity.title, segmentCount: segments.length, modes: [...new Set(segments.map((segment) => segment.mode).concat(segments.length === 0 && fallbackMode ? [fallbackMode] : []))], summary: segments.map((segment) => routeSegmentSummary(segment, locale)).join(" · ") || (locale === "ko" ? "경로 정보 미확인" : "Route details unknown"), time: activity.targetStart, kind: "activity" as const }]
     })
     return [...legs, ...activities]
   }).sort((left, right) => sourceDays.indexOf(left.day) - sourceDays.indexOf(right.day) || (left.time ?? "99:99").localeCompare(right.time ?? "99:99")), [shownDays, locale, sourceDays, visibleModes])
@@ -836,7 +838,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
         const timing = connectionTiming(day, leg)
         return leg.segments.map((segment) => ({ segment, departure: segment.departure ?? (leg.segments.length === 1 ? timing.departure : null), arrival: segment.arrival ?? (leg.segments.length === 1 ? timing.arrival : null) }))
       }),
-      ...day.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => (activity.segments ?? []).map((segment) => ({ segment, departure: segment.departure ?? activity.targetStart, arrival: segment.arrival ?? activity.targetEnd }))),
+      ...day.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => (activity.segments ?? []).map((segment) => ({ segment, departure: segment.departure ?? activity.targetStart, arrival: segment.arrival ?? activity.targetEnd }))),
     ]
     const position = timedSegments.map(({ segment, departure, arrival }) => plannedPositionOnRoute(
       mapSegmentCoordinates(segment), departure, arrival, playbackTime,
@@ -865,7 +867,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
     const shownRouteDays = [...shownDays, ...comparisonVisibleDays]
     const routePoints = shownRouteDays.flatMap((shownDay) => [
       ...shownDay.legs.flatMap((leg) => leg.segments),
-      ...shownDay.activities.filter((activity) => activity.status !== "skipped" && activity.transport).flatMap((activity) => activity.segments ?? []),
+      ...shownDay.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => activity.segments ?? []),
     ]).filter((segment) => visibleModes === null || visibleModes.includes(segment.mode)).flatMap((segment) => mapSegmentCoordinates(segment) ?? [])
     const points = [...activePlaces.flatMap((place) => place.coordinate ? [place.coordinate] : []), ...routePoints]
     const layoutChanged = layoutKeyRef.current !== layoutKey
