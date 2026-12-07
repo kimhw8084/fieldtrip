@@ -974,16 +974,20 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       element.type = "button"
       element.className = "map-place-hit"
       element.dataset.placeId = place.id
-      const stopOrder = stopOrderByPlaceId.get(place.id)
-      if (stopOrder !== undefined) element.dataset.stopOrder = String(stopOrder)
+      const stopPosition = stopOrderByPlaceId.get(place.id)
+      if (stopPosition) {
+        element.dataset.stopOrder = String(stopPosition.order)
+        element.dataset.stopDayId = stopPosition.dayId
+      }
       const [offsetX, offsetY] = offsets[index]
       const isDisplaced = offsetX !== 0 || offsetY !== 0
       const offsetDescription = locale === "ko"
         ? "겹치는 점을 분리하려고 핀을 이동했습니다. 작은 점이 저장된 좌표입니다."
         : "Pin offset to separate overlapping points; the small dot marks the stored coordinate."
-      const visitOrderLabel = stopOrder === undefined
+      const stopDayLabel = stopPosition ? shownDays.find((shownDay) => shownDay.id === stopPosition.dayId)?.label : null
+      const visitOrderLabel = !stopPosition
         ? (locale === "ko" ? "방문 순서 미확인" : "Visit order unknown")
-        : locale === "ko" ? `방문 순서 ${stopOrder}` : `Stop ${stopOrder}`
+        : locale === "ko" ? `${stopDayLabel ? `${stopDayLabel} · ` : ""}방문 순서 ${stopPosition.order}` : `${stopDayLabel ? `${stopDayLabel} · ` : ""}Stop ${stopPosition.order}`
       element.setAttribute("aria-label", `${visitOrderLabel}: ${place.name}${isDisplaced ? `. ${offsetDescription}` : ""}`)
       element.title = `${visitOrderLabel} · ${place.name}${isDisplaced ? ` · ${offsetDescription}` : ""}`
       const leaderX = -offsetX
@@ -993,10 +997,12 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       element.style.setProperty("--leader-length", `${Math.hypot(leaderX, leaderY)}px`)
       element.style.setProperty("--leader-angle", `${Math.atan2(leaderY, leaderX)}rad`)
       const point = document.createElement("span")
-      point.className = `map-place-dot${stopOrder === undefined ? "" : " has-stop-order"}${place.id === day.activities.find((activity) => activity.id === selectedActivityId)?.placeId ? " is-selected" : ""}`
-      if (stopOrder !== undefined) point.textContent = String(stopOrder)
+      point.className = `map-place-dot${stopPosition ? " has-stop-order" : ""}${place.id === day.activities.find((activity) => activity.id === selectedActivityId)?.placeId ? " is-selected" : ""}`
+      if (stopPosition) point.textContent = String(stopPosition.order).padStart(2, "0")
       const placeDayIndex = shownDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
-      const stableDayIndex = sourceDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
+      const stableDayIndex = stopPosition
+        ? sourceDays.findIndex((shownDay) => shownDay.id === stopPosition.dayId)
+        : sourceDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
       point.style.setProperty("--day-accent", routePalette[Math.max(0, stableDayIndex >= 0 ? stableDayIndex : placeDayIndex) % routePalette.length])
       point.setAttribute("aria-hidden", "true")
       element.append(point)

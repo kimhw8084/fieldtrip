@@ -27,7 +27,7 @@ const day = {
 } as DayPlan
 
 describe("segment-level map geometry", () => {
-  it("numbers first itinerary visits in chronological order, including route-only stops and excluding skipped places", () => {
+  it("numbers pins by their first grounded activity and day, including leg endpoints but excluding skipped visits", () => {
     const origin = { id: "activity-a", placeId: "place-a", status: "planned" } as Activity
     const destination = { id: "activity-b", placeId: "place-b", status: "planned" } as Activity
     const skipped = { id: "activity-skipped", placeId: "place-skipped", status: "skipped" } as Activity
@@ -49,9 +49,9 @@ describe("segment-level map geometry", () => {
     }
 
     expect([...mapStopOrderByPlaceId([firstDay, secondDay])]).toEqual([
-      ["place-a", 1],
-      ["place-b", 2],
-      ["place-c", 3],
+      ["place-a", { dayId: "day-a", order: 1 }],
+      ["place-b", { dayId: "day-a", order: 2 }],
+      ["place-c", { dayId: "day-b", order: 1 }],
     ])
   })
 

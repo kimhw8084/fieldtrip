@@ -1,5 +1,5 @@
 import type { Feature, FeatureCollection, LineString } from "geojson"
-import type { DayPlan, RouteLeg, Segment } from "./model"
+import type { DayPlan, Segment } from "./model"
 import type { Locale } from "./labels"
 
 export type MapCoordinate = [longitude: number, latitude: number]
@@ -154,40 +154,37 @@ function segmentsForDay(day: DayPlan) {
   ]
 }
 
-/** Assign each mapped place its first visit order in the visible itinerary. */
-export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, number> {
-  const order = new Map<string, number>()
-  let nextOrder = 1
-  const include = (placeId: string | null | undefined) => {
-    if (!placeId || order.has(placeId)) return
-    order.set(placeId, nextOrder++)
-  }
-  const includeSegments = (segments: Segment[]) => {
-    for (const segment of segments) {
-      include(segment.fromPlaceId)
-      include(segment.toPlaceId)
-    }
+/** Maps place pins to their first grounded itinerary activity number, scoped to its day. */
+export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, { dayId: string; order: number }> {
+  const order = new Map<string, { dayId: string; order: number }>()
+  const include = (placeId: string | null | undefined, dayId: string, activityOrder: number) => {
+    if (!placeId || activityOrder < 1 || order.has(placeId)) return
+    order.set(placeId, { dayId, order: activityOrder })
   }
 
   for (const day of days) {
-    const legsByOrigin = new Map<string, RouteLeg[]>()
-    for (const leg of day.legs) {
-      const legs = legsByOrigin.get(leg.fromActivityId) ?? []
-      legs.push(leg)
-      legsByOrigin.set(leg.fromActivityId, legs)
-    }
-
-    for (const activity of day.activities) {
+    const activityOrderById = new Map(day.activities.flatMap((activity, index) => activity.status === "skipped" ? [] : [[activity.id, index + 1] as const]))
+    for (const [index, activity] of day.activities.entries()) {
       if (activity.status === "skipped") continue
-      includeSegments(activity.segments ?? [])
-      include(activity.transport?.fromPlaceId)
-      include(activity.transport?.toPlaceId)
-      include(activity.placeId)
-      for (const leg of legsByOrigin.get(activity.id) ?? []) includeSegments(leg.segments)
+      const activityOrder = index + 1
+      include(activity.placeId, day.id, activityOrder)
+      // A transport activity is one numbered itinerary item, even if it has several segments.
+      include(activity.transport?.fromPlaceId, day.id, activityOrder)
+      include(activity.transport?.toPlaceId, day.id, activityOrder)
+      for (const segment of activity.segments ?? []) {
+        include(segment.fromPlaceId, day.id, activityOrder)
+        include(segment.toPlaceId, day.id, activityOrder)
+      }
     }
 
-    // Keep source-only route endpoints discoverable when their activity was removed or absent.
-    for (const leg of day.legs) includeSegments(leg.segments)
+    for (const leg of day.legs) {
+      const originOrder = activityOrderById.get(leg.fromActivityId)
+      const destinationOrder = activityOrderById.get(leg.toActivityId)
+      for (const segment of leg.segments) {
+        include(segment.fromPlaceId, day.id, originOrder ?? 0)
+        include(segment.toPlaceId, day.id, destinationOrder ?? 0)
+      }
+    }
   }
   return order
 }
