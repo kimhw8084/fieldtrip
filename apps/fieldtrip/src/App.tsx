@@ -2513,7 +2513,7 @@ export default function App() {
       <nav className="mobile-nav" aria-label="Main navigation">
         <button type="button" className={section === "map" ? "active" : ""} onClick={() => { navigateToSection("map"); setSheet("compact") }}><MapPin size={17} /><span>{t("map")}</span></button>
         <button type="button" className={section === "plan" ? "active" : ""} onClick={() => { navigateToSection("plan"); setSheet("expanded") }}><CalendarDays size={17} /><span>{t("plan")}</span></button>
-        <button type="button" className={section === "today" ? "active" : ""} onClick={() => { navigateToSection("today"); setSheet("full") } }><Compass size={17} /><span>{t("today")}</span></button>
+        <button type="button" className={section === "today" ? "active" : ""} onClick={() => { navigateToSection("today"); setSheet("expanded") } }><Compass size={17} /><span>{t("today")}</span></button>
         <button type="button" className={section === "bookings" ? "active" : ""} onClick={() => { navigateToSection("bookings"); setSheet("expanded") }}><WalletCards size={17} /><span>{t("bookings")}</span></button>
         <button type="button" className={section === "more" ? "active" : ""} onClick={() => { navigateToSection("more"); setSheet("full") }}><MoreHorizontal size={17} /><span>{t("more")}</span></button>
       </nav>

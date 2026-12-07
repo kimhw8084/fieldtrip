@@ -7,6 +7,7 @@ import { legacyMigrationEvidence, migrateLegacyTrip } from "../src/domain/legacy
 import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities, nextTravelCheck } from "../src/domain/schedule"
 import { appStoreSchema } from "../src/domain/schema"
 import { buildWalkRouteBatch } from "../src/domain/route-batch"
+import { buildMapRouteFeatures, routeSegmentGeometryLabel } from "../src/domain/map-routes"
 import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers, offlineMapVectorSourceLayers } from "../src/domain/offline-map-limit"
 import { createConditionalScenario, createScenario, diffFromBaseline, moveActivity, setActivityFixed, setActivityStatus } from "../src/domain/scenarios"
 import type { Activity, DayPlan, Evidence, Scenario, Trip } from "../src/domain/model"
@@ -64,14 +65,43 @@ describe("legacy SF migration", () => {
 
   it("maps the canonical current source without hard-coded record counts or invented access facts", () => {
     const trip = migrateLegacyTrip()
-    const source = trip.legacySource?.files[0].payload as { markers: unknown[]; dates: unknown[]; timeline: unknown[]; legs: unknown[] }
+    const source = trip.legacySource?.files[0].payload as { markers: unknown[]; dates: unknown[]; timeline: unknown[]; legs: unknown[]; endpoint_anchors?: Record<string, { role?: string; privacy_classification?: string }> }
     const baseline = trip.scenarios.find((item) => item.id === trip.baseScenarioId)!
-    expect(trip.places).toHaveLength(source.markers.length)
+    const publicAnchors = Object.values(source.endpoint_anchors ?? {}).filter((anchor) => anchor.role === "ferry_embarkation" && anchor.privacy_classification !== "private_lodging_endpoint_redacted")
+    expect(trip.places).toHaveLength(source.markers.length + publicAnchors.length)
     expect(baseline.days).toHaveLength(source.dates.length)
     expect(baseline.days.flatMap((item) => item.activities)).toHaveLength(source.timeline.length)
     expect(source.legs).toHaveLength(legacyMigrationEvidence.legCount)
     expect(trip.places.every((place) => place.coordinate === null || (place.coordinate[0] !== 0 && place.coordinate[1] !== 0))).toBe(true)
     expect(trip.places.every((place) => Object.values(place.familyAccess).every((value) => value === null))).toBe(true)
+  })
+
+  it("keeps the public Alcatraz ferry and connected walk as explicit multimodal map segments", () => {
+    const trip = migrateLegacyTrip()
+    const day = trip.scenarios.find((item) => item.id === trip.baseScenarioId)!.days.find((item) => item.date.endsWith("-10-05"))!
+    const pier = trip.places.find((place) => place.id === "legacy-endpoint:pier-33-alcatraz-landing")!
+    const outbound = day.legs.find((leg) => leg.id === "CHG232_105_01")!
+    const returnAndWalk = day.legs.find((leg) => leg.id === "CHG232_105_02")!
+    const ferryOut = outbound.segments[0]
+    const [ferryReturn, walkingAccess] = returnAndWalk.segments
+    const [dockLongitude, dockLatitude] = ferryReturn.geometry!.at(-1)!
+    const [walkLongitude, walkLatitude] = walkingAccess.geometry![0]
+    const longitudeGapMeters = (walkLongitude - dockLongitude) * 111_320 * Math.cos((dockLatitude * Math.PI) / 180)
+    const latitudeGapMeters = (walkLatitude - dockLatitude) * 111_320
+    const routeFeatures = buildMapRouteFeatures([day], null, null).features
+
+    expect(pier).toMatchObject({ coordinate: [-122.40538, 37.80671], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null } })
+    expect(pier.evidence[0]).toMatchObject({ field: "coordinate", status: "unverified" })
+    expect(outbound.fromActivityId).toBe("chg204_105_pier_depart")
+    expect(outbound.toActivityId).toBe("chg204_105_alcatraz")
+    expect(ferryOut).toMatchObject({ mode: "ferry", fromPlaceId: pier.id, toPlaceId: "alcatraz", geometryQuality: "schematic", durationMinutes: null })
+    expect(routeSegmentGeometryLabel(ferryOut, "en")).toBe("schematic relation · not a route")
+    expect(returnAndWalk.fromActivityId).toBe("chg204_105_alcatraz")
+    expect(returnAndWalk.toActivityId).toBe("chg204_105_seals")
+    expect([ferryReturn.mode, walkingAccess.mode]).toEqual(["ferry", "walk"])
+    expect([ferryReturn.geometryQuality, walkingAccess.geometryQuality]).toEqual(["schematic", "reference"])
+    expect(Math.hypot(longitudeGapMeters, latitudeGapMeters)).toBeLessThan(5)
+    expect(routeFeatures.filter((feature) => feature.properties.legId === returnAndWalk.id).map((feature) => feature.properties.geometryQuality)).toEqual(["schematic", "reference"])
   })
 
   it("runs generic walking-route readiness against the independent migrated itinerary", () => {

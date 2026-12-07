@@ -15,8 +15,18 @@ type LegacyData = {
   trip: { sightseeing_window?: string; field_languages?: string[] }
   trip_identity: string
   operating_days?: Record<string, { nap_en?: string; leave_en?: string; recovery_en?: string }>
+  endpoint_anchors?: Record<string, LegacyEndpointAnchor>
   cost_cockpit?: unknown
   readiness_items?: unknown[]
+}
+
+type LegacyEndpointAnchor = {
+  lat: number
+  lon: number
+  role?: string
+  region?: string
+  privacy_classification?: string
+  coordinate_provenance?: string
 }
 
 type LegacyMarker = {
@@ -136,6 +146,47 @@ function makePlace(marker: LegacyMarker): Place {
   }
 }
 
+function isPublicEndpointAnchor(anchor: LegacyEndpointAnchor) {
+  return anchor.role === "ferry_embarkation" && anchor.privacy_classification !== "private_lodging_endpoint_redacted"
+}
+
+function endpointAnchorPlaceId(name: string) {
+  return `legacy-endpoint:${name.toLocaleLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`
+}
+
+function endpointPlaceId(name: string): string | null {
+  const marker = data.markers.find((item) => item.place_key === name || item.name === name)
+  if (marker) return marker.place_key
+  const anchor = data.endpoint_anchors?.[name]
+  return anchor && isPublicEndpointAnchor(anchor) ? endpointAnchorPlaceId(name) : null
+}
+
+function makePublicEndpointPlaces(): Place[] {
+  return Object.entries(data.endpoint_anchors ?? {}).flatMap(([name, anchor]) => {
+    if (!isPublicEndpointAnchor(anchor) || !Number.isFinite(anchor.lat) || !Number.isFinite(anchor.lon)) return []
+    return [{
+      id: endpointAnchorPlaceId(name),
+      name,
+      localName: null,
+      coordinate: [anchor.lon, anchor.lat],
+      coordinateKind: null,
+      address: null,
+      sourceUrl: null,
+      evidence: [sourceEvidence("coordinate", null, anchor.coordinate_provenance ?? "Explicit public embarkation anchor; exact vessel track is not asserted.")],
+      familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null },
+      photoIds: [],
+      legacySource: { endpointAnchor: anchor },
+    }]
+  })
+}
+
+function endpointTitleMatches(title: string, endpoint: string) {
+  const endpointTokens = endpoint.normalize("NFKC").toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const titleTokens = new Set(title.normalize("NFKC").toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+  const matches = endpointTokens.filter((token) => titleTokens.has(token)).length
+  return endpointTokens.length >= 2 && matches >= 2 && matches / endpointTokens.length >= 0.5
+}
+
 function makeActivity(item: LegacyTimelineItem): Activity {
   const title = item.title_en || item.title || "Imported activity"
   const window = strictWindow(item.time)
@@ -168,18 +219,20 @@ function makeActivity(item: LegacyTimelineItem): Activity {
   }
 }
 
-function makeLeg(leg: LegacyLeg): RouteLeg {
+function makeSegment(leg: LegacyLeg): Segment {
   const route = geometry[leg.leg_id]
   const quality = geometryQuality(route?.status ?? leg.geometry_kind)
-  const geometryLine = route?.status === "routed_osm" && route.coordinates?.length ? route.coordinates : null
+  const geometryLine = (route?.status === "routed_osm" || route?.status === "conceptual_ferry") && (route?.coordinates?.length ?? 0) >= 2 ? route?.coordinates ?? null : null
   const mode: Segment["mode"] = ["walk", "rail", "metro", "bus", "shuttle", "ropeway", "ferry", "flight", "bike", "drive", "taxi", "transfer"].includes(leg.mode)
     ? leg.mode as Segment["mode"]
     : "unknown"
   const durationMinutes = route?.duration_min_reference ?? null
-  const segment: Segment = {
+  return {
     id: `${leg.leg_id}:reference`,
     kind: mode === "walk" ? "walk" : "ride",
     mode,
+    fromPlaceId: endpointPlaceId(leg.from),
+    toPlaceId: endpointPlaceId(leg.to),
     departure: null,
     arrival: null,
     durationMinutes,
@@ -194,11 +247,16 @@ function makeLeg(leg: LegacyLeg): RouteLeg {
     sourceName: route?.source ?? leg.geometry_source ?? null,
     note: route?.endpoint_note ?? leg.source_limitation ?? leg.note_en ?? "",
   }
+}
+
+function makeLeg(leg: LegacyLeg): RouteLeg {
+  const segment = makeSegment(leg)
+  const quality = segment.geometryQuality
   return {
     id: leg.leg_id,
     fromActivityId: leg.from,
     toActivityId: leg.to,
-    mode,
+    mode: segment.mode,
     label: leg.label_en || leg.label || `${leg.from} → ${leg.to}`,
     segments: [segment],
     geometryQuality: quality,
@@ -216,19 +274,67 @@ function connectLegacyLegs(sourceLegs: LegacyLeg[], activities: Activity[]): Rou
     const toIndexes = activities.flatMap((activity, index) => activity.placeId === leg.to && activity.status !== "skipped" ? [index] : [])
     const pair = fromIndexes.flatMap((fromIndex) => toIndexes.filter((toIndex) => toIndex > fromIndex).map((toIndex) => ({ fromIndex, toIndex })))
       .sort((a, b) => (a.toIndex - a.fromIndex) - (b.toIndex - b.fromIndex))[0]
-    if (!pair) continue
-    connected.push({
-      ...makeLeg(leg),
-      fromActivityId: activities[pair.fromIndex].id,
-      toActivityId: activities[pair.toIndex].id,
-    })
+    if (pair) {
+      connected.push({
+        ...makeLeg(leg),
+        fromActivityId: activities[pair.fromIndex].id,
+        toActivityId: activities[pair.toIndex].id,
+      })
+      continue
+    }
+
+    const anchorId = endpointPlaceId(leg.from)
+    const firstTargetIndex = toIndexes[0]
+    if (!anchorId || firstTargetIndex === undefined || fromIndexes.length) continue
+
+    if (leg.mode === "ferry") {
+      const candidates = activities.slice(0, firstTargetIndex).flatMap((activity, index) =>
+        activity.kind === "transport" && !activity.placeId && activity.status !== "skipped" && endpointTitleMatches(activity.title, leg.from)
+          ? [{ activity, index }]
+          : [],
+      )
+      if (candidates.length !== 1) continue
+      connected.push({
+        ...makeLeg(leg),
+        fromActivityId: candidates[0].activity.id,
+        toActivityId: activities[firstTargetIndex].id,
+      })
+      continue
+    }
+
+    if (leg.mode === "walk") {
+      const previous = activities.slice(0, firstTargetIndex).map((activity, index) => ({ activity, index }))
+        .filter(({ activity }) => activity.status !== "skipped" && activity.placeId)
+        .at(-1)
+      const returnFerry = previous && sourceLegs.find((candidate) => candidate.mode === "ferry" && candidate.from === leg.from && candidate.to === previous.activity.placeId)
+      const returnCue = previous?.activity.targetTimeText?.match(/\breturn(?:ed)?\b/i)
+      const returnSegment = returnFerry ? makeSegment(returnFerry) : null
+      if (!previous || !returnFerry || !returnCue || returnSegment?.geometryQuality !== "schematic" || !returnSegment.geometry) continue
+      const reverseFerry: Segment = {
+        ...returnSegment,
+        id: `${returnFerry.leg_id}:return-schematic`,
+        fromPlaceId: endpointPlaceId(returnFerry.to),
+        toPlaceId: endpointPlaceId(returnFerry.from),
+        geometry: [...returnSegment.geometry].reverse(),
+        note: `${returnSegment.note} Return direction follows the explicit itinerary return cue; this remains a schematic endpoint connection, not a vessel track or schedule.`,
+      }
+      const walkingLeg = makeLeg(leg)
+      connected.push({
+        ...walkingLeg,
+        fromActivityId: previous.activity.id,
+        toActivityId: activities[firstTargetIndex].id,
+        label: `${data.markers.find((marker) => marker.place_key === previous.activity.placeId)?.name ?? previous.activity.title} → ${data.markers.find((marker) => marker.place_key === activities[firstTargetIndex].placeId)?.name ?? activities[firstTargetIndex].title}`,
+        segments: [reverseFerry, ...walkingLeg.segments],
+        geometryQuality: "reference",
+      })
+    }
   }
   return connected
 }
 
 export function migrateLegacyTrip(): Trip {
   const scenarioId = "baseline:sf"
-  const places = data.markers.map(makePlace)
+  const places = [...data.markers.map(makePlace), ...makePublicEndpointPlaces()]
   const days: DayPlan[] = data.dates.map((date) => {
     const sourceDay = data.timeline.filter((item) => item.date_key === date.key)
     const activities = sourceDay.map(makeActivity)
@@ -285,7 +391,7 @@ export const legacyMigrationEvidence = {
   sourceSha256: LEGACY_DATA_SHA256,
   geometryFile: "data/route_geometry_cache.json",
   geometrySha256: LEGACY_GEOMETRY_SHA256,
-  placeCount: data.markers.length,
+  placeCount: data.markers.length + makePublicEndpointPlaces().length,
   dateCount: data.dates.length,
   timelineCount: data.timeline.length,
   legCount: data.legs.length,

@@ -56,9 +56,9 @@ describe("walking route batch planner", () => {
     const placeJobs = buildPlaceResolutionJobs(trip.places)
 
     expect({ days: baseline.days.length, activities: baseline.days.reduce((sum, day) => sum + day.activities.length, 0), places: trip.places.length, coordinates: coordinateCount })
-      .toEqual({ days: 11, activities: 93, places: 39, coordinates: 39 })
+      .toEqual({ days: 11, activities: 93, places: 40, coordinates: 40 })
     expect({ walkingLegs: walkingLegs.length, walkingRouteGeometry: routeGeometryCount, eligibleWalkingRouteJobs: readyRoutes.length, unresolvedPlaceResolutionJobs: placeJobs.length })
-      .toEqual({ walkingLegs: 13, walkingRouteGeometry: 12, eligibleWalkingRouteJobs: 1, unresolvedPlaceResolutionJobs: 0 })
+      .toEqual({ walkingLegs: 14, walkingRouteGeometry: 13, eligibleWalkingRouteJobs: 1, unresolvedPlaceResolutionJobs: 0 })
     expect(readyRoutes.every((route) => trip.places.some((place) => place.id === route.fromPlaceId && place.coordinate?.[0] === route.fromCoordinate[0])
       && trip.places.some((place) => place.id === route.toPlaceId && place.coordinate?.[0] === route.toCoordinate[0]))).toBe(true)
   })

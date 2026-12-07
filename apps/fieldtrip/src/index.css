@@ -790,8 +790,9 @@ a { color: inherit; }
   .app-shell[data-sheet="compact"] { --sheet-height: 29dvh; }
   .app-shell[data-sheet="expanded"] { --sheet-height: 59dvh; }
   .app-shell[data-sheet="full"] { --sheet-height: calc(100dvh - 61px - env(safe-area-inset-top)); }
+  .app-shell[data-section="today"][data-sheet="expanded"] { --sheet-height: 52dvh; }
   .app-shell[data-section="map"][data-sheet="compact"] .plan-pane:not(.pane-special) { height: 28dvh; }
-  .app-shell[data-section="today"] .plan-pane, .app-shell[data-section="more"] .plan-pane { height: calc(100dvh - 51px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); bottom: calc(58px + env(safe-area-inset-bottom)); border-radius: 13px 13px 0 0; }
+  .app-shell[data-section="more"] .plan-pane { height: calc(100dvh - 51px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); bottom: calc(58px + env(safe-area-inset-bottom)); border-radius: 13px 13px 0 0; }
   .app-shell[data-section="bookings"][data-sheet="expanded"] { --sheet-height: max(44dvh, 380px); }
   .app-shell[data-section="bookings"] .plan-pane { height: min(var(--sheet-height, 44dvh), calc(100dvh - 51px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); bottom: calc(58px + env(safe-area-inset-bottom)); border-radius: 13px 13px 0 0; }
   .app-shell[data-section="bookings"] .map-top-controls, .app-shell[data-section="bookings"] .map-provider-note, .app-shell[data-section="bookings"] .map-route-tray, .app-shell[data-section="bookings"] .time-scrubber { display: none; }
