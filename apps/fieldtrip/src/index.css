@@ -149,6 +149,23 @@ a { color: inherit; }
 .app-shell[data-section="more"] .map-route-tray { display: none; }
 .map-tray-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 1px 3px 8px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 12px; }
 .map-tray-title small { max-width: 150px; color: var(--soft-text); font-size: var(--ft-type-caption); font-weight: 450; text-align: right; }
+.map-geometry-key { border-bottom: 1px solid var(--line); color: var(--soft-text); font-size: var(--ft-type-micro); }
+.map-geometry-key summary { width: fit-content; min-height: 28px; display: flex; align-items: center; padding: 0 3px; cursor: pointer; text-underline-offset: 3px; }
+.map-geometry-key summary:hover, .map-geometry-key[open] summary { color: var(--foreground); }
+.map-geometry-key summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.map-geometry-key-items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 9px; padding: 2px 3px 8px; }
+.map-geometry-key-item { min-width: 0; display: flex; align-items: center; gap: 5px; line-height: 1.25; }
+.map-key-line { width: 21px; height: 0; flex: 0 0 21px; border-top: 2px solid var(--foreground); }
+.map-key-line.reference { border-top-style: dashed; }
+.map-key-line.schematic { border-top-style: dotted; }
+.map-key-line.baseline { border-color: var(--soft-text); border-top-style: dashed; opacity: .7; }
+.map-key-unknown { width: 21px; flex: 0 0 21px; color: var(--soft-text); font-style: normal; text-align: center; opacity: .6; }
+.map-key-direction { width: 21px; flex: 0 0 21px; color: var(--foreground); font-size: 15px; font-style: normal; line-height: 1; text-align: center; }
+@media (max-width: 720px) {
+  .map-geometry-key-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; padding-bottom: 6px; }
+  .map-geometry-key-item { gap: 4px; font-size: 9px; white-space: nowrap; }
+  .map-key-line, .map-key-unknown, .map-key-direction { width: 18px; flex-basis: 18px; }
+}
 .map-filter-strip { display: flex; gap: 3px; overflow-x: auto; padding: 5px 1px 3px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
 .map-filter-strip::-webkit-scrollbar { display: none; }
 .map-filter-chip { min-width: 34px; min-height: 28px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 7px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--soft-text); font-size: var(--ft-type-micro); font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; }
