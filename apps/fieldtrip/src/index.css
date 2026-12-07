@@ -861,9 +861,12 @@ a { color: inherit; }
   .map-pack-alert span { flex-basis: 100%; }
   .map-pack-alert button { flex: 1; }
   .map-route-tray { bottom: calc(var(--map-sheet-clearance, calc(var(--sheet-height, 58dvh) + 58px + env(safe-area-inset-bottom))) + 14px); left: 10px; width: min(310px, calc(100% - 20px)); max-height: 25%; padding: 6px; }
-  .app-shell[data-section="map"][data-sheet="compact"] .map-route-tray { width: calc(50% - 15px); }
+  .app-shell[data-section="map"][data-sheet="compact"] .map-route-tray { width: calc(64% - 12px); }
   .app-shell[data-section="map"][data-sheet="compact"] .map-tray-title > span { white-space: nowrap; }
-  .app-shell[data-section="map"][data-sheet="expanded"] .map-route-tray { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(50% - 15px); max-height: 15%; }
+  .app-shell[data-section="map"][data-sheet="compact"] .map-route-geometry-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .app-shell[data-section="map"][data-sheet="compact"] .map-route-geometry-compact { display: inline; }
+  .app-shell[data-section="map"][data-sheet="compact"] .scrubber-heading > span { display: none; }
+  .app-shell[data-section="map"][data-sheet="expanded"] .map-route-tray { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(64% - 12px); max-height: 18%; }
   .app-shell[data-section="map"][data-sheet="expanded"] .map-tray-title { align-items: center; gap: 4px; padding-bottom: 4px; font-size: var(--ft-type-control); }
   .app-shell[data-section="map"][data-sheet="expanded"] .map-tray-title span { flex: 0 0 auto; white-space: nowrap; }
   .app-shell[data-section="map"][data-sheet="expanded"] .map-tray-title small { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -886,17 +889,21 @@ a { color: inherit; }
   .map-tray-more { min-height: 40px; }
   .route-tray-mark { width: 16px; height: 16px; flex-basis: 16px; font-size: var(--ft-type-control); }
   .map-filter-strip { gap: 2px; padding-block: 3px; }
-  .map-filter-chip { min-width: 32px; min-height: 30px; padding-inline: 6px; font-size: var(--ft-type-micro); }
+  .map-filter-chip { min-width: 32px; min-height: 36px; padding-inline: 6px; font-size: var(--ft-type-micro); }
+  .map-route-tray .map-filter-strip.mode-filter-strip { scrollbar-width: thin; }
+  .map-route-tray .map-filter-strip.mode-filter-strip::-webkit-scrollbar { display: block; height: 2px; }
+  .map-route-tray .map-filter-strip.mode-filter-strip::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--line-strong); }
   .route-tray-copy strong { font-size: var(--ft-type-caption); }
   .route-tray-copy small { font-size: var(--ft-type-micro); }
   .route-tray-copy small.route-tray-day { font-size: 9px; }
   .time-scrubber { right: 10px; bottom: calc(var(--map-sheet-clearance, calc(var(--sheet-height, 58dvh) + 58px + env(safe-area-inset-bottom))) + 14px); width: min(250px, 62%); padding: 7px 9px 5px; }
-  .app-shell[data-section="map"][data-sheet="compact"] .time-scrubber { width: calc(50% - 15px); }
+  .app-shell[data-section="map"][data-sheet="compact"] .time-scrubber { width: calc(36% - 12px); }
   .app-shell[data-section="map"][data-sheet="compact"] .scrubber-label-full { display: none; }
   .app-shell[data-section="map"][data-sheet="compact"] .scrubber-label-short { display: inline; }
-  .app-shell[data-section="map"][data-sheet="expanded"] .time-scrubber { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(50% - 15px); }
+  .app-shell[data-section="map"][data-sheet="expanded"] .time-scrubber { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(36% - 12px); }
   .app-shell[data-section="map"][data-sheet="expanded"] .scrubber-label-full { display: none; }
   .app-shell[data-section="map"][data-sheet="expanded"] .scrubber-label-short { display: inline; }
+  .app-shell[data-section="map"][data-sheet="expanded"] .scrubber-heading > span { display: none; }
   .app-shell[data-section="plan"][data-sheet="expanded"] .time-scrubber, .app-shell[data-section="plan"][data-sheet="full"] .time-scrubber { display: none; }
   .app-shell[data-section="map"][data-sheet="full"] .time-scrubber { display: none; }
   .scrubber-heading { font-size: var(--ft-type-micro); }
