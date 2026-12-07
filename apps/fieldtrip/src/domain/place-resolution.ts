@@ -242,10 +242,11 @@ export function automaticPlaceResolutionCandidate(
   maxDistanceMeters = 2_500,
 ): PlaceResolutionCandidate | null {
   if (!job.geographicBias || !Number.isFinite(maxDistanceMeters) || maxDistanceMeters < 0) return null
-  const exactMatches = candidates.filter((candidate) => placeResolutionMatch(job.place, candidate) === "strong")
-  if (exactMatches.length !== 1) return null
-  const [candidate] = exactMatches
-  return distanceMeters(job.geographicBias, candidate.coordinate) <= maxDistanceMeters ? candidate : null
+  const nearbyExactMatches = candidates.filter((candidate) =>
+    placeResolutionMatch(job.place, candidate) === "strong"
+      && distanceMeters(job.geographicBias!, candidate.coordinate) <= maxDistanceMeters,
+  )
+  return nearbyExactMatches.length === 1 ? nearbyExactMatches[0] : null
 }
 
 export function placeResolutionCacheKey(endpoint: string, query: string, language: string, geographicBias: PlaceCoordinate | null = null): string {

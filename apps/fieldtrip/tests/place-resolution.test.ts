@@ -142,6 +142,15 @@ describe("optional place coordinate resolution", () => {
     expect(automaticPlaceResolutionCandidate(job, [{ ...candidate, coordinate: [141.5, 43.06] }])).toBeNull()
   })
 
+  it("uses geographic context to discard exact-name duplicates outside the itinerary area", () => {
+    const job = buildPlaceResolutionJobs([place()], new Map([["place-a", [141.35, 43.06]]]))[0]
+    const nearby = parsePlaceResolutionCandidates([{ osm_type: "node", osm_id: 5, lon: 141.351, lat: 43.061, display_name: "例駅, Example city" }])[0]
+    const distant = { ...nearby, osmId: 6, coordinate: [140.9, 43.1] as [number, number] }
+    const nearbyDuplicate = { ...nearby, osmId: 7, coordinate: [141.352, 43.061] as [number, number] }
+    expect(automaticPlaceResolutionCandidate(job, [nearby, distant])).toEqual(nearby)
+    expect(automaticPlaceResolutionCandidate(job, [nearby, nearbyDuplicate])).toBeNull()
+  })
+
   it("caches provider results locally under an opaque key and expires them", () => {
     const values = new Map<string, string>()
     const storage = {
