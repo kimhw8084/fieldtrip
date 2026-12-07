@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, mapSegmentCoordinates, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -27,6 +27,34 @@ const day = {
 } as DayPlan
 
 describe("segment-level map geometry", () => {
+  it("numbers first itinerary visits in chronological order, including route-only stops and excluding skipped places", () => {
+    const origin = { id: "activity-a", placeId: "place-a", status: "planned" } as Activity
+    const destination = { id: "activity-b", placeId: "place-b", status: "planned" } as Activity
+    const skipped = { id: "activity-skipped", placeId: "place-skipped", status: "skipped" } as Activity
+    const sourcedRoute = { ...first, fromPlaceId: "place-a", toPlaceId: "place-b" }
+    const firstDay = {
+      ...day,
+      activities: [origin, destination, skipped],
+      legs: [{ ...leg, fromActivityId: origin.id, toActivityId: destination.id, segments: [sourcedRoute] }],
+    }
+    const secondDay = {
+      ...day,
+      id: "day-b",
+      date: "2027-01-02",
+      activities: [
+        { id: "activity-c", placeId: "place-c", status: "planned" },
+        { id: "activity-repeat", placeId: "place-a", status: "planned" },
+      ] as Activity[],
+      legs: [],
+    }
+
+    expect([...mapStopOrderByPlaceId([firstDay, secondDay])]).toEqual([
+      ["place-a", 1],
+      ["place-b", 2],
+      ["place-c", 3],
+    ])
+  })
+
   it("does not present an unrecorded connection as a transfer", () => {
     const unknownConnector: Segment = { ...missing, id: "unknown-connector", mode: "unknown", kind: "transfer" }
     expect(routeJourneyLabel([unknownConnector], "en")).toBe("Journey not recorded")

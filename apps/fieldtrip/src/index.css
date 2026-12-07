@@ -198,6 +198,8 @@ a { color: inherit; }
 .map-place-hit:focus-visible { outline: 2px solid var(--foreground); outline-offset: 1px; }
 .map-place-dot { position: relative; z-index: 2; display: block; width: 13px; height: 13px; border: 3px solid white; border-radius: 50%; background: var(--day-accent, #51708b); box-shadow: 0 1px 5px rgb(0 0 0 / 30%); }
 .map-place-dot.is-selected { width: 18px; height: 18px; border-width: 3px; outline: 2px solid var(--foreground); }
+.map-place-dot.has-stop-order { display: grid; width: 22px; height: 22px; place-items: center; border: 2px solid var(--panel); background: var(--foreground); color: var(--panel); box-shadow: 0 0 0 2px var(--day-accent), 0 1px 5px rgb(0 0 0 / 30%); font-size: 9px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.map-place-dot.has-stop-order.is-selected { width: 26px; height: 26px; outline: 2px solid var(--foreground); outline-offset: 1px; }
 .time-scrubber { position: absolute; right: 14px; bottom: 14px; z-index: 3; width: min(300px, 38%); padding: 10px 12px 8px; border: 1px solid rgb(0 0 0 / 8%); border-radius: 8px; background: var(--panel); box-shadow: 0 2px 10px rgb(0 0 0 / 9%); }
 .scrubber-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ft-type-control); }
 .scrubber-heading > span { min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--soft-text); }

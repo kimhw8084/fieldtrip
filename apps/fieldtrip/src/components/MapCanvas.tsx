@@ -6,7 +6,7 @@ import { PMTiles, Protocol } from "pmtiles"
 import type { Feature, FeatureCollection, Point as GeoJSONPoint } from "geojson"
 import type { DayPlan, Place } from "@/domain/model"
 import { selectedRouteCoordinates, type MapCoordinate } from "@/domain/map-camera"
-import { buildMapRouteFeatures, mapSegmentCoordinates, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
+import { buildMapRouteFeatures, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
 import { connectionTiming } from "@/domain/schedule"
 import type { OfflineMapPack } from "@/lib/database"
 import { IndexedDbPackSource } from "@/lib/offline-pmtiles"
@@ -545,6 +545,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
     ]))
     return places.filter((place) => ids.has(place.id) && place.coordinate)
   }, [places, shownDays, comparisonVisibleDays])
+  const stopOrderByPlaceId = useMemo(() => mapStopOrderByPlaceId(shownDays), [shownDays])
   const activePlacesRef = useRef(activePlaces)
   const layoutKeyRef = useRef(layoutKey)
   const selectedActivity = shownDays.flatMap((shownDay) => shownDay.activities).find((activity) => activity.id === selectedActivityId) ?? null
@@ -972,13 +973,19 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       const element = document.createElement("button")
       element.type = "button"
       element.className = "map-place-hit"
+      element.dataset.placeId = place.id
+      const stopOrder = stopOrderByPlaceId.get(place.id)
+      if (stopOrder !== undefined) element.dataset.stopOrder = String(stopOrder)
       const [offsetX, offsetY] = offsets[index]
       const isDisplaced = offsetX !== 0 || offsetY !== 0
       const offsetDescription = locale === "ko"
         ? "겹치는 점을 분리하려고 핀을 이동했습니다. 작은 점이 저장된 좌표입니다."
         : "Pin offset to separate overlapping points; the small dot marks the stored coordinate."
-      element.setAttribute("aria-label", `${index + 1}. ${place.name}${isDisplaced ? `. ${offsetDescription}` : ""}`)
-      element.title = isDisplaced ? `${place.name} · ${offsetDescription}` : place.name
+      const visitOrderLabel = stopOrder === undefined
+        ? (locale === "ko" ? "방문 순서 미확인" : "Visit order unknown")
+        : locale === "ko" ? `방문 순서 ${stopOrder}` : `Stop ${stopOrder}`
+      element.setAttribute("aria-label", `${visitOrderLabel}: ${place.name}${isDisplaced ? `. ${offsetDescription}` : ""}`)
+      element.title = `${visitOrderLabel} · ${place.name}${isDisplaced ? ` · ${offsetDescription}` : ""}`
       const leaderX = -offsetX
       const leaderY = -offsetY
       element.style.setProperty("--leader-x", `${leaderX}px`)
@@ -986,7 +993,8 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       element.style.setProperty("--leader-length", `${Math.hypot(leaderX, leaderY)}px`)
       element.style.setProperty("--leader-angle", `${Math.atan2(leaderY, leaderX)}rad`)
       const point = document.createElement("span")
-      point.className = `map-place-dot${place.id === day.activities.find((activity) => activity.id === selectedActivityId)?.placeId ? " is-selected" : ""}`
+      point.className = `map-place-dot${stopOrder === undefined ? "" : " has-stop-order"}${place.id === day.activities.find((activity) => activity.id === selectedActivityId)?.placeId ? " is-selected" : ""}`
+      if (stopOrder !== undefined) point.textContent = String(stopOrder)
       const placeDayIndex = shownDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
       const stableDayIndex = sourceDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
       point.style.setProperty("--day-accent", routePalette[Math.max(0, stableDayIndex >= 0 ? stableDayIndex : placeDayIndex) % routePalette.length])
@@ -1004,7 +1012,7 @@ export function MapCanvas({ day, allDays, comparisonDays, layoutKey, places, sel
       })
       return new Marker({ element, anchor: "center", offset: new MapPoint(offsetX, offsetY) }).setLngLat(place.coordinate!).addTo(map)
     })
-  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, selectedActivityId, shownDays, sourceDays])
+  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, selectedActivityId, shownDays, sourceDays, stopOrderByPlaceId])
 
   useEffect(() => {
     const map = mapRef.current

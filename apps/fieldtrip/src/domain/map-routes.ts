@@ -1,5 +1,5 @@
 import type { Feature, FeatureCollection, LineString } from "geojson"
-import type { DayPlan, Segment } from "./model"
+import type { DayPlan, RouteLeg, Segment } from "./model"
 import type { Locale } from "./labels"
 
 export type MapCoordinate = [longitude: number, latitude: number]
@@ -152,6 +152,44 @@ function segmentsForDay(day: DayPlan) {
     ...day.legs.flatMap((leg) => leg.segments),
     ...day.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => activity.segments ?? []),
   ]
+}
+
+/** Assign each mapped place its first visit order in the visible itinerary. */
+export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, number> {
+  const order = new Map<string, number>()
+  let nextOrder = 1
+  const include = (placeId: string | null | undefined) => {
+    if (!placeId || order.has(placeId)) return
+    order.set(placeId, nextOrder++)
+  }
+  const includeSegments = (segments: Segment[]) => {
+    for (const segment of segments) {
+      include(segment.fromPlaceId)
+      include(segment.toPlaceId)
+    }
+  }
+
+  for (const day of days) {
+    const legsByOrigin = new Map<string, RouteLeg[]>()
+    for (const leg of day.legs) {
+      const legs = legsByOrigin.get(leg.fromActivityId) ?? []
+      legs.push(leg)
+      legsByOrigin.set(leg.fromActivityId, legs)
+    }
+
+    for (const activity of day.activities) {
+      if (activity.status === "skipped") continue
+      includeSegments(activity.segments ?? [])
+      include(activity.transport?.fromPlaceId)
+      include(activity.transport?.toPlaceId)
+      include(activity.placeId)
+      for (const leg of legsByOrigin.get(activity.id) ?? []) includeSegments(leg.segments)
+    }
+
+    // Keep source-only route endpoints discoverable when their activity was removed or absent.
+    for (const leg of day.legs) includeSegments(leg.segments)
+  }
+  return order
 }
 
 export function routeGeometryCoverage(days: DayPlan[], modeFilter: ReadonlySet<string> | null = null) {

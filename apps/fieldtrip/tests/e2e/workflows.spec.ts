@@ -1498,6 +1498,19 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await activate(page, page.getByRole("button", { name: "Trip map" }))
   const mapFrame = page.locator(".map-frame")
   await expect(mapFrame).toHaveAttribute("data-visible-days", "5")
+  const firstPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-a"]')
+  const secondPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-b"]')
+  const thirdPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-c"]')
+  await expect(firstPlaceMarker).toHaveAttribute("data-stop-order", "1")
+  await expect(firstPlaceMarker).toHaveAttribute("aria-label", /Stop 1: Example Garden/)
+  await expect(thirdPlaceMarker).toHaveAttribute("data-stop-order", "2")
+  // Skipping the second stop replans it later; its pin follows the updated itinerary sequence.
+  await expect(secondPlaceMarker).toHaveAttribute("data-stop-order", "5")
+  if (testInfo.project.name === "chromium") {
+    await expect(mapFrame).toHaveAttribute("data-map-idle", "true")
+    await expect(page.getByTestId("map-status")).not.toContainText("Loading map")
+    await page.screenshot({ path: "evidence/screenshots/trip-map-stop-order.png", fullPage: false })
+  }
   const modeFilters = page.locator(".mode-filter-strip .map-filter-chip")
   await expect(modeFilters).toHaveCount(4)
   await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="bus"]'))
