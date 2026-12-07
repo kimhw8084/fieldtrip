@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
+import { isSourceAddressField } from "./source-normalization"
 import type {
   Activity,
   ActivityKind,
@@ -50,6 +51,8 @@ type ParsedRow = {
   kind: ActivityKind
   transportMode: TransportMode | null
   sourceModeLabel: string | null
+  placeLabel: string | null
+  placeAddress: string | null
   endpoints: { from: string; to: string } | null
   start: string | null
   end: string | null
@@ -123,6 +126,14 @@ function cells(line: string): string[] {
 
 function isSeparator(line: string): boolean {
   return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(line.trim())
+}
+
+function placeColumn(headers: string[]): number {
+  return headers.findIndex((header) => /^(?:place|place name|location|venue|stop name|site|장소|장소명|위치|방문지|방문 장소)$/iu.test(header.trim()))
+}
+
+function addressColumn(headers: string[]): number {
+  return headers.findIndex((header) => isSourceAddressField(header) || /^(?:place|venue)_address$/iu.test(header.normalize("NFKC").replace(/([a-z0-9])([A-Z])/gu, "$1_$2").trim().replace(/[\s-]+/gu, "_").toLowerCase()) || /^(?:주소|도로명주소|상세주소|장소주소)$/u.test(header.trim().replace(/\s+/gu, "")))
 }
 
 function parseDay(value: string, previous: DayToken | null): DayToken | null {
@@ -299,7 +310,7 @@ function parseSectionedMarkdown(
   const rows: ParsedRow[] = []
   let currentDay: { day: DayToken; label: string } | null = null
   let sectionOrdinal = 0
-  let columns: { window: number; mode: number; activity: number; priority: number } | null = null
+  let columns: { window: number; mode: number; activity: number; priority: number; place: number; address: number } | null = null
 
   for (let index = 0; index < lines.length; index += 1) {
     const heading = lines[index].match(/^##\s+(.+?)\s*$/)
@@ -330,15 +341,17 @@ function parseSectionedMarkdown(
       const activity = headers.findIndex((header) => /activity|transfer|stop|itinerary item|경험|행동|내용|일정/.test(header))
       const mode = headers.findIndex((header) => /mode|transport|수단|교통/.test(header))
       const priorityColumn = headers.findIndex((header) => /priority|우선순위/.test(header))
+      const place = placeColumn(headers)
+      const address = addressColumn(headers)
       if (window < 0 || activity < 0) continue
-      columns = { window, mode, activity, priority: priorityColumn }
+      columns = { window, mode, activity, priority: priorityColumn, place, address }
       continue
     }
 
     const line = lines[index].trim()
     if (isSeparator(line)) continue
     const row = cells(line)
-    const maxIndex = Math.max(columns.window, columns.mode, columns.activity, columns.priority)
+    const maxIndex = Math.max(columns.window, columns.mode, columns.activity, columns.priority, columns.place, columns.address)
     if (row.length <= maxIndex) continue
     const activity = toText(row[columns.activity]).slice(0, 500)
     if (!activity) continue
@@ -357,6 +370,8 @@ function parseSectionedMarkdown(
       kind: activityKind(mode ? `${mode} ${activity}` : activity),
       transportMode: sourceTransportMode(mode || activity),
       sourceModeLabel: mode || null,
+      placeLabel: columns.place >= 0 ? toText(row[columns.place]).slice(0, 500) || null : null,
+      placeAddress: columns.address >= 0 ? toText(row[columns.address]).slice(0, 800) || null : null,
       endpoints: explicitEndpoints(activity),
       start: times.start,
       end: times.end,
@@ -389,6 +404,8 @@ function parseMarkdown(source: string): ParsedMarkdown {
     activity: number
     priority: number
     mode: number
+    place: number
+    address: number
   } | null = null
   let tableStart = -1
   for (let index = 0; index < lines.length; index += 1) {
@@ -403,8 +420,10 @@ function parseMarkdown(source: string): ParsedMarkdown {
     )
     const rank = headers.findIndex((header) => /priority/.test(header))
     const mode = headers.findIndex((header) => /mode|transport|수단|교통/.test(header))
+    const place = placeColumn(headers)
+    const address = addressColumn(headers)
     if ([day, window, activity, rank].every((value) => value >= 0)) {
-      columnIndexes = { day, window, activity, priority: rank, mode }
+      columnIndexes = { day, window, activity, priority: rank, mode, place, address }
       tableStart = index + 1
       break
     }
@@ -427,7 +446,9 @@ function parseMarkdown(source: string): ParsedMarkdown {
       columnIndexes.window,
       columnIndexes.activity,
       columnIndexes.priority,
-      columnIndexes.mode
+      columnIndexes.mode,
+      columnIndexes.place,
+      columnIndexes.address
     )
     if (row.length <= maxIndex) continue
     const title = toText(row[columnIndexes.activity]).slice(0, 500)
@@ -455,6 +476,8 @@ function parseMarkdown(source: string): ParsedMarkdown {
       kind: activityKind(sourceModeLabel ? `${sourceModeLabel} ${title}` : title),
       transportMode: sourceTransportMode(sourceModeLabel || title),
       sourceModeLabel: sourceModeLabel || null,
+      placeLabel: columnIndexes.place >= 0 ? toText(row[columnIndexes.place]).slice(0, 500) || null : null,
+      placeAddress: columnIndexes.address >= 0 ? toText(row[columnIndexes.address]).slice(0, 800) || null : null,
       endpoints: explicitEndpoints(title),
       start: times.start,
       end: times.end,
@@ -594,31 +617,49 @@ export function importMarkdownItinerary(
   const activitiesByDay = new Map<number, Activity[]>()
   const endpointPlaces = new Map<string, Place>()
   const importedAt = (options.now ?? new Date()).toISOString()
-  const endpointPlaceId = (name: string) => {
-    const key = endpointKey(name)
+  const sourcePlaceId = (name: string, address: string | null, isEndpoint: boolean) => {
+    const key = `${endpointKey(name)}\u0000${address ? endpointKey(address) : ""}`
     const existing = endpointPlaces.get(key)
     if (existing) return existing.id
     const id = `md-place-${hash(key).slice(0, 24)}`
+    const sourceName = (options.fileName ?? "Local Markdown itinerary").slice(0, 240)
+    const nameEvidence: Evidence = {
+      id: `markdown-place:${hash(`${sourceHash}:${key}`).slice(0, 32)}`,
+      field: isEndpoint ? "source_endpoint_name" : "source_place_name",
+      sourceUrl: null,
+      sourceName,
+      observedAt: importedAt,
+      validUntil: null,
+      status: "planned",
+      note: isKoreanSource
+        ? isEndpoint
+          ? "원본 일정의 명시적 화살표에서 추출한 장소 이름입니다. 장소 식별, 좌표, 출입구는 확인되지 않았습니다."
+          : "원본 위치 열에서 가져온 장소 이름입니다. 좌표와 출입구는 확인되지 않았습니다."
+        : isEndpoint
+          ? "Place label extracted from an explicit itinerary arrow. Place identity, coordinates, and entrance remain unverified."
+          : "Place label copied from an explicit source column. Coordinates and entrance remain unverified.",
+    }
+    const addressEvidence: Evidence[] = address ? [{
+      id: `markdown-address:${hash(`${sourceHash}:${key}`).slice(0, 32)}`,
+      field: "address",
+      sourceUrl: null,
+      sourceName,
+      observedAt: importedAt,
+      validUntil: null,
+      status: "planned",
+      note: isKoreanSource
+        ? "원본 파일에 명시된 주소입니다. 장소 출입구와 현재 주소는 별도로 확인하지 않았습니다."
+        : "Address copied from an explicit source column. The venue entrance and current address were not independently verified.",
+    }] : []
     const place: Place = {
       id,
       name,
       localName: null,
       coordinate: null,
       coordinateKind: null,
-      address: null,
+      address,
       sourceUrl: null,
-      evidence: [{
-        id: `markdown-endpoint:${hash(`${sourceHash}:${key}`).slice(0, 32)}`,
-        field: "source_endpoint_name",
-        sourceUrl: null,
-        sourceName: (options.fileName ?? "Local Markdown itinerary").slice(0, 240),
-        observedAt: importedAt,
-        validUntil: null,
-        status: "planned",
-        note: isKoreanSource
-          ? "원본 일정의 명시적 화살표에서 추출한 장소 이름입니다. 장소 식별, 좌표, 출입구는 확인되지 않았습니다."
-          : "Place label extracted from an explicit itinerary arrow. Place identity, coordinates, and entrance remain unverified.",
-      }],
+      evidence: [nameEvidence, ...addressEvidence],
       familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null },
       photoIds: [],
     }
@@ -626,11 +667,12 @@ export function importMarkdownItinerary(
     return id
   }
   for (const [index, row] of parsed.rows.entries()) {
-    const fromPlaceId = row.transportMode && row.endpoints ? endpointPlaceId(row.endpoints.from) : null
-    const toPlaceId = row.transportMode && row.endpoints ? endpointPlaceId(row.endpoints.to) : null
+    const fromPlaceId = row.transportMode && row.endpoints ? sourcePlaceId(row.endpoints.from, null, true) : null
+    const toPlaceId = row.transportMode && row.endpoints ? sourcePlaceId(row.endpoints.to, null, true) : null
+    const activityPlaceId = row.placeLabel ? sourcePlaceId(row.placeLabel, row.placeAddress, false) : null
     const activity: Activity = {
       id: `md-activity-${index + 1}`,
-      placeId: null,
+      placeId: activityPlaceId,
       title: row.title,
       localTitle: null,
       kind: row.kind,

@@ -1053,10 +1053,17 @@ export default function App() {
         observedAt, validUntil: null, status: "unverified",
         note: `Selected place match: ${candidate.displayName}. ${candidate.sourceKind === "local_reference" ? `Imported from ${candidate.referenceFile} (SHA-256 ${candidate.referenceSha256}). ` : ""}Unverified representative point; this does not confirm a venue entrance, route, schedule, winter path or family access.`,
       }
+      const addressEvidence: Evidence | null = !place.address && candidate.address ? {
+        id: `address:${id()}`, field: "address", sourceUrl: candidate.sourceUrl,
+        sourceName: candidate.sourceKind === "openstreetmap" ? "OpenStreetMap place resolution candidate" : `Attached GeoJSON reference · ${candidate.sourceName ?? candidate.referenceFile}`,
+        observedAt, validUntil: null, status: "unverified",
+        note: `Address copied from the selected place source: ${candidate.address}. It remains unverified.`,
+      } : null
+      if (!place.address && candidate.address) place.address = candidate.address
       place.coordinate = [...candidate.coordinate]
       place.coordinateKind = "representative_point"
-      place.evidence = [...place.evidence.filter((item) => item.field !== "coordinate"), evidence]
-      nextTrip.evidence.push(evidence)
+      place.evidence = [...place.evidence.filter((item) => item.field !== "coordinate"), evidence, ...(addressEvidence ? [addressEvidence] : [])]
+      nextTrip.evidence.push(evidence, ...(addressEvidence ? [addressEvidence] : []))
       savedPlaceIds.push(place.id)
     }
     if (!savedPlaceIds.length) return []

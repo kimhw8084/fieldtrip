@@ -385,8 +385,8 @@ test("a saved trip reopens map-first on mobile Safari", async ({ page }, testInf
   await expect(page.getByRole("button", { name: "Map", exact: true })).toHaveClass(/active/)
 })
 
-test("Markdown drafts import locally with route unknowns and editable fixed events", async ({ page }) => {
-  const markdown = `# Synthetic family plan\n\nDate/time local Asia/Tokyo.\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 1 Mar 10 | 08:00–08:30 | Synthetic train to museum | P0 |\n| 1 | 08:30–09:00 | Synthetic walk to entrance | P1 |\n| 2 Mar 11 | TBD | Synthetic family rest | P1 |`
+test("Markdown drafts import explicit addresses, route unknowns, and editable fixed events", async ({ page }) => {
+  const markdown = `# Synthetic family plan\n\nDate/time local Asia/Tokyo.\n\n| Day | Window | Activity | Priority | Location | Address |\n| --- | --- | --- | --- | --- | --- |\n| 1 Mar 10 | 08:00–08:30 | Synthetic train to museum | P0 | Synthetic museum | 1 Synthetic Street, Sapporo |\n| 1 | 08:30–09:00 | Synthetic walk to entrance | P1 | | |\n| 2 Mar 11 | TBD | Synthetic family rest | P1 | | |`
   await page.locator('input[aria-label="Import data"]').setInputFiles({
     name: "synthetic-plan.md",
     mimeType: "text/markdown",
@@ -402,6 +402,7 @@ test("Markdown drafts import locally with route unknowns and editable fixed even
   await expect(page.locator(".activity-card")).toHaveCount(2)
   await expect(page.locator(".activity-card").filter({ hasText: "Synthetic train" })).toContainText("Travel · Unknown")
   await activate(page, page.locator('[data-activity-id="md-activity-1"] .activity-main'))
+  await expect(page.locator(".address-line")).toContainText("1 Synthetic Street, Sapporo")
   const fixed = page.getByTestId("fixed-event-editor")
   await expect(fixed.getByLabel("Why is this fixed?")).toHaveCount(0)
   await toggleCheckbox(page, fixed.getByRole("checkbox", { name: "Fixed event" }), true)

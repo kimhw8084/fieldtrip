@@ -253,6 +253,24 @@ describe("Markdown itinerary draft import", () => {
     expect(ambiguous.segments?.[0]).toMatchObject({ fromPlaceId: null, toPlaceId: null })
   })
 
+  it("preserves explicit location and address columns without inferring missing place facts", () => {
+    const source = `# Addressed city day\n\n| Day | Window | Activity | Priority | Location | Street Address |\n| --- | --- | --- | --- | --- | --- |\n| 1 Mar 14 | 09:00–10:00 | Visit the tower | P1 | Clock Tower | 1 North Street, Sapporo |`
+    const trip = importMarkdownItinerary(source, {
+      name: "Addressed city day",
+      firstDate: "2030-03-14",
+      timezone: "Asia/Tokyo",
+      fileName: "city-day.md",
+      now: new Date("2030-01-01T12:00:00.000Z"),
+    })
+    const place = trip.places[0]
+    const activity = trip.scenarios[0].days[0].activities[0]
+    expect(place).toMatchObject({ name: "Clock Tower", address: "1 North Street, Sapporo", coordinate: null })
+    expect(place.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "address", status: "planned", sourceName: "city-day.md" }),
+    ]))
+    expect(activity.placeId).toBe(place.id)
+  })
+
   it("respects an explicit flexible note and preserves a protected nap window", () => {
     const source = `# Flexible arrival plan\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 1 Mar 14 | 18:00–19:00 | Arrival-night event | P0; flexible due to arrival\n| 2 Mar 15 | 15:00–16:00 | Protected indoor nap and rest | P0 |`
     const trip = importMarkdownItinerary(source, {

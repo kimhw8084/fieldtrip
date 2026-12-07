@@ -624,6 +624,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
                 : locale === "ko" ? `첨부 GeoJSON · ${candidate.sourceName ?? candidate.referenceFile}` : `Attached GeoJSON · ${candidate.sourceName ?? candidate.referenceFile}`
               return <article className="place-resolution-candidate" key={placeResolutionCandidateIdentity(candidate)}>
                 <div><strong>{candidate.displayName}</strong><small>{[confidence, candidate.category, candidate.type, `${candidate.coordinate[1].toFixed(5)}, ${candidate.coordinate[0].toFixed(5)}`].filter(Boolean).join(" · ")}</small>
+                  {candidate.address && <small>{locale === "ko" ? `출처 주소 · ${candidate.address} · 미확인` : `Source address · ${candidate.address} · unverified`}</small>}
                   {candidate.sourceUrl ? <a href={candidate.sourceUrl} target="_blank" rel="noopener noreferrer">{sourceLabel} ↗</a> : <small>{sourceLabel} · {candidate.referenceSha256?.slice(0, 12)}</small>}</div>
                 <Button type="button" size="sm" variant="outline" aria-label={`${locale === "ko" ? "미확인 대표점 후보로 선택" : "Use as unverified point candidate"}: ${candidate.displayName}`} onClick={() => chooseResolutionCandidate(review, candidate)}>{review.job.placeIds.length > 1 ? locale === "ko" ? `${review.job.placeIds.length}개 장소에 적용` : `Use for ${review.job.placeIds.length} places` : locale === "ko" ? "후보 선택" : "Use candidate"}</Button>
               </article>

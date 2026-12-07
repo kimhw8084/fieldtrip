@@ -42,7 +42,7 @@ describe("interchange trip package import", () => {
         { id: "end", mode: "stay", from_place: "Terminal B", to_place: "Terminal B", title_ko: "Destination" },
       ] } },
       "places.json": [
-        { id: "station-a", name_ko: "Station A", name_ja: "駅A", address_ja: "1 Example Street", coordinate_status: "not_sourced" },
+        { id: "station-a", name_ko: "Station A", name_ja: "駅A", address_ja_jp: "1 Example Street", coordinate_status: "not_sourced" },
         { id: "station-b", name_ko: "Station B", name_ja: "駅B", aliases: ["Terminal B"], coordinate_status: "not_sourced" },
       ],
       "routes.json": [{ id: "address-route", from_place: "1 Example Street", to_place: "Terminal B", mode: "jr", geometry_status: "not_measured" }],
@@ -52,6 +52,9 @@ describe("interchange trip package import", () => {
 
     expect(trip.places.find((place) => place.id === "station-a")).toMatchObject({ address: "1 Example Street" })
     expect(trip.places.find((place) => place.id === "station-a")?.evidence.map((item) => item.id)).toContain("address-source")
+    expect(trip.places.find((place) => place.id === "station-a")?.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "address", status: "unverified", observedAt: null }),
+    ]))
     expect(trip.scenarios[0].days[0].legs[0]).toMatchObject({
       fromActivityId: "start", toActivityId: "end", mode: "rail",
       segments: [{ fromPlaceId: "station-a", toPlaceId: "station-b", geometry: null, geometryQuality: "unknown" }],

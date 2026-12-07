@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
+import { extractSourceAddress, isSourceAddressField } from "./source-normalization"
 import { strFromU8, unzipSync, type UnzipFileInfo } from "fflate"
 import type { Activity, ActivityKind, Booking, ConditionalPlan, CostLine, Evidence, EvidenceStatus, FamilyProfile, OpenItem, Place, PreflightTask, RouteLeg, Scenario, Segment, TransportMode, Trip } from "./model"
 
@@ -43,9 +44,9 @@ function limit(value: unknown, max: number, fallback = ""): string { return str(
 function placeReferenceKey(value: unknown): string { return str(value).normalize("NFKC").replace(/\s+/gu, " ").toLowerCase() }
 function placeSourceAliases(source: Row): string[] {
   const aliases = new Set<string>()
-  const aliasField = /^(?:name(?:_[a-z]{2,3}(?:-[a-z0-9]+)?)?|map_query|aliases?|alt_name|official_name|alternative_names?|search_aliases|address(?:_[a-z]{2,3}(?:-[a-z0-9]+)?)?|formatted_address|address_text)$/i
+  const aliasField = /^(?:name(?:_[a-z]{2,3}(?:-[a-z0-9]+)?)?|map_query|aliases?|alt_name|official_name|alternative_names?|search_aliases)$/i
   for (const [key, value] of Object.entries(source)) {
-    if (!aliasField.test(key)) continue
+    if (!aliasField.test(key) && !isSourceAddressField(key)) continue
     for (const candidate of Array.isArray(value) ? value : [value]) {
       if (typeof candidate === "string" && candidate.trim().length > 0 && candidate.trim().length <= 500) aliases.add(candidate.trim())
     }
@@ -53,13 +54,7 @@ function placeSourceAliases(source: Row): string[] {
   return [...aliases]
 }
 function placeAddress(...sources: Row[]): string | null {
-  const addressField = /^(?:address(?:_[a-z]{2,3}(?:-[a-z0-9]+)?)?|formatted_address|address_text)$/i
-  for (const source of sources) {
-    for (const [key, value] of Object.entries(source)) {
-      if (addressField.test(key) && typeof value === "string" && value.trim()) return limit(value, 800)
-    }
-  }
-  return null
+  return extractSourceAddress(...sources)
 }
 function list(value: unknown, max = 200): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, max) : [] }
 function sourceOptions(value: unknown): string[] { return list(value, 100).map((item) => item.slice(0, 160)) }
@@ -303,8 +298,10 @@ function importHokkaidoTripFiles(files: Record<string, Uint8Array>): Trip {
     const sourced = /^sourced_(representative_point|facility_proxy)$/.test(coordinateStatus) ? coordinate(item.coordinate) : null
     const linked = [...new Set([...list(item.source_ids), ...list(guide.source_ids)])].map((sourceId) => evidenceById.get(sourceId)).filter((value): value is Evidence => value !== undefined)
     const locationEvidence: Evidence[] = sourced ? [{ id: ("coordinate:" + id).slice(0, 160), field: "coordinate", sourceUrl: null, sourceName: null, observedAt: null, validUntil: null, status: "estimate", note: "Imported " + coordinateStatus + "; representative point only, not a confirmed venue entrance." }] : []
+    const address = placeAddress(item, guide)
+    const addressEvidence: Evidence[] = address ? [{ id: ("address:" + id).slice(0, 160), field: "address", sourceUrl: null, sourceName: "Imported source place record", observedAt: null, validUntil: null, status: "unverified", note: "Copied from an explicit address field in the imported source place record. The original record is preserved; the address was not independently rechecked." }] : []
     const coordinateKind = coordinateStatus === "sourced_representative_point" ? "representative_point" : coordinateStatus === "sourced_facility_proxy" ? "facility_proxy" : null
-    return { id, name: limit(item.name_ko, 500, str(item.name_ja, id)), localName: limit(item.name_ja, 500) || null, coordinate: sourced, coordinateKind, address: placeAddress(item, guide), sourceUrl: linked.find((evidence) => evidence.status === "verified" && evidence.sourceUrl)?.sourceUrl ?? null, evidence: [...linked, ...locationEvidence], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [], legacySource: { source: item, fieldGuide: guide, coordinateStatus } }
+    return { id, name: limit(item.name_ko, 500, str(item.name_ja, id)), localName: limit(item.name_ja, 500) || null, coordinate: sourced, coordinateKind, address, sourceUrl: linked.find((evidence) => evidence.status === "verified" && evidence.sourceUrl)?.sourceUrl ?? null, evidence: [...linked, ...locationEvidence, ...addressEvidence], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [], legacySource: { source: item, fieldGuide: guide, coordinateStatus } }
   })
   const placeById = new Map(places.map((item) => [item.id, item]))
   const placeIdsByReference = new Map<string, Set<string>>()

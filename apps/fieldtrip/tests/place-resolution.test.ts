@@ -146,7 +146,7 @@ describe("optional place coordinate resolution", () => {
     const geojson = {
       type: "FeatureCollection",
       features: [
-        { type: "Feature", id: "one", geometry: { type: "Point", coordinates: [141.35, 43.06] }, properties: { name_ja: "例駅", source: "https://official.example/station", map: "https://www.google.com/maps/search/?api=1" } },
+        { type: "Feature", id: "one", geometry: { type: "Point", coordinates: [141.35, 43.06] }, properties: { name_ja: "例駅", address_ja_jp: "1 Example Street", source: "https://official.example/station", map: "https://www.google.com/maps/search/?api=1" } },
         { type: "Feature", id: "two", geometry: { type: "Point", coordinates: [141.36, 43.07] }, properties: { name: "Example station", source: "https://official.example/other" } },
         { type: "Feature", id: "similar", geometry: { type: "Point", coordinates: [141.37, 43.08] }, properties: { name: "Example station west", source: "https://official.example/west" } },
         { type: "Feature", id: "bad", geometry: { type: "Point", coordinates: [null, 43.07] }, properties: { name: "Example station" } },
@@ -160,13 +160,15 @@ describe("optional place coordinate resolution", () => {
       `reference:${"a".repeat(64)}:points.geojson:two`,
     ])
     expect(candidates.every((candidate) => candidate.sourceKind === "local_reference" && candidate.sourceUrl?.startsWith("https://official.example/"))).toBe(true)
+    expect(candidates[0].address).toBe("1 Example Street")
     expect(candidates.some((candidate) => candidate.sourceUrl?.includes("google.com"))).toBe(false)
     const job = buildPlaceResolutionJobs([place()])[0]
     expect(automaticReferencePlaceResolutionCandidate(job, candidates)).toBeNull()
     expect(automaticReferencePlaceResolutionCandidate(job, candidates.slice(0, 1))).toEqual(candidates[0])
-    const saved = applyPlaceCoordinateCandidate(place(), candidates[0], "2026-12-06T12:00:00.000Z")
-    expect(saved).toMatchObject({ coordinate: [141.35, 43.06], coordinateKind: "representative_point" })
+    const saved = applyPlaceCoordinateCandidate(place({ address: null }), candidates[0], "2026-12-06T12:00:00.000Z")
+    expect(saved).toMatchObject({ coordinate: [141.35, 43.06], coordinateKind: "representative_point", address: "1 Example Street" })
     expect(saved.evidence[0]).toMatchObject({ status: "unverified", sourceUrl: "https://official.example/station" })
+    expect(saved.evidence[1]).toMatchObject({ field: "address", status: "unverified", sourceUrl: "https://official.example/station" })
     expect(saved.evidence[0].note).toContain(`SHA-256 ${"a".repeat(64)}`)
   })
 
