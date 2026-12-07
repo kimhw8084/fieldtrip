@@ -1564,6 +1564,14 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const routeId = await firstRoute.getAttribute("data-leg-id")
   await activate(page, firstRoute)
   await expect(mapFrame).toHaveAttribute("data-selected-leg-id", routeId ?? "")
+  if (testInfo.project.name === "chromium") {
+    const dayTabs = page.locator(".date-strip .date-chip:not(.all-days)")
+    await expect(page.locator(".inspector")).toBeVisible()
+    await dayTabs.nth(1).click()
+    await expect(page.locator(".inspector")).toHaveCount(0)
+    await expect(dayTabs.nth(1)).toHaveAttribute("aria-current", "date")
+    await dayTabs.nth(0).click()
+  }
   if ((page.viewportSize()?.width ?? 1440) < 600) await activate(page, page.getByRole("button", { name: "Close" }))
   const play = page.getByRole("button", { name: "Play planned route" })
   await expect(play).toBeVisible()
@@ -1586,6 +1594,16 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   )
   expect(cursorMovement, "the cursor follows the sourced route geometry, not only the clock").toBeGreaterThan(0.5)
   await activate(page, page.getByRole("button", { name: "Pause route playback" }))
+  if ((page.viewportSize()?.width ?? 1440) < 600) {
+    const mobileScrubber = page.locator(".time-scrubber")
+    const mobileSlider = mobileScrubber.locator("input[type='range']")
+    await expect(mobileScrubber).toBeVisible()
+    await mobileSlider.focus()
+    await mobileSlider.press("ArrowRight")
+    await expect(mobileScrubber).toBeVisible()
+    await expect(page.locator(".inspector")).toHaveCount(0)
+    await expect(playhead).toHaveCount(1)
+  }
   if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/trip-map-comparison-playback.png", fullPage: false })
   if ((page.viewportSize()?.width ?? 1440) < 600) {
     await activate(page, page.getByRole("button", { name: "Today" }))
