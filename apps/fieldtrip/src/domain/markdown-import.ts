@@ -4,6 +4,7 @@ import type {
   ActivityKind,
   DayPlan,
   Evidence,
+  Place,
   Priority,
   TransportMode,
   Trip,
@@ -49,6 +50,7 @@ type ParsedRow = {
   kind: ActivityKind
   transportMode: TransportMode | null
   sourceModeLabel: string | null
+  endpoints: { from: string; to: string } | null
   start: string | null
   end: string | null
 }
@@ -208,6 +210,39 @@ function sourceTransportMode(value: string): TransportMode | null {
   return aliases[source] ?? aliases[token] ?? null
 }
 
+function explicitEndpoints(value: string): { from: string; to: string } | null {
+  const source = toText(value).normalize("NFKC")
+  const matches = [...source.matchAll(/→|->|⇒|➔/gu)]
+  if (matches.length !== 1) return null
+  const match = matches[0]
+  const offset = match.index
+  if (offset === undefined) return null
+  const left = source.slice(0, offset)
+  const right = source.slice(offset + match[0].length)
+  const cleanEndpoint = (value: string, side: "from" | "to") => {
+    let endpoint = value
+      .split(/[·•]/u, 1)[0]
+      .split(/[（(,，;；]/u, 1)[0]
+      .trim()
+    if (side === "from") {
+      endpoint = endpoint.replace(/^[A-Z]{2}\d{1,4}\s+/i, "")
+      endpoint = endpoint.replace(/^(?:JR|rail|train|metro|subway|bus|taxi|walk|flight|plane)\s+/i, "")
+    } else {
+      endpoint = endpoint.replace(/\s+(?:direct(?:ly)?|daytime|nighttime|viewing|photos?|snack|target|goal|planned|conditional|assumed|by (?:car|taxi|bus)|taxi|bus|shuttle|train|JR)\b.*$/iu, "")
+      endpoint = endpoint.replace(/\s+(?:직행차|직행|주간 관람|야간 관람|사진|간식 선택|목표|계획값|조건부|가정|연결 조건부|집결|출발 준비).*$/u, "")
+    }
+    return endpoint.replace(/[\s·•,，;；:：.!?。！？]+$/u, "").trim().slice(0, 120)
+  }
+  const from = cleanEndpoint(left, "from")
+  const to = cleanEndpoint(right, "to")
+  if (from.length < 2 || to.length < 2) return null
+  return { from, to }
+}
+
+function endpointKey(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "")
+}
+
 function priority(value: string): Priority {
   const source = toText(value).toUpperCase()
   if (/\bP0\b/.test(source))
@@ -322,6 +357,7 @@ function parseSectionedMarkdown(
       kind: activityKind(mode ? `${mode} ${activity}` : activity),
       transportMode: sourceTransportMode(mode || activity),
       sourceModeLabel: mode || null,
+      endpoints: explicitEndpoints(activity),
       start: times.start,
       end: times.end,
     })
@@ -419,6 +455,7 @@ function parseMarkdown(source: string): ParsedMarkdown {
       kind: activityKind(sourceModeLabel ? `${sourceModeLabel} ${title}` : title),
       transportMode: sourceTransportMode(sourceModeLabel || title),
       sourceModeLabel: sourceModeLabel || null,
+      endpoints: explicitEndpoints(title),
       start: times.start,
       end: times.end,
     })
@@ -527,6 +564,7 @@ export function importMarkdownItinerary(
   options: MarkdownImportOptions
 ): Trip {
   const parsed = parseMarkdown(source)
+  const isKoreanSource = /[\uac00-\ud7af]/u.test(parsed.title)
   if (!validDate(options.firstDate))
     throw new Error(
       "Choose a valid trip start date before importing this draft."
@@ -549,10 +587,47 @@ export function importMarkdownItinerary(
     observedAt: (options.now ?? new Date()).toISOString(),
     validUntil: null,
     status: "planned",
-    note: "Imported locally as a draft. Schedule windows and activity descriptions are user-provided and were not independently verified.",
+    note: isKoreanSource
+      ? "원본을 기기에서 초안으로 가져왔습니다. 일정 시간대와 활동 설명은 사용자가 제공한 내용이며 별도로 확인하지 않았습니다."
+      : "Imported locally as a draft. Schedule windows and activity descriptions are user-provided and were not independently verified.",
   }
   const activitiesByDay = new Map<number, Activity[]>()
+  const endpointPlaces = new Map<string, Place>()
+  const importedAt = (options.now ?? new Date()).toISOString()
+  const endpointPlaceId = (name: string) => {
+    const key = endpointKey(name)
+    const existing = endpointPlaces.get(key)
+    if (existing) return existing.id
+    const id = `md-place-${hash(key).slice(0, 24)}`
+    const place: Place = {
+      id,
+      name,
+      localName: null,
+      coordinate: null,
+      coordinateKind: null,
+      address: null,
+      sourceUrl: null,
+      evidence: [{
+        id: `markdown-endpoint:${hash(`${sourceHash}:${key}`).slice(0, 32)}`,
+        field: "source_endpoint_name",
+        sourceUrl: null,
+        sourceName: (options.fileName ?? "Local Markdown itinerary").slice(0, 240),
+        observedAt: importedAt,
+        validUntil: null,
+        status: "planned",
+        note: isKoreanSource
+          ? "원본 일정의 명시적 화살표에서 추출한 장소 이름입니다. 장소 식별, 좌표, 출입구는 확인되지 않았습니다."
+          : "Place label extracted from an explicit itinerary arrow. Place identity, coordinates, and entrance remain unverified.",
+      }],
+      familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null },
+      photoIds: [],
+    }
+    endpointPlaces.set(key, place)
+    return id
+  }
   for (const [index, row] of parsed.rows.entries()) {
+    const fromPlaceId = row.transportMode && row.endpoints ? endpointPlaceId(row.endpoints.from) : null
+    const toPlaceId = row.transportMode && row.endpoints ? endpointPlaceId(row.endpoints.to) : null
     const activity: Activity = {
       id: `md-activity-${index + 1}`,
       placeId: null,
@@ -577,8 +652,8 @@ export function importMarkdownItinerary(
         id: `md-activity-${index + 1}:source-mode`,
         kind: row.transportMode === "walk" ? "walk" as const : "ride" as const,
         mode: row.transportMode,
-        fromPlaceId: null,
-        toPlaceId: null,
+        fromPlaceId,
+        toPlaceId,
         departure: null,
         arrival: null,
         durationMinutes: null,
@@ -591,12 +666,21 @@ export function importMarkdownItinerary(
         operatorPolicy: null,
         sourceUrl: null,
         sourceName: (options.fileName ?? "Imported Markdown itinerary").slice(0, 240),
-        note: `Source mode ${row.sourceModeLabel ?? row.transportMode} retained. Endpoints, service schedule, travel duration, distance, and route geometry were not specified.`,
+        note: isKoreanSource
+          ? row.endpoints
+            ? `원본 교통수단 ${row.sourceModeLabel ?? row.transportMode}과 명시된 출발·도착지 이름을 보존했습니다. 장소 식별, 좌표, 운행 시간표, 이동 시간, 거리, 경로 형상은 확인되지 않았습니다.`
+            : `원본 교통수단 ${row.sourceModeLabel ?? row.transportMode}을 보존했습니다. 출발지, 도착지, 운행 시간표, 이동 시간, 거리, 경로 형상은 원본에 명시되지 않았습니다.`
+          : row.endpoints
+            ? `Source mode ${row.sourceModeLabel ?? row.transportMode} and explicit endpoint labels retained. Place identity, coordinates, service schedule, travel duration, distance, and route geometry were not verified.`
+            : `Source mode ${row.sourceModeLabel ?? row.transportMode} retained. Endpoints, service schedule, travel duration, distance, and route geometry were not specified.`,
       }] } : {}),
       branchKind: "main",
-      reason: `Imported locally · source priority: ${row.prioritySource || "not provided"}.`,
-      notes:
-        "The source window is not a verified event time or travel duration. Place identity, route, operating hours, ticket cost, and family access remain unknown until sourced.",
+      reason: isKoreanSource
+        ? `기기에서 가져옴 · 원본 우선순위: ${row.prioritySource || "미제공"}.`
+        : `Imported locally · source priority: ${row.prioritySource || "not provided"}.`,
+      notes: isKoreanSource
+        ? "원본 시간대는 확인된 행사 시각이나 이동 시간이 아닙니다. 장소, 경로, 운영 시간, 티켓 비용, 가족 편의 정보는 출처로 확인될 때까지 미확인입니다."
+        : "The source window is not a verified event time or travel duration. Place identity, route, operating hours, ticket cost, and family access remain unknown until sourced.",
     }
     const dayActivities = activitiesByDay.get(row.day.number) ?? []
     dayActivities.push(activity)
@@ -637,13 +721,13 @@ export function importMarkdownItinerary(
       activities,
       legs: [],
     }))
-  const createdAt = (options.now ?? new Date()).toISOString()
+  const createdAt = importedAt
   const scenarioId = `baseline:${tripId}`
   return {
     id: tripId,
     name,
     timezone: options.timezone,
-    locale: /[\uac00-\ud7af]/.test(parsed.title) ? "ko" : "en",
+    locale: isKoreanSource ? "ko" : "en",
     archived: false,
     createdAt,
     baseScenarioId: scenarioId,
@@ -659,7 +743,7 @@ export function importMarkdownItinerary(
         edits: [],
       },
     ],
-    places: [],
+    places: [...endpointPlaces.values()],
     bookings: [],
     costs: [],
     evidence: [evidence],

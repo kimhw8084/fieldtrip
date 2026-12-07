@@ -1523,7 +1523,7 @@ test("mobile map itinerary sheet expands and collapses with keyboard controls", 
       scrubberVisible: scrubber.width > 0 && scrubber.height > 0,
       separatedHorizontally: route.right <= scrubber.left || scrubber.right <= route.left,
       belowDisclosure: route.top >= disclosure.bottom && scrubber.top >= disclosure.bottom,
-      aboveSheet: route.bottom <= sheet.top && scrubber.bottom <= sheet.top,
+      aboveSheet: route.bottom <= sheet.top - 8 && scrubber.bottom <= sheet.top - 8,
       withinViewport: route.left >= 0 && scrubber.left >= 0 && route.right <= window.innerWidth && scrubber.right <= window.innerWidth,
     }
   })

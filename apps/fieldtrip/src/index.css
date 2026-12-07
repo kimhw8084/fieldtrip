@@ -866,7 +866,7 @@ a { color: inherit; }
   .app-shell[data-section="map"][data-sheet="compact"] .map-route-geometry-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .app-shell[data-section="map"][data-sheet="compact"] .map-route-geometry-compact { display: inline; }
   .app-shell[data-section="map"][data-sheet="compact"] .scrubber-heading > span { display: none; }
-  .app-shell[data-section="map"][data-sheet="expanded"] .map-route-tray { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(64% - 12px); max-height: 18%; }
+  .app-shell[data-section="map"][data-sheet="expanded"] .map-route-tray { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(62% - 12px); max-height: max(0px, min(18%, calc(100% - var(--map-sheet-clearance, 0px) - 110px - env(safe-area-inset-top) - 20px))); }
   .app-shell[data-section="map"][data-sheet="expanded"] .map-tray-title { align-items: center; gap: 4px; padding-bottom: 4px; font-size: var(--ft-type-control); }
   .app-shell[data-section="map"][data-sheet="expanded"] .map-tray-title span { flex: 0 0 auto; white-space: nowrap; }
   .app-shell[data-section="map"][data-sheet="expanded"] .map-tray-title small { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -900,10 +900,9 @@ a { color: inherit; }
   .app-shell[data-section="map"][data-sheet="compact"] .time-scrubber { width: calc(36% - 12px); }
   .app-shell[data-section="map"][data-sheet="compact"] .scrubber-label-full { display: none; }
   .app-shell[data-section="map"][data-sheet="compact"] .scrubber-label-short { display: inline; }
-  .app-shell[data-section="map"][data-sheet="expanded"] .time-scrubber { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(36% - 12px); }
+  .app-shell[data-section="map"][data-sheet="expanded"] .time-scrubber { top: calc(110px + env(safe-area-inset-top)); bottom: auto; width: calc(38% - 12px); }
   .app-shell[data-section="map"][data-sheet="expanded"] .scrubber-label-full { display: none; }
   .app-shell[data-section="map"][data-sheet="expanded"] .scrubber-label-short { display: inline; }
-  .app-shell[data-section="map"][data-sheet="expanded"] .scrubber-heading > span { display: none; }
   .app-shell[data-section="plan"][data-sheet="expanded"] .time-scrubber, .app-shell[data-section="plan"][data-sheet="full"] .time-scrubber { display: none; }
   .app-shell[data-section="map"][data-sheet="full"] .time-scrubber { display: none; }
   .scrubber-heading { font-size: var(--ft-type-micro); }

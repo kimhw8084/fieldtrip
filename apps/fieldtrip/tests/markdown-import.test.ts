@@ -221,6 +221,38 @@ describe("Markdown itinerary draft import", () => {
     expect(trip.legacySource?.files[0].payload).toBe(sectionedMarkdown)
   })
 
+  it("retains only unambiguous source-arrow endpoints as unresolved places", () => {
+    const source = `# Rail weekend\n\n## 3/10 City day\n|Time|Mode|Activity|\n|---|---|---|\n|08:00–09:00|train|Central Station → Riverside Park (planned route)|\n|09:10–10:00|walk|Park Entrance -> Museum, via the east gate|\n|10:10–11:00|bus|North Stop → Transfer Point → South Stop|`
+    const trip = importMarkdownItinerary(source, {
+      name: "Rail weekend",
+      firstDate: "2030-03-10",
+      timezone: "Asia/Tokyo",
+      fileName: "rail-weekend.md",
+    })
+    const [first, second, ambiguous] = trip.scenarios[0].days[0].activities
+    expect(trip.places.map((place) => place.name)).toEqual([
+      "Central Station",
+      "Riverside Park",
+      "Park Entrance",
+      "Museum",
+    ])
+    expect(trip.places.every((place) => place.coordinate === null && place.address === null)).toBe(true)
+    expect(trip.places.every((place) => place.evidence[0]?.status === "planned" && place.evidence[0]?.field === "source_endpoint_name")).toBe(true)
+    expect(first.segments?.[0]).toMatchObject({
+      mode: "rail",
+      fromPlaceId: trip.places[0].id,
+      toPlaceId: trip.places[1].id,
+      geometry: null,
+      geometryQuality: "unknown",
+    })
+    expect(second.segments?.[0]).toMatchObject({
+      mode: "walk",
+      fromPlaceId: trip.places[2].id,
+      toPlaceId: trip.places[3].id,
+    })
+    expect(ambiguous.segments?.[0]).toMatchObject({ fromPlaceId: null, toPlaceId: null })
+  })
+
   it("respects an explicit flexible note and preserves a protected nap window", () => {
     const source = `# Flexible arrival plan\n\n| Day | Window | Activity | Priority |\n| --- | --- | --- | --- |\n| 1 Mar 14 | 18:00–19:00 | Arrival-night event | P0; flexible due to arrival\n| 2 Mar 15 | 15:00–16:00 | Protected indoor nap and rest | P0 |`
     const trip = importMarkdownItinerary(source, {
