@@ -1568,8 +1568,23 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const play = page.getByRole("button", { name: "Play planned route" })
   await expect(play).toBeVisible()
   await activate(page, play)
-  await expect.poll(() => page.locator(".scrubber-heading > strong").textContent(), { timeout: 2_000 }).not.toBe("09:00")
-  await expect(page.locator(".map-plan-playhead")).toHaveCount(1)
+  const playbackClock = page.locator(".scrubber-heading > strong")
+  const clockAtPlay = await playbackClock.textContent()
+  await expect.poll(() => playbackClock.textContent(), { timeout: 2_000 }).not.toBe(clockAtPlay)
+  const playhead = page.locator(".map-plan-playhead")
+  await expect(playhead).toHaveCount(1)
+  const firstPlayheadPosition = await playhead.boundingBox()
+  expect(firstPlayheadPosition, "the planned cursor must be visible on the map").not.toBeNull()
+  const clockAtFirstPosition = await playbackClock.textContent()
+  await expect.poll(() => playbackClock.textContent(), { timeout: 2_000 }).not.toBe(clockAtFirstPosition)
+  await expect.poll(() => playhead.boundingBox(), { timeout: 2_000 }).not.toBeNull()
+  const secondPlayheadPosition = await playhead.boundingBox()
+  expect(secondPlayheadPosition, "the planned cursor remains visible while playback advances").not.toBeNull()
+  const cursorMovement = Math.hypot(
+    secondPlayheadPosition!.x - firstPlayheadPosition!.x,
+    secondPlayheadPosition!.y - firstPlayheadPosition!.y,
+  )
+  expect(cursorMovement, "the cursor follows the sourced route geometry, not only the clock").toBeGreaterThan(0.5)
   await activate(page, page.getByRole("button", { name: "Pause route playback" }))
   if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/trip-map-comparison-playback.png", fullPage: false })
   if ((page.viewportSize()?.width ?? 1440) < 600) {
