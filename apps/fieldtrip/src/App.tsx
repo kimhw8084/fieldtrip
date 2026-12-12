@@ -3552,6 +3552,10 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
   const to = trip.scenarios.flatMap((scenario) => scenario.days).flatMap((day) => day.activities).find((activity) => activity.id === leg.toActivityId)
   const fromPlace = trip.places.find((place) => place.id === firstSegment?.fromPlaceId)
   const toPlace = trip.places.find((place) => place.id === lastSegment?.toPlaceId)
+  const displayPlaceName = (place: Place | undefined, fallback: string | null | undefined) => place
+    ? locale === "ko" && place.localName ? place.localName : place.name
+    : fallback ?? label(locale, "unknown")
+  const routeEndpointSummary = `${displayPlaceName(fromPlace, from?.title)} → ${displayPlaceName(toPlace, to?.title)}`
   const continuity = routeContinuitySummary(leg.segments, locale)
   const routeSegments = leg.segments.filter((segment) => segment.kind !== "wait" && segment.kind !== "buffer")
   const gtfsSegment = routeSegments.length === 1 && routeSegments[0].kind === "ride" && routeSegments[0].mode === leg.mode ? routeSegments[0] : null
@@ -3568,7 +3572,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
   const geometryLabel = (quality: Segment["geometryQuality"]) => locale === "ko"
     ? ({ verified: "확인됨", reference: "참고 경로", schematic: "도식", unknown: "미확인" } as const)[quality]
     : quality
-  return <div className="inspector-body"><p className="inspector-reason">{fromPlace?.name ?? from?.title ?? t("unknown")} → {toPlace?.name ?? to?.title ?? t("unknown")}</p>
+  return <div className="inspector-body">{leg.label.trim() !== routeEndpointSummary && <p className="inspector-reason">{routeEndpointSummary}</p>}
     {leg.segments.map((segment, segmentIndex) => {
       const segmentMode = segment.mode === "unknown" ? leg.mode : segment.mode
       const segmentFromId = segment.fromPlaceId ?? (leg.segments.length === 1 ? from?.placeId ?? null : null)
@@ -3642,6 +3646,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
           ].filter(Boolean).join(" · ")}</small>}
         {journeyStopRangeLabel && <small className="segment-endpoint-evidence segment-transit-endpoint-summary">{journeyStopRangeLabel}</small>}
         <dl className="inspector-facts segment-facts">{segmentFacts.map((fact) => <div key={fact.key} data-fact={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
+        {(segment.routeGuidanceSourceUrl || segment.routeGuidanceObservedAt) && <p className="route-guidance-source" data-testid="route-guidance-source"><span>{locale === "ko" ? "안내 근거" : "Guidance source"}</span>{segment.routeGuidanceSourceUrl && <a href={segment.routeGuidanceSourceUrl} target="_blank" rel="noopener noreferrer">{segment.routeGuidanceSourceName ?? (locale === "ko" ? "운영사 안내" : "Operator guidance")} ↗</a>}{segment.routeGuidanceObservedAt && <time dateTime={segment.routeGuidanceObservedAt}>{locale === "ko" ? "확인" : "Observed"} {segment.routeGuidanceObservedAt.slice(0, 10)}</time>}</p>}
         {transitStops.length > 0 && <div className="segment-transit-stops" aria-label={locale === "ko" ? "여정 정류장 순서 및 위치 근거" : "Journey stop sequence and map evidence"} data-testid="journey-transit-stop-sequence">
           <h4>{locale === "ko" ? `여정 정류장 · ${transitStops.length}` : `Journey stops · ${transitStops.length}`}</h4>
           <ol>{transitStops.map((stop, stopIndex) => {

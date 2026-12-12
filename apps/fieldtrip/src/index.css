@@ -507,6 +507,10 @@ a { color: inherit; }
 .transit-stop-name small { display: block; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .transit-stop-source, .transit-stop-source-link { display: block; margin: 4px 0; color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.4; }
 .segment-detail p, .segment-detail a { display: block; color: var(--soft-text); font-size: var(--ft-type-caption); }
+.route-guidance-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 5px 0 8px !important; color: var(--soft-text); font-size: var(--ft-type-micro) !important; line-height: 1.4; }
+.route-guidance-source > span { color: var(--soft-text); font-weight: 600; }
+.route-guidance-source a { color: var(--foreground) !important; text-decoration: underline; text-decoration-color: var(--line-strong, var(--line)); text-underline-offset: 2px; }
+.route-guidance-source time { font-variant-numeric: tabular-nums; }
 .evidence-pill { display: inline-flex; align-items: center; width: fit-content; padding: 3px 6px; border: 1px solid var(--line); border-radius: 20px; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .evidence-pill.verified, .evidence-pill.reference { color: var(--foreground); }
 .route-warning { display: flex; gap: 6px; margin: 12px 0; padding: 9px; border: 1px dashed var(--line); color: var(--foreground); font-size: var(--ft-type-caption); }

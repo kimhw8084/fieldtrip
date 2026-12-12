@@ -310,6 +310,9 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
       geometryDistanceKm: 1.7,
       geometryDurationMinutes: 26,
       geometryEndpointSnapMeters: { from: 18, to: 24 },
+      routeGuidanceSourceUrl: "https://example.com/operator-guidance",
+      routeGuidanceSourceName: "Synthetic operator guidance",
+      routeGuidanceObservedAt: "2030-03-14",
       sourceName: "Synthetic test reference",
       note: "Synthetic browser fixture; not travel guidance.",
     }]
@@ -345,6 +348,9 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(route).toContainText("schematic relation · not a route")
   await expect(route).toContainText("route reference")
   await activate(page, route)
+  const routeHeadingText = (await page.locator(".inspector-head h2").innerText()).trim()
+  const routeContext = page.locator(".inspector-body > .inspector-reason")
+  if (await routeContext.count()) expect((await routeContext.innerText()).trim()).not.toBe(routeHeadingText)
   await expect(frame).toHaveAttribute("data-selected-route-geometry", "true")
   await expect(frame).toHaveAttribute("data-camera-target", "route")
   await expect.poll(async () => {
@@ -359,13 +365,17 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1)).toContainText("10:31")
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("routing-model estimate 26 min")
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("path starts 18 m from origin and ends 24 m from destination")
+  const guidanceSource = segments.nth(1).locator("[data-testid=route-guidance-source]")
+  await expect(guidanceSource.locator("a")).toHaveAttribute("href", "https://example.com/operator-guidance")
+  await expect(guidanceSource.locator("time")).toHaveAttribute("datetime", "2030-03-14")
+  await expect(guidanceSource).toContainText("Synthetic operator guidance")
   await expect(segments.nth(1).locator(".segment-endpoint-evidence")).toContainText("Coordinate unknown")
   await expect(segments.nth(1).locator(".segment-endpoint-evidence")).not.toContainText(/\bnull\b/i)
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("unknown place ID")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("measured endpoint gap")
-  await segments.nth(1).locator(".geometry-source").scrollIntoViewIfNeeded()
+  await guidanceSource.scrollIntoViewIfNeeded()
   if (["chromium", "mobile-webkit"].includes(testInfo.project.name)) {
-    await page.screenshot({ path: testInfo.outputPath("route-reference-snap-evidence.png") })
+    await page.screenshot({ path: testInfo.outputPath("route-guidance-source-evidence.png") })
   }
   await activate(page, page.locator(".language-button"))
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("출발지와 경로 시작점 18 m · 도착지와 경로 끝점 24 m")
