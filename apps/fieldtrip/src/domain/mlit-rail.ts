@@ -392,10 +392,18 @@ function segmentEndpointNames(
 ) {
   const originPlace = placesById.get(segment.fromPlaceId ?? "")
   const destinationPlace = placesById.get(segment.toPlaceId ?? "")
-  const name = (stopName: string | null, place: Place | undefined) => stopName ?? (place?.localName ?? place?.name) ?? null
+  const relationStops = segment.routeRelation?.transitStops ?? []
+  const stopRange = segment.routeRelation?.journeyStopRange
+  const rangeOrigin = stopRange ? relationStops.find((stop) => stop.id === stopRange.fromStopId) : undefined
+  const rangeDestination = stopRange ? relationStops.find((stop) => stop.id === stopRange.toStopId) : undefined
+  const segmentStops = (segment.transitStops ?? []).slice().sort((left, right) => left.sequence - right.sequence)
+  const journeyOrigin = rangeOrigin ?? (segmentStops.length > 1 ? segmentStops[0] : undefined)
+  const journeyDestination = rangeDestination ?? (segmentStops.length > 1 ? segmentStops.at(-1) : undefined)
+  const stationName = (stop: typeof rangeOrigin) => stop?.localName || stop?.name || null
+  const name = (stopName: string | null, journeyStopName: string | null, place: Place | undefined) => stopName ?? journeyStopName ?? (place?.localName ?? place?.name) ?? null
   return {
-    originName: name(mlitStationEndpointName(segment.boardAt), originPlace ?? fallback?.origin),
-    destinationName: name(mlitStationEndpointName(segment.exitAt), destinationPlace ?? fallback?.destination),
+    originName: name(mlitStationEndpointName(segment.boardAt), stationName(journeyOrigin), originPlace ?? fallback?.origin),
+    destinationName: name(mlitStationEndpointName(segment.exitAt), stationName(journeyDestination), destinationPlace ?? fallback?.destination),
   }
 }
 

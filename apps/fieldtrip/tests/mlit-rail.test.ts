@@ -144,6 +144,48 @@ describe("official MLIT rail corridor matching", () => {
     expect(matches.every((match) => match.originName === "北駅" && match.destinationName === "南駅")).toBe(true)
   })
 
+  it("matches source stop ranges before surrounding places when boarding and exit are unknown", () => {
+    const places: Place[] = [
+      { id: "museum", name: "Museum", localName: "Museum", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+      { id: "hotel", name: "Hotel", localName: "Hotel", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+    ]
+    const stop = (id: string, sequence: number, name: string) => ({
+      id, sequence, name, localName: null, coordinate: [141 + sequence * 0.001, 43] as [number, number], coordinateQuality: "verified" as const,
+      sourceUrl: null, sourceName: "Synthetic stop source", sourceRevision: "test-only", attribution: null, license: null,
+    })
+    const segmentBase: Segment = {
+      id: "unused", kind: "ride", mode: "metro", fromPlaceId: "museum", toPlaceId: "hotel",
+      departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry: null,
+      geometryQuality: "unknown", boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: null, note: "",
+    }
+    const stationStops = [stop("north", 1, "北駅"), stop("south", 2, "南駅")]
+    const rangeSegment: Segment = {
+      ...segmentBase, id: "range-segment",
+      routeRelation: {
+        id: "city-subway-route", name: "City Subway", ref: null, operator: "City", routeType: "metro", directionInItinerary: "unknown",
+        orderedStops: ["北駅", "南駅"], transitStops: stationStops,
+        journeyStopRange: { fromStopId: "north", toStopId: "south" }, sourceUrl: "https://example.org/subway",
+      },
+    }
+    const orderedStopsSegment: Segment = { ...segmentBase, id: "ordered-stops-segment", transitStops: stationStops }
+    const activity: Activity = {
+      id: "transit", placeId: null, title: "Subway", localTitle: null, kind: "transport", priority: "core", status: "planned",
+      targetStart: null, targetEnd: null, targetTimeText: null, timeStatus: "unknown", durationMinutes: null, delayMinutes: 0,
+      fixed: false, fixedReason: null, openingWindow: null, dependencies: [], branchKind: "main", reason: "fixture", notes: "",
+    }
+    const leg: RouteLeg = {
+      id: "subway-leg", fromActivityId: "transit", toActivityId: "transit", mode: "metro", label: "Subway",
+      segments: [rangeSegment, orderedStopsSegment], geometryQuality: "unknown", branchKind: "main", continuityGroup: null, reconnectRequired: false,
+    }
+
+    const matches = findMlitRailDayRouteCandidates(fixture, { activities: [activity], legs: [leg] }, places)
+
+    expect(matches).toHaveLength(2)
+    expect(matches.every((match) => match.candidate.routeName === "City Subway")).toBe(true)
+    expect(matches.every((match) => match.originName === "北駅" && match.destinationName === "南駅")).toBe(true)
+    expect(matches.map((match) => match.target.kind === "leg-segment" ? match.target.segmentId : "").sort()).toEqual(["ordered-stops-segment", "range-segment"])
+  })
+
   it("finds official corridors for imported activity-level rail segments", () => {
     const places: Place[] = [
       { id: "origin", name: "北駅", localName: "北駅", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
