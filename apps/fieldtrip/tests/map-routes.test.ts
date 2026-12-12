@@ -49,9 +49,9 @@ describe("segment-level map geometry", () => {
     }
 
     expect([...mapStopOrderByPlaceId([firstDay, secondDay])]).toEqual([
-      ["place-a", { dayId: "day-a", order: 1 }],
-      ["place-b", { dayId: "day-a", order: 2 }],
-      ["place-c", { dayId: "day-b", order: 1 }],
+      ["place-a", { dayId: "day-a", order: 1, visits: [{ dayId: "day-a", order: 1 }, { dayId: "day-b", order: 2 }] }],
+      ["place-b", { dayId: "day-a", order: 2, visits: [{ dayId: "day-a", order: 2 }] }],
+      ["place-c", { dayId: "day-b", order: 1, visits: [{ dayId: "day-b", order: 1 }] }],
     ])
   })
 
@@ -130,6 +130,15 @@ describe("segment-level map geometry", () => {
     const all = buildMapRouteFeatures([day, otherDay], null, null)
     const filtered = buildMapRouteFeatures([otherDay], null, null, [day, otherDay])
     expect(filtered.features[0].properties?.color).toBe(all.features.at(-1)?.properties?.color)
+  })
+
+  it("can color each route by its travel mode without changing day identity colors", () => {
+    const dayColor = buildMapRouteFeatures([day], "leg-a", null).features
+    const modeColor = buildMapRouteFeatures([day], "leg-a", null, [day], "active", "mode").features
+    expect(new Set(dayColor.map((feature) => feature.properties?.color)).size).toBe(1)
+    expect(modeColor.filter((feature) => feature.properties?.mode === "rail").map((feature) => feature.properties?.color).every((color) => color === modeColor[0].properties?.color)).toBe(true)
+    expect(modeColor.find((feature) => feature.properties?.mode === "rail")?.properties?.color)
+      .not.toBe(modeColor.find((feature) => feature.properties?.mode === "walk")?.properties?.color)
   })
 
   it("measures adjacent segment join evidence without claiming route continuity", () => {

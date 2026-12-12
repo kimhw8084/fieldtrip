@@ -79,6 +79,7 @@ class LazyPanelErrorBoundary extends Component<{ locale: Locale; children: React
 
 const id = () => crypto.randomUUID()
 const clockValue = (total: number) => `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
+const emptyDays: DayPlan[] = []
 const shortDate = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : "en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`))
 const fullDate = (value: string, locale: Locale) => new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : "en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`))
 const compactDate = (value: string, locale: Locale) => locale === "ko"
@@ -254,11 +255,14 @@ export default function App() {
   const [mapCenter, setMapCenter] = useState<[number, number] | null>(null)
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [mapAllDates, setMapAllDates] = useState(false)
+  const [mapVisibleDayFilter, setMapVisibleDayFilter] = useState<{ sourceKey: string; dayIds: string[] } | null>(null)
   const [mapComparisonScenarioId, setMapComparisonScenarioId] = useState<string | null>(null)
   const [onlineBasemap, setOnlineBasemap] = useState(false)
+  const [playbackScope, setPlaybackScope] = useState<"day" | "trip">("day")
   const [scrubTime, setScrubTime] = useState(9 * 60)
   const [isTimePlaying, setIsTimePlaying] = useState(false)
   const playbackTimeRef = useRef(scrubTime)
+  const playbackDaysRef = useRef<DayPlan[]>([])
   const [diffOpen, setDiffOpen] = useState(false)
   const [modal, setModal] = useState<Modal>(null)
   const [pendingSkip, setPendingSkip] = useState<string | null>(null)
@@ -288,7 +292,6 @@ export default function App() {
     try { return window.localStorage.getItem(autoRefreshWalkRoutesStorageKey) === "true" }
     catch { return false }
   })
-  useEffect(() => { playbackTimeRef.current = scrubTime }, [scrubTime])
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"))
   const undoStack = useRef<AppStore[]>([])
   const undoPersistence = useRef(Promise.resolve())
@@ -377,8 +380,20 @@ export default function App() {
   const comparisonChoices = activeTrip?.scenarios.filter((item) => item.id !== scenario?.id) ?? []
   const comparisonScenario = activeTrip?.scenarios.find((item) => item.id === mapComparisonScenarioId && item.id !== scenario?.id) ?? null
   const comparisonDays = comparisonScenario?.days
-  const days = scenario?.days ?? []
+  const days = scenario?.days ?? emptyDays
   const selectedDay = days.find((day) => day.id === selectedDayId) ?? days[0] ?? null
+  const daySourceKey = days.map((day) => day.id).join("|")
+  const playbackDays = mapAllDates && mapVisibleDayFilter?.sourceKey === daySourceKey
+    ? days.filter((day) => mapVisibleDayFilter.dayIds.includes(day.id))
+    : days
+  const playbackDayIdsKey = playbackDays.map((day) => day.id).join("|")
+  const isTripPlayback = playbackScope === "trip" && mapAllDates && section !== "today" && playbackDays.length > 0
+  const playbackMax = isTripPlayback ? Math.max(0, playbackDays.length * 1440 - 1) : 1439
+  const playbackPosition = Math.min(playbackMax, scrubTime)
+  const playbackDay = isTripPlayback ? playbackDays[Math.min(playbackDays.length - 1, Math.floor(playbackPosition / 1440))] ?? selectedDay : selectedDay
+  const playbackMinute = isTripPlayback ? playbackPosition % 1440 : playbackPosition
+  useEffect(() => { playbackDaysRef.current = playbackDays }, [playbackDays])
+  useEffect(() => { playbackTimeRef.current = playbackPosition }, [playbackPosition])
   const selectedActivity = selectedDay?.activities.find((activity) => activity.id === selectedActivityId) ?? null
   const selectedPlace = activeTrip?.places.find((place) => place.id === selectedActivity?.placeId)
   const selectedLeg = selectedDay?.legs.find((leg) => leg.id === selectedLegId) ?? null
@@ -387,21 +402,29 @@ export default function App() {
   useEffect(() => {
     if (!isTimePlaying) return
     const interval = window.setInterval(() => {
-      const next = Math.min(1439, playbackTimeRef.current + 5)
+      const next = Math.min(playbackMax, playbackTimeRef.current + 5)
       playbackTimeRef.current = next
       setScrubTime(next)
-      if (selectedDay) {
-        const timed = selectedDay.activities.flatMap((activity) => activity.targetStart ? [{ activity, minute: Number(activity.targetStart.slice(0, 2)) * 60 + Number(activity.targetStart.slice(3, 5)) }] : [])
-        const nearest = timed.sort((left, right) => Math.abs(left.minute - next) - Math.abs(right.minute - next))[0]
+      const visiblePlaybackDays = playbackDaysRef.current
+      const activePlaybackDay = isTripPlayback ? visiblePlaybackDays[Math.min(visiblePlaybackDays.length - 1, Math.floor(next / 1440))] ?? selectedDay : selectedDay
+      const activeMinute = isTripPlayback ? next % 1440 : next
+      if (activePlaybackDay) {
+        if (isTripPlayback && activePlaybackDay.id !== selectedDay?.id) {
+          setSelectedDayId(activePlaybackDay.id)
+          setSelectedLegId(null)
+          setInspectorOpen(false)
+        }
+        const timed = activePlaybackDay.activities.flatMap((activity) => activity.status !== "skipped" && activity.targetStart ? [{ activity, minute: Number(activity.targetStart.slice(0, 2)) * 60 + Number(activity.targetStart.slice(3, 5)) }] : [])
+        const nearest = timed.sort((left, right) => Math.abs(left.minute - activeMinute) - Math.abs(right.minute - activeMinute))[0]
         if (nearest && nearest.activity.id !== selectedActivityId) {
           setSelectedActivityId(nearest.activity.id)
           setSelectedLegId(null)
         }
       }
-      if (next >= 1439) setIsTimePlaying(false)
+      if (next >= playbackMax) setIsTimePlaying(false)
     }, 350)
     return () => window.clearInterval(interval)
-  }, [isTimePlaying, selectedDay, selectedActivityId])
+  }, [isTimePlaying, isTripPlayback, playbackDayIdsKey, playbackMax, selectedDay, selectedActivityId])
   const schedule = selectedDay ? calculateDay(selectedDay) : { rows: [], issues: [] }
   const readinessFocusOrder: Record<string, number> = { planned_window_buffer_unknown: 0, last_departure_unknown: 1, last_departure_unverified: 1, transport_endpoint_mismatch: 2, reconnect_required: 2, route_unknown: 3 }
   const readinessIssues = [...schedule.issues].sort((left, right) => {
@@ -469,6 +492,15 @@ export default function App() {
 
   const navigateToSection = (nextSection: Section) => {
     setToast("")
+    if (nextSection !== "map" && nextSection !== "plan") {
+      setIsTimePlaying(false)
+      if (playbackScope === "trip") {
+        const minute = scrubTime % 1440
+        playbackTimeRef.current = minute
+        setScrubTime(minute)
+        setPlaybackScope("day")
+      }
+    }
     if (nextSection === "today" || nextSection === "bookings" || nextSection === "more") {
       setSelectedActivityId(null)
       setSelectedLegId(null)
@@ -2279,13 +2311,36 @@ export default function App() {
 
   const scrubToTime = (value: number) => {
     setIsTimePlaying(false)
-    setScrubTime(value)
-    if (!selectedDay) return
-    const timed = selectedDay.activities.flatMap((activity) => activity.targetStart ? [{ activity, value: Number(activity.targetStart.slice(0, 2)) * 60 + Number(activity.targetStart.slice(3)) }] : [])
-    const nearest = timed.sort((a, b) => Math.abs(a.value - value) - Math.abs(b.value - value))[0]
-    if (nearest) {
-      setSelectedActivityId(nearest.activity.id)
+    const next = Math.max(0, Math.min(playbackMax, value))
+    playbackTimeRef.current = next
+    setScrubTime(next)
+    const activePlaybackDay = isTripPlayback ? playbackDays[Math.min(playbackDays.length - 1, Math.floor(next / 1440))] ?? selectedDay : selectedDay
+    const activeMinute = isTripPlayback ? next % 1440 : next
+    if (!activePlaybackDay) return
+    if (isTripPlayback && activePlaybackDay.id !== selectedDay?.id) {
+      setSelectedDayId(activePlaybackDay.id)
+      setSelectedLegId(null)
+      setInspectorOpen(false)
     }
+    const timed = activePlaybackDay.activities.flatMap((activity) => activity.status !== "skipped" && activity.targetStart ? [{ activity, value: Number(activity.targetStart.slice(0, 2)) * 60 + Number(activity.targetStart.slice(3)) }] : [])
+    const nearest = timed.sort((a, b) => Math.abs(a.value - activeMinute) - Math.abs(b.value - activeMinute))[0]
+    if (window.matchMedia("(max-width: 720px)").matches && !hasSelection) {
+      setInspectorOpen(false)
+      setSheet("compact")
+    }
+    setSelectedActivityId(nearest?.activity.id ?? null)
+    setSelectedLegId(null)
+  }
+
+  const changePlaybackScope = (scope: "day" | "trip") => {
+    setIsTimePlaying(false)
+    const minute = playbackMinute
+    const dayIndex = Math.max(0, playbackDays.findIndex((day) => day.id === selectedDay?.id))
+    const next = scope === "trip" ? dayIndex * 1440 + minute : minute
+    playbackTimeRef.current = next
+    setScrubTime(next)
+    setPlaybackScope(scope)
+    if (scope === "trip" && playbackDays[dayIndex]) setSelectedDayId(playbackDays[dayIndex].id)
   }
 
   const onSheetPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -2356,6 +2411,11 @@ export default function App() {
               return <button type="button" aria-describedby={`trip-date-description-${index}`} aria-current={day.id === selectedDay.id ? "date" : undefined} className={`date-chip ${day.id === selectedDay.id ? "active" : ""}`} key={day.id} onClick={() => {
                 setSelectedDayId(day.id)
                 setMapAllDates(false)
+                setPlaybackScope("day")
+                const minute = isTripPlayback ? playbackMinute : scrubTime % 1440
+                playbackTimeRef.current = minute
+                setScrubTime(minute)
+                setIsTimePlaying(false)
                 setSelectedLegId(null)
                 setSelectedActivityId(null)
                 setInspectorOpen(false)
@@ -2487,7 +2547,7 @@ export default function App() {
       </aside>
 
       <main className="map-region" aria-label={t("map")}>
-        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} contextDays={days} allDays={section !== "today" && mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={mapSelectedActivityId} selectedLegId={selectedLegId} playbackTime={scrubTime} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onSelectDay={(dayId) => {
+        <Suspense fallback={<div className="map-loading" role="status">Loading map renderer…</div>}><MapCanvas key={`${offlineMapPack?.sha256 ?? "local-map"}:${onlineBasemap}`} day={selectedDay} playbackDay={playbackDay} contextDays={days} allDays={section !== "today" && mapAllDates ? mapDays : undefined} comparisonDays={comparisonDays} layoutKey={section} places={activeTrip.places} selectedActivityId={mapSelectedActivityId} selectedLegId={selectedLegId} playbackTime={playbackMinute} dark={isDark} locale={activeTrip.locale} offlineMapPack={offlineMapPack} onlineBasemap={onlineBasemap} coordinatePicking={Boolean(coordinatePickPlaceId && (offlineMapPack || onlineBasemap))} previewCoordinate={pendingMapCoordinate} onOfflinePackError={reportOfflineMapPackError} onPickCoordinate={(coordinate) => setPendingMapCoordinate(coordinate)} onMapCenterChange={setMapCenter} onOpenOfflineMaps={openOfflineMapTools} onVisibleDaysChange={(sourceKey, dayIds) => setMapVisibleDayFilter((current) => current?.sourceKey === sourceKey && current.dayIds.length === dayIds.length && current.dayIds.every((id, index) => id === dayIds[index]) ? current : { sourceKey, dayIds })} onSelectDay={(dayId) => {
           setSelectedDayId(dayId)
           setSelectedLegId(null)
           setSelectedActivityId(null)
@@ -2506,7 +2566,7 @@ export default function App() {
         </section>}
         {(section === "map" || section === "plan") && <>
         <div className="map-top-controls">
-          <div className="map-scope-switch"><button type="button" className={!mapAllDates ? "active" : ""} onClick={() => setMapAllDates(false)}>{t("dayMap")}</button><button type="button" className={mapAllDates ? "active" : ""} onClick={() => setMapAllDates(true)}>{t("tripMap")}</button></div>
+          <div className="map-scope-switch"><button type="button" className={!mapAllDates ? "active" : ""} onClick={() => { setMapAllDates(false); setPlaybackScope("day"); const minute = isTripPlayback ? playbackMinute : scrubTime % 1440; playbackTimeRef.current = minute; setScrubTime(minute); setIsTimePlaying(false) }}>{t("dayMap")}</button><button type="button" className={mapAllDates ? "active" : ""} onClick={() => setMapAllDates(true)}>{t("tripMap")}</button></div>
           <div className="map-status-pills">
             {scenario && comparisonChoices.length > 0 && <>
               <button type="button" className={`map-provider-pill baseline-toggle${comparisonScenario ? " active" : ""}`} data-testid="baseline-map-toggle" aria-pressed={Boolean(comparisonScenario)} onClick={() => {
@@ -2529,10 +2589,14 @@ export default function App() {
           </div>
         </div>
         {!offlineMapPack && <div className="map-provider-note" id="map-provider-note" role="note">{onlineBasemap ? activeTrip.locale === "ko" ? <>OpenFreeMap이 현재 지도 영역의 요청을 받습니다. 여행 기록은 기기에 남습니다. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">개인정보 및 이용 약관 ↗</a></> : <>OpenFreeMap receives requests for the map area in view. Trip records stay on this device. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">Privacy and terms ↗</a></> : activeTrip.locale === "ko" ? <>지도와 여행 정보는 이 기기에 남습니다. 온라인 지도를 불러오면 현재 보이는 영역이 타일 서버에 전달됩니다. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">개인정보 및 이용 약관 ↗</a></> : <>Map and trip details stay on this device. Loading the online map shares the visible area with its tile provider. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">Privacy and terms ↗</a></>}</div>}
-        {selectedDay.activities.length > 0 && <div className="time-scrubber">
-          <div className="scrubber-heading"><span><Clock3 size={14} /><span className="scrubber-label-full">{t("timeScrub")}</span><span className="scrubber-label-short">{t("timeShort")}</span></span><strong>{clockValue(scrubTime)}</strong><button type="button" className="scrubber-play" aria-label={isTimePlaying ? (activeTrip.locale === "ko" ? "재생 일시정지" : "Pause route playback") : (activeTrip.locale === "ko" ? "계획 경로 재생" : "Play planned route")} title={isTimePlaying ? (activeTrip.locale === "ko" ? "일시정지" : "Pause") : (activeTrip.locale === "ko" ? "재생" : "Play")} onClick={() => { if (!isTimePlaying && scrubTime >= 1439) { playbackTimeRef.current = 0; setScrubTime(0) } if (!isTimePlaying) setSelectedLegId(null); setIsTimePlaying((playing) => !playing) }}>{isTimePlaying ? <Pause size={13} /> : <Play size={13} />}</button></div>
-          <input type="range" min={0} max={1439} step={15} value={scrubTime} aria-label={t("timeScrub")} onChange={(event) => scrubToTime(Number(event.target.value))} />
-          <small>{t("plannedOnly")}</small>
+        {(isTripPlayback ? playbackDays.some((day) => day.activities.length > 0) : selectedDay.activities.length > 0) && <div className="time-scrubber" data-playback-scope={isTripPlayback ? "trip" : "day"}>
+          {mapAllDates && days.length > 1 && <div className="playback-scope-switch" role="group" aria-label={activeTrip.locale === "ko" ? "재생 범위" : "Playback scope"}>
+            <button type="button" data-testid="playback-scope-day" aria-pressed={playbackScope === "day"} className={playbackScope === "day" ? "active" : ""} onClick={() => changePlaybackScope("day")}>{activeTrip.locale === "ko" ? "하루" : "Day"}</button>
+            <button type="button" data-testid="playback-scope-trip" aria-pressed={playbackScope === "trip"} className={playbackScope === "trip" ? "active" : ""} onClick={() => changePlaybackScope("trip")}>{activeTrip.locale === "ko" ? "전체 여행" : "Trip"}</button>
+          </div>}
+          <div className="scrubber-heading"><span><Clock3 size={14} /><span className="scrubber-label-full">{t("timeScrub")}</span><span className="scrubber-label-short">{t("timeShort")}</span></span><strong data-testid="playback-position-label">{isTripPlayback ? `${playbackDay?.label ?? ""} · ` : ""}{clockValue(playbackMinute)}</strong><button type="button" className="scrubber-play" aria-label={isTimePlaying ? (activeTrip.locale === "ko" ? "재생 일시정지" : "Pause route playback") : (activeTrip.locale === "ko" ? "계획 경로 재생" : "Play planned route")} title={isTimePlaying ? (activeTrip.locale === "ko" ? "일시정지" : "Pause") : (activeTrip.locale === "ko" ? "재생" : "Play")} onClick={() => { if (!isTimePlaying && window.matchMedia("(max-width: 720px)").matches && !hasSelection) { setInspectorOpen(false); setSheet("compact") } if (!isTimePlaying && scrubTime >= playbackMax) { const start = 0; playbackTimeRef.current = start; setScrubTime(start); if (isTripPlayback && playbackDays[0]) { setSelectedDayId(playbackDays[0].id); setSelectedActivityId(null); setSelectedLegId(null) } } if (!isTimePlaying) setSelectedLegId(null); setIsTimePlaying((playing) => !playing) }}>{isTimePlaying ? <Pause size={13} /> : <Play size={13} />}</button></div>
+          <input type="range" min={0} max={playbackMax} step={15} value={Math.min(playbackMax, scrubTime)} aria-label={isTripPlayback ? (activeTrip.locale === "ko" ? "여행 전체 재생 위치" : "Trip playback position") : t("timeScrub")} aria-valuetext={isTripPlayback ? `${playbackDay?.label ?? ""} · ${clockValue(playbackMinute)}` : clockValue(playbackMinute)} onChange={(event) => scrubToTime(Number(event.target.value))} />
+          <small>{t("plannedOnly")}{isTripPlayback ? (activeTrip.locale === "ko" ? " · 날짜별 예정 시각" : " · planned time across visible days") : ""}</small>
         </div>}
         </>}
       </main>
@@ -3374,13 +3438,33 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
     ? ({ verified: "확인됨", reference: "참고 경로", schematic: "도식", unknown: "미확인" } as const)[quality]
     : quality
   return <div className="inspector-body"><p className="inspector-reason">{fromPlace?.name ?? from?.title ?? t("unknown")} → {toPlace?.name ?? to?.title ?? t("unknown")}</p>
-    {leg.segments.map((segment) => {
+    {leg.segments.map((segment, segmentIndex) => {
       const segmentFromId = segment.fromPlaceId ?? (leg.segments.length === 1 ? from?.placeId ?? null : null)
       const segmentToId = segment.toPlaceId ?? (leg.segments.length === 1 ? to?.placeId ?? null : null)
       const segmentFromPlace = trip.places.find((place) => place.id === segmentFromId)
       const segmentToPlace = trip.places.find((place) => place.id === segmentToId)
+      const segmentPlaceName = (place: Place | undefined, fallback: string | null) => place
+        ? locale === "ko" && place.localName ? place.localName : place.name
+        : fallback ?? t("unknown")
+      const entrancePointLabel = (place: Place | undefined) => {
+        if (!place?.coordinate) return null
+        const evidence = place.evidence.find((item) => item.field === "coordinate")
+        const freshVerifiedEntrance = place.coordinateKind === "venue_entrance"
+          && evidence?.status === "verified"
+          && (!evidence.validUntil || visitDate <= evidence.validUntil.slice(0, 10))
+        return freshVerifiedEntrance
+          ? locale === "ko" ? "확인된 입구" : "Verified entrance"
+          : place.coordinateKind === "venue_entrance"
+            ? locale === "ko" ? "입구 후보 · 미검증" : "Entrance candidate · unverified"
+            : locale === "ko" ? "대표 지점 · 입구 미확인" : "Representative point · entrance unconfirmed"
+      }
       const segmentLookup = routeLookup?.targetId === segment.id ? routeLookup : null
-      return <section className="segment-detail" key={segment.id}><div className="segment-title"><span>{modeNames[segment.mode]} · {segmentKinds[segment.kind]}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{geometryLabel(segment.geometryQuality)}</span></div>
+      return <section className="segment-detail" key={segment.id} data-testid="route-segment-detail" data-segment-index={segmentIndex + 1} data-segment-id={segment.id}><div className="segment-title"><span><i className="segment-step-number" aria-hidden="true">{String(segmentIndex + 1).padStart(2, "0")}</i>{modeNames[segment.mode]} · {segmentKinds[segment.kind]}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{geometryLabel(segment.geometryQuality)}</span></div>
+        <p className="segment-endpoint-flow"><span>{segmentPlaceName(segmentFromPlace, segment.boardAt)}</span><span aria-hidden="true">→</span><span>{segmentPlaceName(segmentToPlace, segment.exitAt)}</span></p>
+        {(segmentFromPlace || segmentToPlace) && <small className="segment-endpoint-evidence">{[
+          segmentFromPlace ? `${locale === "ko" ? "출발점" : "From"}: ${entrancePointLabel(segmentFromPlace)}` : "",
+          segmentToPlace ? `${locale === "ko" ? "도착점" : "To"}: ${entrancePointLabel(segmentToPlace)}` : "",
+        ].filter(Boolean).join(" · ")}</small>}
         <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>
         {segment.note.length > 160
           ? <details className="segment-note-details"><summary>{locale === "ko" ? "경로 안내 및 근거" : "Route guidance and evidence"}</summary><p>{segment.note}</p></details>

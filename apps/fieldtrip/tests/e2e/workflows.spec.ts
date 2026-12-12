@@ -61,6 +61,16 @@ async function toggleCheckbox(page: Page, locator: Locator, checked: boolean) {
   else await locator.uncheck()
 }
 
+async function setRangeValue(locator: Locator, value: number) {
+  await locator.evaluate((element, nextValue) => {
+    const input = element as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set
+    setter?.call(input, String(nextValue))
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+  }, value)
+}
+
 async function mockOpenMeteoInPage(page: Page, visitDate: string) {
   await page.evaluate((date) => {
     type WeatherTestWindow = Window & { __fieldtripWeatherRequests?: string[] }
@@ -1462,6 +1472,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
     const leg = (day.legs as Array<Record<string, unknown>>)[0]
     const segments = leg.segments as Array<Record<string, unknown>>
     const walk = segments[0]
+    Object.assign(walk, { departure: "09:00", arrival: "09:30", durationMinutes: 30, durationStatus: "planned", geometryQuality: "reference", geometryDirection: "forward", geometrySourceName: "Synthetic browser fixture", note: "Test-only line used to verify mode-filtered playback." })
     segments.push({
       ...walk,
       id: "fixture-bus-segment",
@@ -1473,7 +1484,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
       durationStatus: "planned",
       geometryQuality: "reference",
       geometryDirection: "forward",
-      geometry: [[-122.681, 45.52], [-122.683, 45.522], [-122.685, 45.524]],
+      geometry: [[-122.681, 45.520], [-122.678, 45.527], [-122.674, 45.531]],
       geometrySourceName: "Synthetic browser fixture",
       geometrySourceRevision: "test-only",
       note: "Synthetic route used only to verify filters and playback.",
@@ -1492,6 +1503,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const stop = page.locator(".activity-card").filter({ hasText: "Example stop 1B" })
   await activate(page, stop.getByRole("button", { name: "Skip" }))
   await expect(page.locator(".scenario-select option:checked")).toHaveText("Working plan")
+  await expect(page.locator(".save-status")).toHaveAttribute("data-state", "saved")
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
       const request = indexedDB.open("fieldtrip-v1")
@@ -1507,23 +1519,35 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
     const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
     const day = (scenario.days as Array<Record<string, unknown>>)[0]
     const leg = (day.legs as Array<Record<string, unknown>>)[0]
-    const segments = leg.segments as Array<Record<string, unknown>>
-    segments.push({
-      ...segments[0],
-      id: "fixture-bus-segment",
-      kind: "ride",
-      mode: "bus",
-      departure: "09:00",
-      arrival: "12:00",
-      durationMinutes: 180,
-      durationStatus: "planned",
-      geometryQuality: "reference",
-      geometryDirection: "forward",
-      geometry: [[-122.681, 45.52], [-122.683, 45.522], [-122.685, 45.524]],
-      geometrySourceName: "Synthetic browser fixture",
-      geometrySourceRevision: "test-only",
-      note: "Synthetic route used only to verify filters and playback.",
-    })
+    const places = trip.places as Array<Record<string, unknown>>
+    const stop = structuredClone(places.find((place) => place.id === "pdx-b")!)
+    Object.assign(stop, { id: "pdx-stop", name: "Example Bus Stop", coordinate: [-122.678, 45.527], coordinateKind: "representative_point" })
+    places.push(stop)
+    const template = structuredClone((leg.segments as Array<Record<string, unknown>>)[0])
+    leg.segments = [
+      {
+        ...template, id: "fixture-walk-segment", kind: "walk", mode: "walk", fromPlaceId: "pdx-a", toPlaceId: "pdx-stop",
+        departure: "09:00", arrival: "09:10", durationMinutes: 10, durationStatus: "planned", distanceKm: null,
+        geometry: [[-122.681, 45.520], [-122.680, 45.523], [-122.678, 45.527]], geometryQuality: "reference", geometryDirection: "forward",
+        boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: "Synthetic browser fixture",
+        geometrySourceName: "Synthetic browser fixture", geometrySourceRevision: "test-only", note: "Synthetic walk used only to verify mode-filtered playback.",
+      },
+      {
+        ...template, id: "fixture-transfer-wait", kind: "wait", mode: "transfer", fromPlaceId: "pdx-stop", toPlaceId: "pdx-stop",
+        departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null,
+        geometry: null, geometryQuality: "unknown", geometryDirection: "unknown", boardAt: null, exitAt: null, operatorPolicy: null,
+        sourceUrl: null, sourceName: null, geometrySourceName: null, geometrySourceRevision: null,
+        note: "Transfer wait time is unknown in this synthetic test.",
+      },
+      {
+        ...template, id: "fixture-bus-segment", kind: "ride", mode: "bus", fromPlaceId: "pdx-stop", toPlaceId: "pdx-c",
+        departure: "09:15", arrival: "10:15", durationMinutes: 60, durationStatus: "planned", distanceKm: null,
+        geometry: [[-122.678, 45.527], [-122.674, 45.525], [-122.667, 45.515]], geometryQuality: "reference", geometryDirection: "forward",
+        boardAt: "Example Bus Stop · Bay A", exitAt: "Example Children's Museum stop", operatorPolicy: null,
+        sourceUrl: null, sourceName: "Synthetic browser fixture", geometrySourceName: "Synthetic browser fixture", geometrySourceRevision: "test-only",
+        note: "Synthetic bus route used only to verify segment labels and mode-filtered playback.",
+      },
+    ]
     const alternateScenario = structuredClone(scenario) as Record<string, unknown>
     alternateScenario.id = "scenario:comparison-test"
     alternateScenario.name = "Alternate comparison fixture"
@@ -1548,6 +1572,9 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const secondPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-b"]')
   const thirdPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-c"]')
   await expect(firstPlaceMarker).toHaveAttribute("data-stop-order", "1")
+  await expect(firstPlaceMarker).toHaveAttribute("data-visit-count", "3")
+  await expect(firstPlaceMarker.locator(".map-place-repeat-count")).toHaveText("×3")
+  await expect(firstPlaceMarker).toHaveAttribute("title", /Day 1 · stop 01, Day 2 · stop 02, Day 3 · stop 03/)
   await expect(firstPlaceMarker).toHaveAttribute("aria-label", /Day 1 · Stop 01: Example Garden/)
   await expect(firstPlaceMarker).toHaveAttribute("data-stop-day-id", "day:portland-1")
   await expect(thirdPlaceMarker).toHaveAttribute("data-stop-order", "3")
@@ -1559,16 +1586,76 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
     await expect(page.getByTestId("map-status")).not.toContainText("Loading map")
     await page.screenshot({ path: "evidence/screenshots/trip-map-stop-order.png", fullPage: false })
   }
+  const mapColorMode = page.getByTestId("route-color-mode")
+  const mapColorDay = page.getByTestId("route-color-day")
+  await expect(mapColorDay).toHaveAttribute("aria-pressed", "true")
+  await activate(page, mapColorMode)
+  await expect(mapFrame).toHaveAttribute("data-route-color-by", "mode")
+  await expect(mapColorMode).toHaveAttribute("aria-pressed", "true")
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/trip-map-mode-colors.png", fullPage: false })
+  await activate(page, mapColorDay)
+  await expect(mapFrame).toHaveAttribute("data-route-color-by", "day")
   const modeFilters = page.locator(".mode-filter-strip .map-filter-chip")
   await expect(modeFilters).toHaveCount(4)
-  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="bus"]'))
-  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="unknown"]'))
+  const busModeChip = page.locator('.mode-filter-strip .map-filter-chip[data-mode="bus"]')
+  await expect(busModeChip).toBeVisible()
+  const busModeBox = await busModeChip.boundingBox()
+  expect(busModeBox).not.toBeNull()
+  const busModeHit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".map-filter-chip")?.getAttribute("data-mode") ?? null, { x: busModeBox!.x + busModeBox!.width / 2, y: busModeBox!.y + busModeBox!.height / 2 })
+  expect(busModeHit).toBe("bus")
+  await activate(page, busModeChip)
+  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="transfer"]'))
   await expect(mapFrame).toHaveAttribute("data-visible-modes", "walk")
   const modesInVisibleRouteRows = await page.locator(".map-route-tray .route-tray-row").evaluateAll((rows) => rows.map((row) => (row.getAttribute("data-modes") ?? "").split(",").filter(Boolean)))
   expect(modesInVisibleRouteRows.length).toBeGreaterThan(0)
   expect(modesInVisibleRouteRows.every((modes) => modes.includes("walk") && !modes.includes("bus"))).toBe(true)
   await activate(page, page.locator(".mode-filter-strip .map-filter-chip").first())
   await expect(mapFrame).toHaveAttribute("data-visible-modes", "all")
+  for (const modeChip of await page.locator(".mode-filter-strip .map-filter-chip[data-mode]").all()) {
+    if (await modeChip.getAttribute("data-mode") !== "bus") await activate(page, modeChip)
+  }
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "bus")
+  const playbackSlider = page.locator(".time-scrubber input[type='range']")
+  await playbackSlider.focus()
+  await playbackSlider.press("ArrowRight")
+  const busPlaybackPosition = page.getByTestId("map-playback-position")
+  await expect(busPlaybackPosition).toBeVisible()
+  if ((page.viewportSize()?.width ?? 1440) < 600 && await page.locator(".inspector").isVisible()) {
+    await activate(page, page.locator(".inspector").getByRole("button", { name: "Close" }))
+    await expect(page.locator(".inspector")).toHaveCount(0)
+  }
+  const busPlaybackCoordinate = await busPlaybackPosition.getAttribute("data-coordinate")
+  expect(busPlaybackCoordinate).not.toBeNull()
+  const busPlaybackFilter = page.locator('.mode-filter-strip .map-filter-chip[data-mode="bus"]')
+  await expect(busPlaybackFilter).toBeVisible()
+  const busPlaybackFilterBox = await busPlaybackFilter.boundingBox()
+  expect(busPlaybackFilterBox).not.toBeNull()
+  const busPlaybackFilterHit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".map-filter-chip")?.getAttribute("data-mode") ?? null, { x: busPlaybackFilterBox!.x + busPlaybackFilterBox!.width / 2, y: busPlaybackFilterBox!.y + busPlaybackFilterBox!.height / 2 })
+  expect(busPlaybackFilterHit).toBe("bus")
+  if (testInfo.project.name === "mobile-webkit") {
+    const mobileRouteSteps = page.locator(".map-route-tray .route-tray-step")
+    await expect(mobileRouteSteps).toHaveCount(1)
+    await expect(mobileRouteSteps.last().locator(".route-tray-step-stops")).toContainText("Board Example Bus Stop · Bay A · Exit Example Children's Museum stop")
+    await expect(mobileRouteSteps.last().locator(".route-tray-step-stops")).toBeInViewport({ ratio: 0.5 })
+  }
+  if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/mobile-map-bus-filter.png", fullPage: false })
+  await activate(page, busPlaybackFilter)
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "")
+  await expect(page.getByTestId("map-playback-position")).toHaveCount(0)
+  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="walk"]'))
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "walk")
+  await setRangeValue(playbackSlider, 9 * 60)
+  await expect(page.getByTestId("map-playback-position")).toBeVisible()
+  const walkPlaybackCoordinate = await page.getByTestId("map-playback-position").getAttribute("data-coordinate")
+  expect(walkPlaybackCoordinate).not.toBeNull()
+  expect(walkPlaybackCoordinate).not.toBe(busPlaybackCoordinate)
+  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="walk"]'))
+  await activate(page, page.locator('.mode-filter-strip .map-filter-chip[data-mode="transfer"]'))
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "transfer")
+  await expect(page.getByTestId("map-playback-position")).toHaveCount(0)
+  await activate(page, modeFilters.first())
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "all")
+  await setRangeValue(playbackSlider, 9 * 60)
   const dayFilter = page.locator(".map-filter-strip[aria-label='Days shown']")
   const selectedDayBeforeMapFilter = await mapFrame.getAttribute("data-selected-day-id")
   await activate(page, dayFilter.locator(".map-day-chip").first())
@@ -1595,9 +1682,22 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await comparisonSelect.selectOption("")
   await expect(comparison).toHaveAttribute("aria-pressed", "false")
   const firstRoute = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
+  await expect(firstRoute.locator(".route-tray-step")).toHaveCount(3)
+  await expect(firstRoute.locator(".route-tray-step").nth(0)).toContainText("09:00 → 09:10")
+  await expect(firstRoute.locator(".route-tray-step").nth(1)).toContainText("Time unknown")
+  await expect(firstRoute.locator(".route-tray-step").nth(2)).toContainText("Board Example Bus Stop · Bay A")
   const routeId = await firstRoute.getAttribute("data-leg-id")
   await activate(page, firstRoute)
   await expect(mapFrame).toHaveAttribute("data-selected-leg-id", routeId ?? "")
+  const routeSegments = page.getByTestId("route-segment-detail")
+  await expect(routeSegments).toHaveCount(3)
+  await expect(routeSegments.nth(0).locator(".segment-endpoint-flow")).toHaveText(/Example Garden\s*→\s*Example Bus Stop/)
+  await expect(routeSegments.nth(1).locator(".segment-title")).toHaveText(/Transfer\s*·\s*wait/i)
+  await expect(routeSegments.nth(1).locator(".inspector-facts")).toContainText(/unknown/i)
+  await expect(routeSegments.nth(2).locator(".segment-endpoint-flow")).toHaveText(/Example Bus Stop\s*→\s*Example Children's Museum/)
+  await expect(routeSegments.nth(2).locator(".inspector-facts")).toContainText("Example Bus Stop · Bay A")
+  await expect(routeSegments.nth(2).locator(".inspector-facts")).toContainText("Example Children's Museum stop")
+  await expect(routeSegments.nth(2).locator(".segment-endpoint-evidence")).toContainText("entrance unconfirmed")
   if ((page.viewportSize()?.width ?? 1440) < 600) {
     await expect(mapFrame).toHaveAttribute("data-selected-route-geometry", "true")
     await expect(page.locator(".inspector")).toBeVisible()
@@ -1616,8 +1716,23 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
     await dayTabs.nth(0).click()
   }
   if ((page.viewportSize()?.width ?? 1440) < 600) await activate(page, page.getByRole("button", { name: "Close" }))
-  const playbackClock = page.locator(".scrubber-heading > strong")
-  const playbackSlider = page.locator(".time-scrubber input[type='range']")
+  await activate(page, page.getByRole("button", { name: "Trip map" }))
+  const playbackClock = page.getByTestId("playback-position-label")
+  await expect(page.getByTestId("playback-scope-trip")).toBeVisible()
+  await activate(page, page.getByTestId("playback-scope-trip"))
+  await expect(page.locator(".time-scrubber")).toHaveAttribute("data-playback-scope", "trip")
+  await expect(playbackSlider).toHaveAttribute("max", "7199")
+  await setRangeValue(playbackSlider, 23 * 60 + 45)
+  await expect(playbackClock).toHaveText("Day 1 · 23:45")
+  await activate(page, page.getByRole("button", { name: "Play planned route" }))
+  await expect(mapFrame).toHaveAttribute("data-selected-day-id", "day:portland-2", { timeout: 3_000 })
+  await expect(playbackClock).toHaveText("Day 2 · 00:00")
+  await activate(page, page.getByRole("button", { name: "Pause route playback" }))
+  await activate(page, page.getByTestId("playback-scope-day"))
+  await expect(page.locator(".time-scrubber")).toHaveAttribute("data-playback-scope", "day")
+  await activate(page, page.locator(".date-strip .date-chip:not(.all-days)").first())
+  await expect(mapFrame).toHaveAttribute("data-selected-day-id", "day:portland-1")
+  await setRangeValue(playbackSlider, 9 * 60)
   await playbackSlider.focus()
   await playbackSlider.press("ArrowRight")
   await playbackSlider.press("ArrowRight")

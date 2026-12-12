@@ -23,6 +23,15 @@ export interface MapRouteProperties {
 }
 
 const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
+const modePalette: Record<string, string> = {
+  walk: "#436b8a", rail: "#9c624f", metro: "#5c7a49", bus: "#80649a", shuttle: "#347c79",
+  ropeway: "#a07b35", ferry: "#4b70a0", flight: "#a65472", bike: "#4e7c59", drive: "#73624d",
+  car: "#73624d", taxi: "#b15e43", transfer: "#626b70", unknown: "#777b7e",
+}
+
+export function mapModeColor(mode: string): string {
+  return modePalette[mode] ?? modePalette.unknown
+}
 
 export function mapSegmentCoordinates(segment: Segment): MapCoordinate[] | null {
   if (segment.kind === "wait" || segment.kind === "buffer" || segment.geometryQuality === "unknown") return null
@@ -155,11 +164,16 @@ function segmentsForDay(day: DayPlan) {
 }
 
 /** Maps place pins to their first grounded itinerary activity number, scoped to its day. */
-export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, { dayId: string; order: number }> {
-  const order = new Map<string, { dayId: string; order: number }>()
+export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, { dayId: string; order: number; visits: { dayId: string; order: number }[] }> {
+  const order = new Map<string, { dayId: string; order: number; visits: { dayId: string; order: number }[] }>()
   const include = (placeId: string | null | undefined, dayId: string, activityOrder: number) => {
-    if (!placeId || activityOrder < 1 || order.has(placeId)) return
-    order.set(placeId, { dayId, order: activityOrder })
+    if (!placeId || activityOrder < 1) return
+    const existing = order.get(placeId)
+    if (!existing) {
+      order.set(placeId, { dayId, order: activityOrder, visits: [{ dayId, order: activityOrder }] })
+      return
+    }
+    if (!existing.visits.some((visit) => visit.dayId === dayId && visit.order === activityOrder)) existing.visits.push({ dayId, order: activityOrder })
   }
 
   for (const day of days) {
@@ -278,7 +292,7 @@ function usableSegments(segments: Segment[]) {
   return segments.flatMap((segment, segmentIndex) => mapSegmentCoordinates(segment) ? [{ segment, segmentIndex }] : [])
 }
 
-export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null, paletteDays: DayPlan[] = days, scenarioRole: "active" | "baseline" = "active"): FeatureCollection<LineString, MapRouteProperties> {
+export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null, paletteDays: DayPlan[] = days, scenarioRole: "active" | "baseline" = "active", colorBy: "day" | "mode" = "day"): FeatureCollection<LineString, MapRouteProperties> {
   const features: Feature<LineString, MapRouteProperties>[] = []
   for (const day of days) {
     const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
@@ -301,7 +315,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             kind: segment.kind,
             geometryQuality: segment.geometryQuality,
             directional: geometryHasForwardDirection(segment),
-            color: dayColor,
+            color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
             weight: leg.id === selectedLegId ? 6 : 3.5,
             offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4 + (scenarioRole === "baseline" ? 4 : 0),
           },
@@ -328,7 +342,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             kind: segment.kind,
             geometryQuality: segment.geometryQuality,
             directional: geometryHasForwardDirection(segment),
-            color: dayColor,
+            color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
             weight: activity.id === selectedActivityId ? 6 : 3.5,
             offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (activityIndex - (segmentActivities.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
           },
