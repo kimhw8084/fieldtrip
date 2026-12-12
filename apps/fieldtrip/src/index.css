@@ -156,10 +156,14 @@ a { color: inherit; }
 .map-geometry-key-items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 9px; padding: 2px 3px 8px; }
 .map-geometry-key-item { min-width: 0; display: flex; align-items: center; gap: 5px; line-height: 1.25; }
 .map-color-control { min-height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 2px; color: var(--soft-text); font-size: var(--ft-type-micro); }
+.map-color-control > span { flex: 0 0 auto; white-space: nowrap; }
 .map-color-switch { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 5px; background: var(--background); }
-.map-color-switch button { min-width: 44px; min-height: 28px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; color: var(--soft-text); font-size: var(--ft-type-micro); cursor: pointer; touch-action: manipulation; }
+.map-color-switch button { min-width: 44px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; color: var(--soft-text); font-size: var(--ft-type-micro); white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .map-color-switch button.active { background: var(--panel-muted); color: var(--foreground); font-weight: 650; box-shadow: 0 0 0 1px var(--line); }
 .map-color-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.map-color-swatch { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.map-color-swatch i { width: 4px; height: 9px; border-radius: 1px; }
+.map-color-mode-compact { display: none; }
 .map-key-line { width: 21px; height: 0; flex: 0 0 21px; border-top: 2px solid var(--foreground); }
 .map-key-line.reference { border-top-style: dashed; }
 .map-key-line.schematic { border-top-style: dotted; }
@@ -169,6 +173,8 @@ a { color: inherit; }
 .map-key-stop-source { width: 10px; height: 10px; flex: 0 0 10px; border: 1.5px solid var(--soft-text); border-radius: 50%; background: var(--panel); }
 .map-key-stop-endpoint { min-width: 21px; flex: 0 0 21px; color: var(--foreground); font-size: 9px; font-style: normal; font-weight: 700; letter-spacing: -.04em; text-align: center; }
 @media (max-width: 720px) {
+  .map-color-mode-full { display: none; }
+  .map-color-mode-compact { display: inline; }
   .map-geometry-key-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; padding-bottom: 6px; }
   .map-geometry-key-item { gap: 4px; font-size: 9px; white-space: nowrap; }
   .map-key-line, .map-key-unknown, .map-key-direction { width: 18px; flex-basis: 18px; }
@@ -238,7 +244,7 @@ a { color: inherit; }
 .map-place-dot.has-stop-order { display: grid; width: 22px; height: 22px; place-items: center; border: 2px solid var(--panel); background: var(--foreground); color: var(--panel); box-shadow: 0 0 0 2px var(--day-accent), 0 1px 5px rgb(0 0 0 / 30%); font-size: 9px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 .map-place-dot.has-stop-order.is-selected { width: 26px; height: 26px; outline: 2px solid var(--foreground); outline-offset: 1px; }
 .map-place-repeat-count { position: absolute; z-index: 4; top: calc(50% - 17px); left: calc(50% + 7px); min-width: 19px; height: 16px; display: grid; place-items: center; padding: 0 3px; border: 1px solid var(--panel); border-radius: 9px; background: var(--panel); color: var(--foreground); box-shadow: 0 1px 4px rgb(0 0 0 / 24%); font-size: 8px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-.map-journey-endpoint-marker { position: relative; min-width: 27px; height: 22px; display: grid; place-items: center; padding: 0 4px; border: 1.5px solid var(--route-color, var(--foreground)); border-radius: 6px; background: var(--panel); color: var(--foreground); box-shadow: 0 1px 5px rgb(0 0 0 / 26%); font-size: 9px; font-variant-numeric: tabular-nums; font-weight: 760; letter-spacing: -.02em; line-height: 1; pointer-events: none; white-space: nowrap; }
+.map-journey-endpoint-marker { position: relative; width: max-content; min-width: 27px; height: 22px; display: grid; place-items: center; padding: 0 4px; border: 1.5px solid var(--route-color, var(--foreground)); border-radius: 6px; background: var(--panel); color: var(--foreground); box-shadow: 0 1px 5px rgb(0 0 0 / 26%); font-size: 9px; font-variant-numeric: tabular-nums; font-weight: 760; letter-spacing: -.02em; line-height: 1; pointer-events: none; white-space: nowrap; }
 .map-journey-endpoint-marker::after { position: absolute; bottom: -4px; left: calc(50% - 3px); width: 6px; height: 6px; border-right: 1.5px solid var(--route-color, var(--foreground)); border-bottom: 1.5px solid var(--route-color, var(--foreground)); background: var(--panel); content: ""; transform: rotate(45deg); }
 .map-journey-endpoint-marker.boarding { border-bottom-width: 3px; }
 .map-journey-endpoint-marker.exit { border-style: double; }
