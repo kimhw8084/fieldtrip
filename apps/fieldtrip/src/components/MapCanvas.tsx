@@ -379,14 +379,18 @@ function fitMapCoordinates(
   const providerNoteRect = document.querySelector(".map-provider-note")?.getBoundingClientRect()
   const inspectorRect = document.querySelector(".inspector")?.getBoundingClientRect()
   const scrubberRect = mobile && layoutKey === "map" ? document.querySelector(".time-scrubber")?.getBoundingClientRect() : undefined
-  const routeTrayRect = mobile && layoutKey === "map" ? document.querySelector(".map-route-tray")?.getBoundingClientRect() : undefined
-  const visibleOverlays = (mobile && inspectorRect?.width && inspectorRect.height
+  const routeTrayRect = document.querySelector(".map-route-tray")?.getBoundingClientRect()
+  const overlapsMap = (rect: DOMRect | undefined) => Boolean(rect && rect.width > 0 && rect.height > 0
+    && rect.right > mapRect.left && rect.left < mapRect.right
+    && rect.bottom > mapRect.top && rect.top < mapRect.bottom)
+  const inspectorOverlapsMap = overlapsMap(inspectorRect)
+  const visibleOverlays = (mobile && inspectorOverlapsMap && inspectorRect
     ? [inspectorRect]
     : [sheetRect, scrubberRect, routeTrayRect, inspectorRect]
-  ).filter((rect): rect is DOMRect => Boolean(rect && rect.width > 0 && rect.height > 0))
+  ).filter((rect): rect is DOMRect => overlapsMap(rect))
   const visibleBottom = Math.min(mapRect.bottom, ...visibleOverlays.map((rect) => rect.top))
   const visibleHeight = Math.max(0, Math.min(mapRect.height, visibleBottom - mapRect.top))
-  const inspectorRightInset = inspectorRect && inspectorRect.left < mapRect.right && inspectorRect.right > mapRect.left
+  const inspectorRightInset = inspectorOverlapsMap && inspectorRect
     ? mapRect.right - Math.max(mapRect.left, inspectorRect.left) + 24
     : 100
   const topPadding = providerNoteRect && providerNoteRect.height > 0
@@ -394,7 +398,7 @@ function fitMapCoordinates(
     : mobile ? 24 : 100
   const padding = mobile
     ? { top: topPadding, right: 24, bottom: mapRect.height - visibleHeight + 18, left: 24 }
-    : { top: topPadding, right: inspectorRightInset, bottom: 180, left: 100 }
+    : { top: topPadding, right: inspectorRightInset, bottom: mapRect.height - visibleHeight + 18, left: 100 }
   if (frame) {
     frame.dataset.cameraTarget = target
     frame.dataset.cameraPadding = JSON.stringify(padding)

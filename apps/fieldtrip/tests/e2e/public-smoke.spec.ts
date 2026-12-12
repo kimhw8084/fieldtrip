@@ -283,9 +283,18 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
     const day = (scenario.days as Array<Record<string, unknown>>)[0]
     const leg = (day.legs as Array<Record<string, unknown>>)[0]
     const first = (leg.segments as Array<Record<string, unknown>>)[0]
+    const activities = day.activities as Array<Record<string, unknown>>
+    const fromActivity = activities.find((activity) => activity.id === leg.fromActivityId)!
+    const toActivity = activities.find((activity) => activity.id === leg.toActivityId)!
+    const places = trip.places as Array<Record<string, unknown>>
+    const destination = places.find((place) => place.id === toActivity.placeId)
+    if (!destination || typeof fromActivity.placeId !== "string") throw new Error("Synthetic route fixture endpoints were not found.")
+    destination.coordinate = null
     leg.segments = [first, {
       ...first,
       id: "synthetic-segment-reference",
+      fromPlaceId: fromActivity.placeId,
+      toPlaceId: toActivity.placeId,
       mode: "rail",
       kind: "ride",
       departure: "10:05",
@@ -336,6 +345,11 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(route).toContainText("route reference")
   await activate(page, route)
   await expect(frame).toHaveAttribute("data-selected-route-geometry", "true")
+  await expect(frame).toHaveAttribute("data-camera-target", "route")
+  await expect.poll(async () => {
+    const padding = JSON.parse((await frame.getAttribute("data-camera-padding")) ?? "{}") as { bottom?: number }
+    return padding.bottom ?? 0
+  }).toBeGreaterThan(180)
   const segments = page.locator(".segment-detail")
   await expect(segments).toHaveCount(2)
   await expect(segments.nth(0).locator(".evidence-pill")).toHaveText("schematic")
@@ -344,6 +358,8 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1)).toContainText("10:31")
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("routing-model estimate 26 min")
   await expect(segments.nth(1).locator(".geometry-source")).toContainText("path starts 18 m from origin and ends 24 m from destination")
+  await expect(segments.nth(1).locator(".segment-endpoint-evidence")).toContainText("Coordinate unknown")
+  await expect(segments.nth(1).locator(".segment-endpoint-evidence")).not.toContainText(/\bnull\b/i)
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("unknown place ID")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("measured endpoint gap")
   await segments.nth(1).locator(".geometry-source").scrollIntoViewIfNeeded()

@@ -3471,7 +3471,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
         ? locale === "ko" && place.localName ? place.localName : place.name
         : fallback ?? t("unknown")
       const entrancePointLabel = (place: Place | undefined) => {
-        if (!place?.coordinate) return null
+        if (!place?.coordinate) return locale === "ko" ? "좌표 미확인" : "Coordinate unknown"
         const evidence = place.evidence.find((item) => item.field === "coordinate")
         const freshVerifiedEntrance = place.coordinateKind === "venue_entrance"
           && evidence?.status === "verified"
