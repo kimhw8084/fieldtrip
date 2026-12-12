@@ -75,6 +75,25 @@ describe("segment-level map geometry", () => {
     expect(mapped.has("boarding-stop")).toBe(false)
   })
 
+  it("numbers only the endpoints of a multi-segment transport activity", () => {
+    const activity = {
+      id: "transport-activity",
+      status: "planned",
+      kind: "transport",
+      transport: { mode: "bus", fromPlaceId: "place-a", toPlaceId: "place-b" },
+      segments: [
+        { ...first, id: "activity-walk-to-stop", fromPlaceId: "place-a", toPlaceId: "boarding-stop" },
+        { ...transfer, id: "activity-wait-at-stop", fromPlaceId: "boarding-stop", toPlaceId: "boarding-stop" },
+        { ...first, id: "activity-bus-ride", fromPlaceId: "boarding-stop", toPlaceId: "place-b" },
+      ],
+    } as Activity
+    const mapped = mapStopOrderByPlaceId([{ ...day, activities: [activity], legs: [] }])
+
+    expect(mapped.get("place-a")).toMatchObject({ order: 1 })
+    expect(mapped.get("place-b")).toMatchObject({ order: 1 })
+    expect(mapped.has("boarding-stop")).toBe(false)
+  })
+
   it("does not present an unrecorded connection as a transfer", () => {
     const unknownConnector: Segment = { ...missing, id: "unknown-connector", mode: "unknown", kind: "transfer" }
     expect(routeJourneyLabel([unknownConnector], "en")).toBe("Journey not recorded")

@@ -224,10 +224,10 @@ export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, { dayId: str
       // A transport activity is one numbered itinerary item, even if it has several segments.
       include(activity.transport?.fromPlaceId, day.id, activityOrder)
       include(activity.transport?.toPlaceId, day.id, activityOrder)
-      for (const segment of activity.segments ?? []) {
-        include(segment.fromPlaceId, day.id, activityOrder)
-        include(segment.toPlaceId, day.id, activityOrder)
-      }
+      const firstActivitySegment = activity.segments?.[0]
+      const lastActivitySegment = activity.segments?.at(-1)
+      if (firstActivitySegment) include(firstActivitySegment.fromPlaceId, day.id, activityOrder)
+      if (lastActivitySegment) include(lastActivitySegment.toPlaceId, day.id, activityOrder)
     }
 
     for (const leg of day.legs) {
