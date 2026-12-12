@@ -3484,6 +3484,11 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
       }
       const segmentLookup = routeLookup?.targetId === segment.id ? routeLookup : null
       const transitStops = (segment.transitStops ?? []).slice().sort((left, right) => left.sequence - right.sequence)
+      const sourceRouteStops = segment.routeRelation?.orderedStops ?? []
+      const sourceStopsDiffer = sourceRouteStops.length > 0 && (
+        sourceRouteStops.length !== transitStops.length
+        || sourceRouteStops.some((name, index) => name !== (transitStops[index]?.localName || transitStops[index]?.name))
+      )
       return <section className="segment-detail" key={segment.id} data-testid="route-segment-detail" data-segment-index={segmentIndex + 1} data-segment-id={segment.id}><div className="segment-title"><span><i className="segment-step-number" aria-hidden="true">{String(segmentIndex + 1).padStart(2, "0")}</i>{modeNames[segment.mode]} · {segmentKinds[segment.kind]}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{geometryLabel(segment.geometryQuality)}</span></div>
         <p className="segment-endpoint-flow"><span>{segmentPlaceName(segmentFromPlace, segment.boardAt)}</span><span aria-hidden="true">→</span><span>{segmentPlaceName(segmentToPlace, segment.exitAt)}</span></p>
         {(segmentFromPlace || segmentToPlace) && <small className="segment-endpoint-evidence">{[
@@ -3504,6 +3509,12 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
           {transitStops.some((stop) => stop.attribution || stop.license) && <small className="transit-stop-source">{transitStops.flatMap((stop) => [stop.attribution, stop.license]).filter((value, index, all): value is string => Boolean(value) && all.indexOf(value) === index).join(" · ")}</small>}
           {transitStops.filter((stop, index, all) => Boolean(stop.sourceUrl) && all.findIndex((candidate) => candidate.sourceUrl === stop.sourceUrl) === index).map((stop) => <a className="transit-stop-source-link" key={`${stop.id}:source`} href={stop.sourceUrl!} target="_blank" rel="noopener noreferrer">{stop.sourceName ?? (locale === "ko" ? "정류장 출처" : "Stop source")} ↗</a>)}
         </div>}
+        {sourceStopsDiffer && <details className="segment-transit-stops segment-source-route-stops" data-testid="source-route-stop-order">
+          <summary>{locale === "ko" ? `출처 경로 정류장 순서 · ${sourceRouteStops.length}` : `Source route stop order · ${sourceRouteStops.length}`}</summary>
+          <p>{locale === "ko" ? "출처 경로의 전체 순서입니다. 이 여정 구간의 실제 정차 범위와 지도 위치는 확인되지 않았습니다." : "Full order from the source route. Stops for this journey segment and their map points are unconfirmed."}</p>
+          <ol>{sourceRouteStops.map((name, index) => <li key={`${index}:${name}`}><span className="transit-stop-sequence-number">{String(index + 1).padStart(2, "0")}</span><span className="transit-stop-name">{name}<small>{locale === "ko" ? "이 출처에는 지도 좌표 없음" : "no map point in this source"}</small></span></li>)}</ol>
+          <a className="transit-stop-source-link" href={segment.routeRelation!.sourceUrl} target="_blank" rel="noopener noreferrer">{locale === "ko" ? "출처 경로 열기" : "Open source route"} ↗</a>
+        </details>}
         {segment.note.length > 160
           ? <details className="segment-note-details"><summary>{locale === "ko" ? "경로 안내 및 근거" : "Route guidance and evidence"}</summary><p>{segment.note}</p></details>
           : <p>{segment.note || t("noEvidence")}</p>}

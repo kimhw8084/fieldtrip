@@ -1550,6 +1550,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
           { id: "fixture-stop-b", sequence: 2, name: "Example Park Stop", localName: null, coordinate: [-122.674, 45.525], coordinateQuality: "reference", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: "Synthetic browser fixture only", license: "test-only" },
           { id: "fixture-stop-c", sequence: 3, name: "Example Children's Museum stop", localName: null, coordinate: [-122.667, 45.515], coordinateQuality: "verified", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: null, license: null },
         ],
+        routeRelation: { id: "relation:test-123", name: "Synthetic Bus Line", ref: "S-1", operator: "Synthetic Transit", routeType: "bus", directionInItinerary: "forward", orderedStops: ["Example Bus Stop", "Example Park Stop", "Example Children's Museum stop", "Synthetic Terminal"], sourceUrl: "https://www.openstreetmap.org/relation/123" },
         note: "Synthetic bus route used only to verify segment labels and mode-filtered playback.",
       },
     ]
@@ -1705,11 +1706,19 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect(routeSegments.nth(2).locator(".inspector-facts")).toContainText("Example Bus Stop · Bay A")
   await expect(routeSegments.nth(2).locator(".inspector-facts")).toContainText("Example Children's Museum stop")
   await expect(routeSegments.nth(2).locator(".segment-endpoint-evidence")).toContainText("entrance unconfirmed")
-  await expect(routeSegments.nth(2).locator(".segment-transit-stops li")).toHaveCount(3)
-  await expect(routeSegments.nth(2).locator(".segment-transit-stops li").nth(1)).toContainText("Example Park Stop")
-  await expect(routeSegments.nth(2).locator(".segment-transit-stops li").nth(1)).toContainText("reference point")
+  const mappedTransitStops = routeSegments.nth(2).locator(".segment-transit-stops:not(.segment-source-route-stops) li")
+  await expect(mappedTransitStops).toHaveCount(3)
+  await expect(mappedTransitStops.nth(1)).toContainText("Example Park Stop")
+  await expect(mappedTransitStops.nth(1)).toContainText("reference point")
   await expect(routeSegments.nth(2).locator(".transit-stop-source")).toHaveText("Synthetic browser fixture only · test-only")
-  await routeSegments.nth(2).scrollIntoViewIfNeeded()
+  const relationStopOrder = routeSegments.nth(2).getByTestId("source-route-stop-order")
+  await expect(relationStopOrder.locator("summary")).toHaveText("Source route stop order · 4")
+  await relationStopOrder.locator("summary").click()
+  await expect(relationStopOrder.locator("li")).toHaveCount(4)
+  await expect(relationStopOrder).toContainText("Stops for this journey segment and their map points are unconfirmed.")
+  await expect(relationStopOrder.locator("li").last()).toContainText("Synthetic Terminal")
+  await relationStopOrder.locator("summary").click()
+  await routeSegments.nth(2).locator(".segment-transit-stops:not(.segment-source-route-stops)").scrollIntoViewIfNeeded()
   if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/transit-stops-segment-desktop.png", fullPage: false })
   if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/transit-stops-segment-mobile.png", fullPage: false })
   if ((page.viewportSize()?.width ?? 1440) < 600) {

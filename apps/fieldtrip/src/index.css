@@ -486,6 +486,9 @@ a { color: inherit; }
 .segment-endpoint-flow span[aria-hidden] { flex: 0 0 auto; color: var(--soft-text); }
 .segment-endpoint-evidence { display: block; margin: 0 0 9px; color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.4; }
 .segment-transit-stops { margin: 8px 0 10px; border-top: 1px solid var(--line); }
+.segment-source-route-stops { border-top-style: dashed; }
+.segment-source-route-stops > summary { padding: 7px 0 3px; color: var(--soft-text); cursor: pointer; font-size: var(--ft-type-micro); font-weight: 600; }
+.segment-source-route-stops > p { margin: 3px 0 5px !important; font-size: var(--ft-type-micro) !important; line-height: 1.4 !important; }
 .segment-transit-stops h4 { margin: 7px 0 4px; color: var(--soft-text); font-size: var(--ft-type-micro); font-weight: 600; }
 .segment-transit-stops ol { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .segment-transit-stops li { min-width: 0; display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; }
