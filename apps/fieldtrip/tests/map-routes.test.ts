@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary, transitStopDisplayName } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPlaybackPosition, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary, transitStopDisplayName } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -162,6 +162,30 @@ describe("segment-level map geometry", () => {
     expect(plannedPositionOnRoute(line, "10:00", "11:00", 659, true)).not.toBeNull()
     expect(plannedPositionOnRoute(line, "11:00", "10:00", 630, true)).toBeNull()
     expect(plannedPositionOnRoute(line, "10:00", null, 630, true)).toBeNull()
+  })
+
+  it("follows the latest departed sourced segment when planned route times overlap", () => {
+    const earlier = {
+      ...segment("earlier-bus", "ride", "reference", [[1, 1], [2, 2]]),
+      mode: "bus" as const,
+      departure: "09:00",
+      arrival: "10:00",
+      geometryDirection: "forward" as const,
+    }
+    const later = {
+      ...segment("later-walk", "walk", "reference", [[10, 10], [11, 11]]),
+      departure: "09:30",
+      arrival: "09:50",
+      geometryDirection: "forward" as const,
+    }
+
+    expect(plannedPlaybackPosition([
+      { segment: earlier, departure: earlier.departure, arrival: earlier.arrival, directionKnown: true },
+      { segment: later, departure: later.departure, arrival: later.arrival, directionKnown: true },
+    ], 9 * 60 + 40)).toEqual({ coordinate: [10.5, 10.5], segment: later })
+    expect(plannedPlaybackPosition([
+      { segment: earlier, departure: earlier.departure, arrival: earlier.arrival, directionKnown: true },
+    ], 9 * 60 + 40)?.segment.id).toBe("earlier-bus")
   })
 
   it("keeps a date's route identity color when other days are filtered out", () => {

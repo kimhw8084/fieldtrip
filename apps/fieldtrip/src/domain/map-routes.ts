@@ -157,6 +157,33 @@ export function plannedPositionOnRoute(
   return coordinates.at(-1) ?? null
 }
 
+export function plannedPlaybackPosition(
+  segments: Array<{
+    segment: Segment
+    departure: string | null
+    arrival: string | null
+    directionKnown: boolean
+  }>,
+  minute: number,
+): { coordinate: MapCoordinate; segment: Segment } | null {
+  let active: { coordinate: MapCoordinate; segment: Segment; departureMinute: number } | null = null
+  for (const item of segments) {
+    const departureMinute = minutesOfDay(item.departure)
+    if (departureMinute === null) continue
+    const coordinate = plannedPositionOnRoute(
+      mapSegmentCoordinates(item.segment),
+      item.departure,
+      item.arrival,
+      minute,
+      item.directionKnown,
+    )
+    if (coordinate && (active === null || departureMinute > active.departureMinute)) {
+      active = { coordinate, segment: item.segment, departureMinute }
+    }
+  }
+  return active ? { coordinate: active.coordinate, segment: active.segment } : null
+}
+
 function geometryHasForwardDirection(segment: Segment): boolean {
   if (segment.geometryQuality === "verified" || segment.geometryDirection === "forward") return true
   if (segment.geometryDirection === "unknown") return false

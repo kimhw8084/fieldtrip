@@ -5,7 +5,7 @@ import {
   parseLocalRouteReferencePackage,
 } from "../src/domain/local-route-references"
 import { importMarkdownItinerary } from "../src/domain/markdown-import"
-import type { Scenario } from "../src/domain/model"
+import type { Place, Scenario } from "../src/domain/model"
 
 const source = {
   name: "Synthetic OSM extract · 2026-01-01T00:00:00Z",
@@ -383,6 +383,18 @@ describe("local route reference imports", () => {
       geometryDurationMinutes: 16,
       geometryEndpointSnapMeters: { from: 18, to: 24 },
     })
+  })
+
+  it("rejects a source trace that starts far from a known place endpoint", () => {
+    const places: Place[] = [
+      { id: "place-a", name: "Origin", localName: null, coordinate: [0, 0], coordinateKind: "facility_proxy", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+      { id: "place-b", name: "Destination", localName: null, coordinate: [0.01, 0.01], coordinateKind: "representative_point", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+    ]
+    const result = applyLocalRouteReferencePackage(mutableScenario(), bundle, places)
+
+    expect(result.added).toBe(0)
+    expect(result.unmatched).toBe(1)
+    expect(result.scenario.days[0].legs[0].segments[0].geometry).toBeNull()
   })
 
   it("leaves a verified route protected and reports a nonmatching route without changing the scenario", () => {

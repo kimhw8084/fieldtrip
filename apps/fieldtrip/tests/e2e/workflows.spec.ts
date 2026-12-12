@@ -1479,9 +1479,9 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
       id: "fixture-bus-segment",
       kind: "ride",
       mode: "bus",
-      departure: "09:00",
-      arrival: "09:30",
-      durationMinutes: 30,
+      departure: "09:15",
+      arrival: "10:00",
+      durationMinutes: 45,
       durationStatus: "planned",
       geometryQuality: "reference",
       geometryDirection: "forward",
@@ -1638,11 +1638,19 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   expect(modesInVisibleRouteRows.every((modes) => modes.includes("walk") && !modes.includes("bus"))).toBe(true)
   await activate(page, page.locator(".mode-filter-strip .map-filter-chip").first())
   await expect(mapFrame).toHaveAttribute("data-visible-modes", "all")
+  const playbackSlider = page.locator(".time-scrubber input[type='range']")
+  await setRangeValue(playbackSlider, 9 * 60 + 20)
+  const overlapPlaybackPosition = page.getByTestId("map-playback-position")
+  await expect(overlapPlaybackPosition).toHaveAttribute("data-playback-segment-id", "fixture-bus-segment")
+  await expect(overlapPlaybackPosition).toHaveAttribute("data-playback-mode", "bus")
+  await expect(overlapPlaybackPosition).toHaveCSS("background-color", "rgb(81, 112, 139)")
+  await activate(page, mapColorMode)
+  await expect(overlapPlaybackPosition).toHaveCSS("background-color", "rgb(128, 100, 154)")
+  await activate(page, mapColorDay)
   for (const modeChip of await page.locator(".mode-filter-strip .map-filter-chip[data-mode]").all()) {
     if (await modeChip.getAttribute("data-mode") !== "bus") await activate(page, modeChip)
   }
   await expect(mapFrame).toHaveAttribute("data-visible-modes", "bus")
-  const playbackSlider = page.locator(".time-scrubber input[type='range']")
   await playbackSlider.focus()
   await playbackSlider.press("ArrowRight")
   const busPlaybackPosition = page.getByTestId("map-playback-position")
@@ -1960,7 +1968,11 @@ test("mobile map keeps a selected multimodal journey readable", async ({ page, i
   await expect(mapFrame).toHaveAttribute("data-transit-boarding-count", "1")
   await expect(mapFrame).toHaveAttribute("data-transit-exit-count", "1")
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+  if (testInfo.project.name === "mobile-webkit") {
+    await expect(mapFrame).toHaveAttribute("data-camera-target", "route")
+    await expect(mapFrame).toHaveAttribute("data-map-idle", "true")
+    await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+  }
 })
 
 test("Today sends a place name instead of a logistics label when the destination point is unknown", async ({ page }) => {

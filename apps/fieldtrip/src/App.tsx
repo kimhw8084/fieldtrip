@@ -1191,7 +1191,7 @@ export default function App() {
     if (storeRef.current !== storeAtRead || activeTrip.id !== tripIdAtRead) throw new Error("The active trip changed while the file was being checked. Select the intended trip and import again.")
     const activeScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId)
     if (!activeScenario) throw new Error("The active scenario could not be found.")
-    const preview = applyLocalRouteReferencePackage({ ...structuredClone(activeScenario), immutable: false }, bundle)
+    const preview = applyLocalRouteReferencePackage({ ...structuredClone(activeScenario), immutable: false }, bundle, activeTrip.places)
     if (preview.added + preview.updated + preview.guidanceAdded === 0) {
       const outcomes = [
         preview.alreadyApplied ? `${preview.alreadyApplied} already applied` : "",
@@ -1203,7 +1203,7 @@ export default function App() {
 
     let applied = preview
     changeScenario((working) => {
-      applied = applyLocalRouteReferencePackage(working, bundle)
+      applied = applyLocalRouteReferencePackage(working, bundle, activeTrip.places)
       return applied.scenario
     }, "")
     announce(`${applied.added + applied.updated} local route geometries added or refreshed${applied.guidanceAdded ? `; ${applied.guidanceAdded} operator guidance records added` : ""} in a working scenario. Baseline and timetable facts are unchanged.`)

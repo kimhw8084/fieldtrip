@@ -6,7 +6,7 @@ import { PMTiles, Protocol } from "pmtiles"
 import type { Feature, FeatureCollection, Point as GeoJSONPoint } from "geojson"
 import type { DayPlan, Place } from "@/domain/model"
 import { selectedRouteCoordinates, type MapCoordinate } from "@/domain/map-camera"
-import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapModeColor, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary, transitStopDisplayName } from "@/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapModeColor, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPlaybackPosition, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary, transitStopDisplayName } from "@/domain/map-routes"
 import { connectionTiming } from "@/domain/schedule"
 import type { OfflineMapPack } from "@/lib/database"
 import { IndexedDbPackSource } from "@/lib/offline-pmtiles"
@@ -964,10 +964,13 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       }),
       ...activePlaybackDay.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => (activity.segments ?? []).filter((segment) => visibleModes === null || visibleModes.includes(segment.mode)).map((segment) => ({ segment, departure: segment.departure, arrival: segment.arrival }))),
     ]
-    const position = timedSegments.map(({ segment, departure, arrival }) => plannedPositionOnRoute(
-      mapSegmentCoordinates(segment), departure, arrival, playbackTime,
-      segment.geometryQuality === "verified" || (segment.geometryQuality === "reference" && segment.geometryDirection === "forward"),
-    )).find((coordinate) => coordinate !== null) ?? null
+    const activePlayback = plannedPlaybackPosition(timedSegments.map(({ segment, departure, arrival }) => ({
+      segment,
+      departure,
+      arrival,
+      directionKnown: segment.geometryQuality === "verified" || (segment.geometryQuality === "reference" && segment.geometryDirection === "forward"),
+    })), playbackTime)
+    const position = activePlayback?.coordinate ?? null
     if (!position) {
       playbackMarkerRef.current?.remove()
       playbackMarkerRef.current = null
@@ -985,10 +988,16 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     }
     playbackMarkerRef.current.setLngLat(position)
     cursor.dataset.playbackDayId = activePlaybackDay.id
+    cursor.dataset.playbackSegmentId = activePlayback?.segment.id ?? ""
+    cursor.dataset.playbackMode = activePlayback?.segment.mode ?? "unknown"
+    const playbackPaletteIndex = Math.max(0, sourceDays.findIndex((sourceDay) => sourceDay.id === activePlaybackDay.id))
+    cursor.style.setProperty("--playback-color", routeColorBy === "mode"
+      ? mapModeColor(activePlayback?.segment.mode ?? "unknown")
+      : routePalette[playbackPaletteIndex % routePalette.length])
     cursor.dataset.coordinate = `${position[0].toFixed(6)},${position[1].toFixed(6)}`
-    cursor.setAttribute("aria-label", `${locale === "ko" ? "계획 경로 위치" : "Planned route position"} · ${String(Math.floor(playbackTime / 60)).padStart(2, "0")}:${String(playbackTime % 60).padStart(2, "0")} · ${locale === "ko" ? "실시간 위치 아님" : "not live location"}`)
+    cursor.setAttribute("aria-label", `${locale === "ko" ? "계획 경로 위치" : "Planned route position"} · ${activePlayback ? modeLabel(activePlayback.segment.mode, locale) : ""} · ${String(Math.floor(playbackTime / 60)).padStart(2, "0")}:${String(playbackTime % 60).padStart(2, "0")} · ${locale === "ko" ? "실시간 위치 아님" : "not live location"}`)
     cursor.title = cursor.getAttribute("aria-label") ?? "Planned route position"
-  }, [day, playbackDay, playbackTime, visibleModes, locale, mapViewport.center, status])
+  }, [day, playbackDay, playbackTime, visibleModes, locale, mapViewport.center, routeColorBy, sourceDays, status])
 
   useEffect(() => () => {
     playbackMarkerRef.current?.remove()

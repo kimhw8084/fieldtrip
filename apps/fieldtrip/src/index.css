@@ -261,7 +261,7 @@ a { color: inherit; }
 .scrubber-play { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--foreground); cursor: pointer; }
 .scrubber-play:hover { background: var(--panel-muted); }
 .scrubber-play:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.map-plan-playhead { width: 20px; height: 20px; display: grid; place-items: center; border: 2px solid #fff; border-radius: 50%; background: #202326; box-shadow: 0 1px 7px rgb(0 0 0 / 50%); pointer-events: none; }
+.map-plan-playhead { width: 20px; height: 20px; display: grid; place-items: center; border: 2px solid #fff; border-radius: 50%; background: var(--playback-color, #202326); box-shadow: 0 1px 7px rgb(0 0 0 / 50%); pointer-events: none; }
 .map-plan-playhead::after { width: 5px; height: 5px; border-radius: 50%; background: #fff; content: ""; }
 .time-scrubber input { width: 100%; height: 18px; margin: 5px 0 0; accent-color: var(--foreground); }
 .time-scrubber small { color: var(--soft-text); font-size: var(--ft-type-caption); }

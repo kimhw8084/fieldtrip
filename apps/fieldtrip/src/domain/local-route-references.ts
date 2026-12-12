@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { Scenario, Segment } from "./model"
+import type { Place, Scenario, Segment } from "./model"
 
 const mapCoordinate = z.tuple([
   z.number().min(-180).max(180),
@@ -352,9 +352,50 @@ function sourceRouteId(value: unknown): string | null {
   return typeof source.sourceRouteId === "string" ? source.sourceRouteId : null
 }
 
+function coordinateGapMeters(left: [number, number], right: [number, number]) {
+  const radians = Math.PI / 180
+  const latitude1 = left[1] * radians
+  const latitude2 = right[1] * radians
+  const latitudeDelta = (right[1] - left[1]) * radians
+  const longitudeDelta = (right[0] - left[0]) * radians
+  const haversine = Math.min(1, Math.max(0,
+    Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2,
+  ))
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
+}
+
+function referenceMatchesKnownPlaceEndpoints(
+  reference: z.infer<typeof routeReference>,
+  places: readonly Place[],
+) {
+  const coordinates = reference.coordinates
+  if (!coordinates?.length) return true
+  const from = places.find((place) => place.id === reference.fromPlaceId)?.coordinate ?? null
+  const to = places.find((place) => place.id === reference.toPlaceId)?.coordinate ?? null
+  if (!from && !to) return true
+
+  const first = coordinates[0]
+  const last = coordinates.at(-1)!
+  const unknownDirection = reference.geometryDirection === "unknown"
+  const startGap = from
+    ? unknownDirection
+      ? Math.min(coordinateGapMeters(first, from), coordinateGapMeters(last, from))
+      : coordinateGapMeters(first, from)
+    : 0
+  const endGap = to
+    ? unknownDirection
+      ? Math.min(coordinateGapMeters(last, to), coordinateGapMeters(first, to))
+      : coordinateGapMeters(last, to)
+    : 0
+  // Large venue access belongs in its own segment instead of being hidden in a transit trace.
+  return startGap <= 300 && endGap <= 300
+}
+
 export function applyLocalRouteReferencePackage(
   scenario: Scenario,
-  bundle: LocalRouteReferencePackage
+  bundle: LocalRouteReferencePackage,
+  places: readonly Place[] = [],
 ): AppliedLocalRouteReferences {
   if (scenario.immutable)
     throw new Error(
@@ -437,6 +478,10 @@ export function applyLocalRouteReferencePackage(
     )
 
     if (!leg || !segment || segment.mode !== reference.mode) {
+      result.unmatched++
+      continue
+    }
+    if (!referenceMatchesKnownPlaceEndpoints(reference, places)) {
       result.unmatched++
       continue
     }
