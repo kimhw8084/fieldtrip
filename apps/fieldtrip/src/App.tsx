@@ -12,7 +12,7 @@ import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { scheduleIssueMessage, scheduleIssueSeverityLabel } from "@/domain/issue-copy"
 import { attachHokkaidoReferencePackage, attachPlaceGeoJsonSource, attachSourcePdf, importHokkaidoTripZip, MAX_PLACE_GEOJSON_BYTES, MAX_REFERENCE_PACKAGE_BYTES, MAX_SOURCE_PDF_BYTES, MAX_TRIP_PACKAGE_BYTES } from "@/domain/fieldtrip-interchange"
-import { findGtfsRouteCandidates, parseGtfsScheduleZip, type GtfsFeed, type GtfsRouteCandidate, type GtfsFeedSummary } from "@/domain/gtfs"
+import { findGtfsRouteCandidates, parseGtfsScheduleZip, type GtfsCoordinate, type GtfsFeed, type GtfsJourneyStop, type GtfsRouteCandidate, type GtfsFeedSummary } from "@/domain/gtfs"
 import { importMarkdownItinerary, inspectMarkdownItinerary, type MarkdownItineraryPreview } from "@/domain/markdown-import"
 import { preparePrivatePhoto } from "@/domain/private-photo"
 import { decryptPrivateBackup, encryptPrivateBackup, isEncryptedBackup } from "@/domain/private-backup"
@@ -20,7 +20,7 @@ import { saveFamilySyncCheckpoint, syncFamilyStore, validateFamilySyncEndpoint, 
 import { createConditionalScenario, createScenario, diffFromBaseline, moveActivity, setActivityFixed, setActivityStatus } from "@/domain/scenarios"
 import { appStoreSchema } from "@/domain/schema"
 import { isOfflineMapPackSizeSupported, maxOfflineMapPackBytes, missingOfflineMapVectorLayers } from "@/domain/offline-map-limit"
-import type { Activity, ActivityKind, AppStore, CostLine, DayPlan, Evidence, EvidenceStatus, Place, PlaceCoordinateKind, RouteLeg, Scenario, Segment, SegmentKind, TransportMode, Trip, TripPhoto } from "@/domain/model"
+import type { Activity, ActivityKind, AppStore, CostLine, DayPlan, Evidence, EvidenceStatus, Place, PlaceCoordinateKind, RouteLeg, Scenario, Segment, SegmentKind, TransitStop, TransportMode, Trip, TripPhoto } from "@/domain/model"
 import { loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, loadUndoHistory, OfflineMapPackIntegrityError, removeLatestUndoSnapshot, removeOfflineMapPack, replaceStore, saveOfflineMapPack, saveStore, saveUndoSnapshot, type OfflineMapPack } from "@/lib/database"
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestRouteReference, routeProviderUrl, type ValhallaTravelModel } from "@/domain/valhalla"
@@ -34,7 +34,7 @@ import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weathe
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
 import { buildOperatorSchedule, operatorScheduleInputFor, type OperatorScheduleInput } from "@/domain/operator-schedule"
 import { buildDirectionsUrl } from "@/domain/directions"
-import { journeyTransitStopsForSegment, routeContinuitySummary, routeJourneyLabel, routeSegmentGeometryLabel } from "@/domain/map-routes"
+import { journeyTransitStopsForSegment, routeContinuitySummary, routeJourneyLabel, routeSegmentGeometryLabel, transitStopDisplayName } from "@/domain/map-routes"
 
 type Section = "map" | "plan" | "today" | "bookings" | "more"
 type Sheet = "compact" | "expanded" | "full"
@@ -50,6 +50,57 @@ type RouteBatchScope = { dayId: string; legIds?: string[] }
 type RouteBatchResult = { saved: number; failed: number; blocked: number; omitted: number; message: string }
 type RouteBatchWork = { dayId: string; item: ReturnType<typeof buildWalkRouteBatch>["eligible"][number] }
 type GtfsRouteSource = { sourceUrl: string; licenseName: string; licenseUrl: string; attribution: string; fileSha256: string; summary: GtfsFeedSummary }
+
+function gtfsDisplayName(name: string, localName: string | null, koreanName: string | null, locale: Locale): string {
+  return locale === "ko" ? koreanName || localName || name : localName || name
+}
+
+function transitStopNamesMatch(sourceNames: Array<string | null | undefined>, journeyStop: TransitStop | undefined): boolean {
+  if (!journeyStop) return false
+  const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "")
+  const source = new Set(sourceNames.filter((value): value is string => Boolean(value?.trim())).map(normalize))
+  return [journeyStop.name, journeyStop.localName, journeyStop.englishName, journeyStop.koreanName]
+    .filter((value): value is string => Boolean(value?.trim()))
+    .some((value) => source.has(normalize(value)))
+}
+
+function gtfsRouteDisplayName(candidate: GtfsRouteCandidate, locale: Locale): string {
+  const translatedName = locale === "ko" ? candidate.routeKoreanName || candidate.routeLocalName : candidate.routeLocalName
+  return translatedName && translatedName !== candidate.routeName
+    ? `${candidate.routeName} · ${translatedName}`
+    : translatedName || candidate.routeName
+}
+
+function gtfsTransitStops(candidate: GtfsRouteCandidate, source: GtfsRouteSource): TransitStop[] {
+  const sourceName = `${candidate.routeName} · ${source.summary.publisherName}`.slice(0, 240)
+  const license = source.licenseName.trim().slice(0, 240)
+  return candidate.transitStops.map((stop) => ({
+    id: stop.id,
+    sequence: stop.sequence,
+    name: stop.name,
+    localName: stop.koreanName,
+    englishName: stop.localName,
+    koreanName: stop.koreanName,
+    platform: stop.platform,
+    coordinate: stop.coordinate,
+    coordinateQuality: stop.coordinate ? "reference" : "unknown",
+    sourceUrl: source.sourceUrl,
+    sourceName,
+    sourceRevision: source.fileSha256,
+    attribution: source.attribution.trim(),
+    license,
+  }))
+}
+
+function gtfsSchematicStopPath(stops: GtfsJourneyStop[]): GtfsCoordinate[] | null {
+  const coordinates = stops.reduce<GtfsCoordinate[]>((result, stop) => {
+    if (!stop.coordinate) return result
+    const previous = result.at(-1)
+    if (!previous || previous[0] !== stop.coordinate[0] || previous[1] !== stop.coordinate[1]) result.push(stop.coordinate)
+    return result
+  }, [])
+  return coordinates.length >= 2 ? coordinates : null
+}
 
 const routeProviderStorageKey = "fieldtrip.valhalla-endpoint"
 const autoRefreshWalkRoutesStorageKey = "fieldtrip.auto-refresh-walk-routes"
@@ -209,13 +260,15 @@ function routeChangeSummary(before: RouteLeg, after: RouteLeg, locale: Locale) {
   return locale === "ko" ? "경로 변경" : "Route updated"
 }
 
-function makeGtfsScheduleEvidence(candidate: GtfsRouteCandidate, sourceUrl: string, sourceName: string, observedAt: string, validUntil: string | null, status: EvidenceStatus): Evidence[] {
+function makeGtfsScheduleEvidence(candidate: GtfsRouteCandidate, sourceUrl: string, sourceName: string, observedAt: string, validUntil: string | null, status: EvidenceStatus, locale: Locale): Evidence[] {
+  const originName = gtfsDisplayName(candidate.originName, candidate.originLocalName, candidate.originKoreanName, locale)
+  const destinationName = gtfsDisplayName(candidate.destinationName, candidate.destinationLocalName, candidate.destinationKoreanName, locale)
   const facts = [
     ["departure", candidate.departure, "Scheduled departure"],
     ["arrival", candidate.arrival, "Scheduled arrival"],
     ["durationMinutes", candidate.durationMinutes, "Scheduled duration"],
-    ["boardAt", candidate.originPlatform ? `${candidate.originName} · ${candidate.originPlatform}` : candidate.originName, "Boarding point"],
-    ["exitAt", candidate.destinationPlatform ? `${candidate.destinationName} · ${candidate.destinationPlatform}` : candidate.destinationName, "Exit stop"],
+    ["boardAt", candidate.originPlatform ? `${originName} · ${candidate.originPlatform}` : originName, "Boarding point"],
+    ["exitAt", candidate.destinationPlatform ? `${destinationName} · ${candidate.destinationPlatform}` : destinationName, "Exit stop"],
   ] as const
   return facts.flatMap(([field, value, label]): Evidence[] => value === null ? [] : [{
     id: id(),
@@ -1343,8 +1396,8 @@ export default function App() {
       feedUrl = new URL(source.sourceUrl)
       licenseUrl = new URL(source.licenseUrl)
     } catch { return false }
-    const hasGeometry = Boolean(candidate.geometry && candidate.geometry.length > 1)
-    if (feedUrl.protocol !== "https:" || licenseUrl.protocol !== "https:" || !source.licenseName.trim() || !source.attribution.trim() || !/^[a-f0-9]{64}$/.test(source.fileSha256) || (candidate.geometry !== null && !hasGeometry)) return false
+    const hasShape = Boolean(candidate.geometry && candidate.geometry.length > 1)
+    if (feedUrl.protocol !== "https:" || licenseUrl.protocol !== "https:" || !source.licenseName.trim() || !source.attribution.trim() || !/^[a-f0-9]{64}$/.test(source.fileSha256) || (candidate.geometry !== null && !hasShape)) return false
 
     const next = cloneStore(store)
     const trip = next.trips.find((item) => item.id === activeTrip.id)
@@ -1363,25 +1416,33 @@ export default function App() {
     const checkedAt = new Date().toISOString()
     const coveredService = candidate.feedCoverage === "covered" && candidate.serviceState === "active"
     const fixedSchedule = coveredService && !candidate.frequencyBased && Boolean(candidate.departure && candidate.arrival)
+    const transitStops = gtfsTransitStops(candidate, source)
+    const schematicPath = hasShape ? null : gtfsSchematicStopPath(candidate.transitStops)
+    const referenceGeometry = hasShape ? candidate.geometry : schematicPath
+    const geometryQuality = hasShape ? "reference" : schematicPath ? "schematic" : "unknown"
     const sourceStatus: EvidenceStatus = coveredService ? "verified" : candidate.feedCoverage === "outside" ? "stale" : "unverified"
-    const feedSourceName = `${candidate.routeName} · ${source.summary.publisherName}`.slice(0, 240)
+    const routeName = gtfsRouteDisplayName(candidate, activeTrip.locale)
+    const originName = gtfsDisplayName(candidate.originName, candidate.originLocalName, candidate.originKoreanName, activeTrip.locale)
+    const destinationName = gtfsDisplayName(candidate.destinationName, candidate.destinationLocalName, candidate.destinationKoreanName, activeTrip.locale)
+    const headsign = gtfsDisplayName(candidate.headsign, candidate.headsignLocalName, candidate.headsignKoreanName, activeTrip.locale)
+    const feedSourceName = `${routeName}${headsign ? ` · ${headsign}` : ""} · ${source.summary.publisherName}`.slice(0, 240)
     const pathEvidenceId = `gtfs-reference:${id()}`
     const licenseEvidenceId = `gtfs-license:${id()}`
     const validity = source.summary.endDate ? `${source.summary.endDate}T12:00:00.000Z` : null
     const pathEvidence: Evidence = {
-      id: pathEvidenceId, field: hasGeometry ? "transport_geometry" : "transport_schedule", sourceUrl: feedUrl.href, sourceName: feedSourceName,
+      id: pathEvidenceId, field: hasShape ? "transport_geometry" : schematicPath ? "transit_stops" : "transport_schedule", sourceUrl: feedUrl.href, sourceName: feedSourceName,
       observedAt: checkedAt, validUntil: validity, status: sourceStatus,
-      note: `${hasGeometry ? "GTFS static shape reference" : "GTFS ordered-stop schedule reference; the feed does not supply route geometry"} matched to ${candidate.originName} → ${candidate.destinationName}. Travel date: ${candidate.date}; feed service: ${candidate.serviceState}; feed coverage: ${candidate.feedCoverage}. This does not indicate live operation. SHA-256: ${source.fileSha256}. Attribution: ${source.attribution.trim()}. License: ${source.licenseName.trim()} (${licenseUrl.href}).`,
+      note: `${hasShape ? "GTFS static shape reference" : schematicPath ? "GTFS ordered stop coordinates; dotted map connector is schematic and is not the actual route path" : "GTFS ordered-stop schedule reference; the feed does not supply route geometry"} matched to ${originName} → ${destinationName}. Travel date: ${candidate.date}; feed service: ${candidate.serviceState}; feed coverage: ${candidate.feedCoverage}. This does not indicate live operation. SHA-256: ${source.fileSha256}. Attribution: ${source.attribution.trim()}. License: ${source.licenseName.trim()} (${licenseUrl.href}).`,
     }
     const licenseEvidence: Evidence = {
       id: licenseEvidenceId, field: "transport_geometry_license", sourceUrl: licenseUrl.href, sourceName: source.licenseName.trim().slice(0, 240),
       observedAt: checkedAt, validUntil: null, status: "unverified",
       note: `The person importing this local feed confirmed permission to retain and use it. Attribution: ${source.attribution.trim()}. Feed source: ${feedUrl.href}. SHA-256: ${source.fileSha256}.`,
     }
-    const scheduleEvidence = fixedSchedule ? makeGtfsScheduleEvidence(candidate, feedUrl.href, feedSourceName, checkedAt, validity, sourceStatus) : []
+    const scheduleEvidence = fixedSchedule ? makeGtfsScheduleEvidence(candidate, feedUrl.href, feedSourceName, checkedAt, validity, sourceStatus, activeTrip.locale) : []
     const referenceId = `gtfs-route-reference:${activityId}`
     const previous = activity.segments?.find((item) => item.id === referenceId) ?? null
-    if (hasGeometry && candidate.geometry) {
+    if (referenceGeometry && geometryQuality !== "unknown") {
       const reference: Segment = {
         id: referenceId, kind: "ride", mode: activity.transport.mode,
         fromPlaceId: activity.transport.fromPlaceId, toPlaceId: activity.transport.toPlaceId,
@@ -1389,20 +1450,20 @@ export default function App() {
         arrival: fixedSchedule ? candidate.arrival : null,
         durationMinutes: fixedSchedule ? candidate.durationMinutes : null,
         durationStatus: fixedSchedule && candidate.durationMinutes !== null ? "verified" : "unknown",
-        distanceKm: candidate.distanceKm, geometry: candidate.geometry, geometryQuality: "reference", geometryDirection: "forward",
-        boardAt: candidate.originPlatform ? `${candidate.originName} · ${candidate.originPlatform}` : candidate.originName,
-        exitAt: candidate.destinationPlatform ? `${candidate.destinationName} · ${candidate.destinationPlatform}` : candidate.destinationName,
+        distanceKm: hasShape ? candidate.distanceKm : null, geometry: referenceGeometry, geometryQuality, geometryDirection: "forward", transitStops,
+        boardAt: candidate.originPlatform ? `${originName} · ${candidate.originPlatform}` : originName,
+        exitAt: candidate.destinationPlatform ? `${destinationName} · ${candidate.destinationPlatform}` : destinationName,
         operatorPolicy: null, sourceUrl: feedUrl.href, sourceName: feedSourceName,
-        note: `Static GTFS route shape for ${candidate.date}; stop match confirmed locally. ${!coveredService ? "Schedule not applied because feed coverage or service calendar does not confirm this travel date." : candidate.frequencyBased ? "Frequency-based service applies to this date; fixed departure times were not inferred. This is not live." : "Published schedule for this date; not live."} Operator rules, family access, fares and real-time status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`,
+        note: `${hasShape ? `Static GTFS route shape for ${candidate.date}; stop match confirmed locally.` : `The feed has no route shape. Its ordered stop points are joined with a dotted schematic connector; the actual ${candidate.routeMode ?? "transit"} path remains unknown.`} ${!coveredService ? "Schedule not applied because feed coverage or service calendar does not confirm this travel date." : candidate.frequencyBased ? "Frequency-based service applies to this date; fixed departure times were not inferred. This is not live." : "Published schedule for this date; not live."} Operator rules, family access, fares and real-time status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`,
       }
       activity.segments = [...(activity.segments ?? []).filter((item) => item.id !== referenceId && item.id !== `valhalla-route:${activityId}`), reference]
-      activity.transport.geometryQuality = "reference"
+      activity.transport.geometryQuality = geometryQuality
     }
     activity.transport.sourceUrl = feedUrl.href
     activity.transport.sourceName = feedSourceName
     activity.transport.serviceStatus = sourceStatus
-    activity.transport.boardAt = candidate.originPlatform ? `${candidate.originName} · ${candidate.originPlatform}` : candidate.originName
-    activity.transport.exitAt = candidate.destinationPlatform ? `${candidate.destinationName} · ${candidate.destinationPlatform}` : candidate.destinationName
+    activity.transport.boardAt = candidate.originPlatform ? `${originName} · ${candidate.originPlatform}` : originName
+    activity.transport.exitAt = candidate.destinationPlatform ? `${destinationName} · ${candidate.destinationPlatform}` : destinationName
     if (fixedSchedule) activity.transport.operatorSchedule = {
       departure: candidate.departure, arrival: candidate.arrival, durationMinutes: candidate.durationMinutes,
       boardAt: activity.transport.boardAt, exitAt: activity.transport.exitAt,
@@ -1413,13 +1474,14 @@ export default function App() {
     trip.evidence.push(pathEvidence, licenseEvidence, ...scheduleEvidence)
     working.edits.push({
       id: id(), action: "evidence", activityId,
-      before: hasGeometry ? previous ? { geometryQuality: previous.geometryQuality, sourceUrl: previous.sourceUrl } : null : null,
-      after: { geometryQuality: hasGeometry ? "reference" : activity.transport.geometryQuality, geometrySupplied: hasGeometry, sourceUrl: feedUrl.href, serviceStatus: sourceStatus, feedHash: source.fileSha256 },
-      at: checkedAt, reason: hasGeometry ? "Added a locally matched static GTFS route and schedule reference." : "Added a locally matched GTFS schedule reference; route geometry remains unknown.",
+      before: referenceGeometry ? previous ? { geometryQuality: previous.geometryQuality, sourceUrl: previous.sourceUrl } : null : null,
+      after: { geometryQuality, geometrySupplied: hasShape, schematicStopsShown: Boolean(schematicPath), sourceUrl: feedUrl.href, serviceStatus: sourceStatus, feedHash: source.fileSha256 },
+      at: checkedAt, reason: hasShape ? "Added a locally matched static GTFS route and schedule reference." : schematicPath ? "Added a locally matched GTFS stop sequence with a schematic connector; route path remains unknown." : "Added a locally matched GTFS schedule reference; route geometry remains unknown.",
     })
     commit(next)
-    announce(hasGeometry
+    announce(hasShape
       ? coveredService ? "Transit shape and published schedule saved in this scenario. Live status is unknown." : "Transit shape saved as a reference. Schedule remains unknown for this date."
+      : schematicPath ? fixedSchedule ? "Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static." : "Transit stops and a schematic connector saved. The actual route path and schedule remain unconfirmed."
       : fixedSchedule ? "Published schedule saved. This feed does not supply route geometry; live status is unknown." : "Transit schedule reference saved. Geometry and schedule for this date remain unknown.")
     return true
   }
@@ -1432,8 +1494,8 @@ export default function App() {
       feedUrl = new URL(source.sourceUrl)
       licenseUrl = new URL(source.licenseUrl)
     } catch { return false }
-    const hasGeometry = Boolean(candidate.geometry && candidate.geometry.length > 1)
-    if (feedUrl.protocol !== "https:" || licenseUrl.protocol !== "https:" || !source.licenseName.trim() || !source.attribution.trim() || !/^[a-f0-9]{64}$/.test(source.fileSha256) || (candidate.geometry !== null && !hasGeometry)) return false
+    const hasShape = Boolean(candidate.geometry && candidate.geometry.length > 1)
+    if (feedUrl.protocol !== "https:" || licenseUrl.protocol !== "https:" || !source.licenseName.trim() || !source.attribution.trim() || !/^[a-f0-9]{64}$/.test(source.fileSha256) || (candidate.geometry !== null && !hasShape)) return false
 
     const next = cloneStore(store)
     const trip = next.trips.find((item) => item.id === activeTrip.id)
@@ -1454,53 +1516,77 @@ export default function App() {
     const coveredService = candidate.feedCoverage === "covered" && candidate.serviceState === "active"
     const fixedSchedule = coveredService && !candidate.frequencyBased && Boolean(candidate.departure && candidate.arrival)
     const sourceStatus: EvidenceStatus = fixedSchedule ? "verified" : candidate.feedCoverage === "outside" ? "stale" : "unverified"
-    const feedSourceName = `${candidate.routeName} · ${source.summary.publisherName}`.slice(0, 240)
+    const transitStops = gtfsTransitStops(candidate, source)
+    const schematicPath = hasShape ? null : gtfsSchematicStopPath(candidate.transitStops)
+    const existingTrace = Boolean(segment.geometry && segment.geometry.length > 1 && (segment.geometryQuality === "verified" || segment.geometryQuality === "reference"))
+    const drawSchematic = Boolean(schematicPath && !existingTrace)
+    const routeName = gtfsRouteDisplayName(candidate, activeTrip.locale)
+    const originName = gtfsDisplayName(candidate.originName, candidate.originLocalName, candidate.originKoreanName, activeTrip.locale)
+    const destinationName = gtfsDisplayName(candidate.destinationName, candidate.destinationLocalName, candidate.destinationKoreanName, activeTrip.locale)
+    const headsign = gtfsDisplayName(candidate.headsign, candidate.headsignLocalName, candidate.headsignKoreanName, activeTrip.locale)
+    const feedSourceName = `${routeName}${headsign ? ` · ${headsign}` : ""} · ${source.summary.publisherName}`.slice(0, 240)
     const pathEvidenceId = `gtfs-reference:${id()}`
     const licenseEvidenceId = `gtfs-license:${id()}`
     const validity = source.summary.endDate ? `${source.summary.endDate}T12:00:00.000Z` : null
-    const scheduleEvidence = fixedSchedule ? makeGtfsScheduleEvidence(candidate, feedUrl.href, feedSourceName, checkedAt, validity, sourceStatus) : []
+    const scheduleEvidence = fixedSchedule ? makeGtfsScheduleEvidence(candidate, feedUrl.href, feedSourceName, checkedAt, validity, sourceStatus, activeTrip.locale) : []
     trip.evidence.push({
-      id: pathEvidenceId, field: hasGeometry ? "transport_geometry" : "transport_schedule", sourceUrl: feedUrl.href, sourceName: feedSourceName,
+      id: pathEvidenceId, field: hasShape ? "transport_geometry" : transitStops.length > 1 ? "transit_stops" : "transport_schedule", sourceUrl: feedUrl.href, sourceName: feedSourceName,
       observedAt: checkedAt, validUntil: validity, status: sourceStatus,
-      note: `${hasGeometry ? "GTFS static shape reference" : "GTFS ordered-stop schedule reference; the feed does not supply route geometry"} matched to ${candidate.originName} → ${candidate.destinationName}. Travel date: ${candidate.date}; feed service: ${candidate.serviceState}; feed coverage: ${candidate.feedCoverage}. This does not indicate live operation. SHA-256: ${source.fileSha256}. Attribution: ${source.attribution.trim()}. License: ${source.licenseName.trim()} (${licenseUrl.href}).`,
+      note: `${hasShape ? "GTFS static shape reference" : transitStops.length > 1 ? "GTFS ordered stop coordinates; dotted map connector is schematic and is not the actual route path" : "GTFS ordered-stop schedule reference; the feed does not supply route geometry"} matched to ${originName} → ${destinationName}. Travel date: ${candidate.date}; feed service: ${candidate.serviceState}; feed coverage: ${candidate.feedCoverage}. This does not indicate live operation. SHA-256: ${source.fileSha256}. Attribution: ${source.attribution.trim()}. License: ${source.licenseName.trim()} (${licenseUrl.href}).`,
     }, {
       id: licenseEvidenceId, field: "transport_geometry_license", sourceUrl: licenseUrl.href, sourceName: source.licenseName.trim().slice(0, 240),
       observedAt: checkedAt, validUntil: null, status: "unverified",
       note: `The person importing this local feed confirmed permission to retain and use it. Attribution: ${source.attribution.trim()}. Feed source: ${feedUrl.href}. SHA-256: ${source.fileSha256}.`,
     })
     trip.evidence.push(...scheduleEvidence)
-    const previous = { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometry: segment.geometry, departure: segment.departure, arrival: segment.arrival, durationMinutes: segment.durationMinutes, durationStatus: segment.durationStatus, boardAt: segment.boardAt, exitAt: segment.exitAt, sourceUrl: segment.sourceUrl }
-    if (hasGeometry && candidate.geometry) {
+    const previous = { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometry: segment.geometry, transitStops: segment.transitStops ?? null, departure: segment.departure, arrival: segment.arrival, durationMinutes: segment.durationMinutes, durationStatus: segment.durationStatus, boardAt: segment.boardAt, exitAt: segment.exitAt, sourceUrl: segment.sourceUrl }
+    if (hasShape && candidate.geometry) {
       segment.geometry = candidate.geometry
       segment.geometryQuality = "reference"
       segment.geometryDirection = "forward"
       segment.distanceKm = candidate.distanceKm
       leg.geometryQuality = "reference"
+      segment.geometrySourceUrl = feedUrl.href
+      segment.geometrySourceName = feedSourceName
+    } else if (drawSchematic && schematicPath) {
+      segment.geometry = schematicPath
+      segment.geometryQuality = "schematic"
+      segment.geometryDirection = "forward"
+      segment.distanceKm = null
+      segment.geometryDistanceKm = null
+      segment.geometryDurationMinutes = null
+      segment.geometryEndpointSnapMeters = null
+      segment.geometrySourceUrl = null
+      segment.geometrySourceName = null
     }
+    if (transitStops.length > 1) segment.transitStops = transitStops
     if (fixedSchedule) {
       segment.departure = candidate.departure
       segment.arrival = candidate.arrival
       segment.durationMinutes = candidate.durationMinutes
       segment.durationStatus = candidate.durationMinutes === null ? "unknown" : "verified"
     }
-    segment.boardAt = candidate.originPlatform ? `${candidate.originName} · ${candidate.originPlatform}` : candidate.originName
-    segment.exitAt = candidate.destinationPlatform ? `${candidate.destinationName} · ${candidate.destinationPlatform}` : candidate.destinationName
+    segment.boardAt = candidate.originPlatform ? `${originName} · ${candidate.originPlatform}` : originName
+    segment.exitAt = candidate.destinationPlatform ? `${destinationName} · ${candidate.destinationPlatform}` : destinationName
     segment.sourceUrl = feedUrl.href
     segment.sourceName = feedSourceName
-    segment.note = hasGeometry
+    segment.note = hasShape
       ? `Static GTFS route shape for ${candidate.date}; stop match confirmed locally. ${fixedSchedule ? "Published static schedule saved; not live." : "Schedule is unconfirmed for this date."} Operator rules, family access, fares and live status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`
-      : `GTFS ordered-stop timetable reference for ${candidate.date}; this feed does not supply route geometry, which remains ${segment.geometryQuality}. ${fixedSchedule ? "Published static schedule saved; not live." : "Schedule is unconfirmed for this date."} Operator rules, family access, fares and live status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`
+      : transitStops.length > 1
+        ? `${existingTrace && !hasShape ? "Existing route geometry is preserved." : "The feed has no route shape. Its ordered stop points are joined with a dotted schematic connector; the actual route path remains unknown."} ${fixedSchedule ? "Published static schedule saved; not live." : "Schedule is unconfirmed for this date."} Operator rules, family access, fares and live status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`
+        : `GTFS ordered-stop timetable reference for ${candidate.date}; this feed does not supply route geometry, which remains ${segment.geometryQuality}. ${fixedSchedule ? "Published static schedule saved; not live." : "Schedule is unconfirmed for this date."} Operator rules, family access, fares and live status remain unknown. ${source.licenseName.trim()} · ${source.attribution.trim()}.`
     const linkedActivities = [leg.fromActivityId, leg.toActivityId].map((activityId) => day.activities.find((item) => item.id === activityId)).filter((activity): activity is Activity => Boolean(activity))
     for (const activity of linkedActivities) activity.evidenceIds = [...new Set([...(activity.evidenceIds ?? []), pathEvidenceId, licenseEvidenceId, ...scheduleEvidence.map((item) => item.id)])]
     working.edits.push({
       id: id(), action: "evidence", activityId: leg.fromActivityId,
       before: previous,
-      after: { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometrySupplied: hasGeometry, departure: segment.departure, arrival: segment.arrival, sourceUrl: feedUrl.href, serviceStatus: sourceStatus, feedHash: source.fileSha256 },
-      at: checkedAt, reason: hasGeometry ? "Added a locally matched GTFS route and schedule reference to this connection." : "Added a locally matched GTFS schedule reference; route geometry remains unknown.",
+      after: { geometryQuality: segment.geometryQuality, geometryDirection: segment.geometryDirection ?? null, geometrySupplied: hasShape, schematicStopsShown: transitStops.length > 1, departure: segment.departure, arrival: segment.arrival, sourceUrl: feedUrl.href, serviceStatus: sourceStatus, feedHash: source.fileSha256 },
+      at: checkedAt, reason: hasShape ? "Added a locally matched GTFS route and schedule reference to this connection." : transitStops.length > 1 ? "Added a locally matched GTFS stop sequence with a schematic connector; route path remains unknown." : "Added a locally matched GTFS schedule reference; route geometry remains unknown.",
     })
     commit(next)
-    announce(hasGeometry
+    announce(hasShape
       ? fixedSchedule ? "Transit shape and published schedule saved in this scenario. Live status is unknown." : "Transit shape saved as a reference. Schedule remains unknown for this date."
+      : transitStops.length > 1 ? fixedSchedule ? "Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static." : "Transit stops and a schematic connector saved. The actual route path and schedule remain unconfirmed."
       : fixedSchedule ? "Published schedule saved. This feed does not supply route geometry; live status is unknown." : "Transit schedule reference saved. Geometry and schedule for this date remain unknown.")
     return true
   }
@@ -3069,10 +3155,20 @@ function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, on
         const toName = segmentToPlace?.name
         const endpoints = [fromName, toName].filter((value): value is string => Boolean(value)).join(" → ")
         const segmentLookup = routeLookup?.targetId === segment.id ? routeLookup : null
+        const activityTransitStops = journeyTransitStopsForSegment(segment)
         return <li key={segment.id}>
           <div><strong>{modeNames[segment.mode]} · {segmentKinds[segment.kind]}</strong>{endpoints && <span>{endpoints}</span>}</div>
           <small>{segment.durationMinutes === null ? (locale === "ko" ? "소요 시간 미확인" : "Duration unknown") : `${segment.durationMinutes} min`} · {segment.geometryQuality === "unknown" ? (locale === "ko" ? "경로 형태 미확인" : "Geometry unknown") : segment.geometryQuality}</small>
           <dl className="transport-subsegment-facts"><div><dt>{locale === "ko" ? "출발" : "Depart"}</dt><dd>{segment.departure ?? t("unknown")}</dd></div><div><dt>{locale === "ko" ? "도착" : "Arrive"}</dt><dd>{segment.arrival ?? t("unknown")}</dd></div>{segment.kind === "ride" && <><div><dt>{locale === "ko" ? "승차" : "Board"}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{locale === "ko" ? "하차" : "Exit"}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></>}</dl>
+          {activityTransitStops.length > 0 && <div className="segment-transit-stops activity-transit-stops" aria-label={locale === "ko" ? "정류장 순서 및 위치 근거" : "Stop order and map evidence"} data-testid="activity-transit-stop-sequence">
+            <h4>{locale === "ko" ? `정류장 · ${activityTransitStops.length}` : `Stops · ${activityTransitStops.length}`}</h4>
+            <ol>{activityTransitStops.map((stop, stopIndex) => <li key={stop.id}>
+              <span className="transit-stop-sequence-number">{String(stop.sequence).padStart(2, "0")}</span>
+              {activityTransitStops.length > 1 && (stopIndex === 0 || stopIndex === activityTransitStops.length - 1) && <span className={`transit-stop-role ${stopIndex === 0 ? "boarding" : "exit"}`}>{stopIndex === 0 ? locale === "ko" ? "승차" : "BOARD" : locale === "ko" ? "하차" : "EXIT"}</span>}
+              <span className="transit-stop-name">{transitStopDisplayName(stop, locale)}<small>{stop.platform ? `${locale === "ko" ? "승강장" : "Platform"} ${stop.platform} · ` : ""}{stop.coordinateQuality === "unknown" || !stop.coordinate ? locale === "ko" ? "지도 위치 미확인" : "map point unknown" : locale === "ko" ? "위치 참고" : "reference point"}</small></span>
+            </li>)}</ol>
+            {activityTransitStops.some((stop) => stop.attribution || stop.license) && <small className="transit-stop-source">{activityTransitStops.flatMap((stop) => [stop.attribution, stop.license]).filter((value, index, all): value is string => Boolean(value) && all.indexOf(value) === index).join(" · ")}</small>}
+          </div>}
           {segment.sourceUrl && <a href={segment.sourceUrl} target="_blank" rel="noopener noreferrer">{segment.sourceName ?? (locale === "ko" ? "경로 출처" : "Route source")} ↗</a>}
           {segment.geometrySourceUrl && <p className="geometry-source"><a href={segment.geometrySourceUrl} target="_blank" rel="noopener noreferrer">{segment.geometrySourceName ?? (locale === "ko" ? "경로 형태 출처" : "Geometry source")} · {segment.geometrySourceModel ?? (locale === "ko" ? "경로 참고" : "route reference")} ↗</a>{geometrySourceMetrics(segment, locale)}</p>}
           {segment.operatorPolicy && <p>{segment.operatorPolicy}</p>}
@@ -3421,15 +3517,22 @@ function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, t
             : (locale === "ko" ? `${candidate.date} · 시간표 상태 미확인` : `${candidate.date} · schedule status unknown`)
       const geometryState = candidate.geometry && candidate.distanceKm !== null
         ? (locale === "ko" ? `경로 형태 제공 · ${candidate.distanceKm.toFixed(1)} km` : `shape supplied · ${candidate.distanceKm.toFixed(1)} km`)
-        : (locale === "ko" ? "경로 형태 미제공 · 지도 경로 미확인" : "shape not supplied · map geometry unknown")
+        : candidate.transitStops.length > 1
+          ? (locale === "ko" ? `경로 형태 없음 · ${candidate.transitStops.length}개 정류장 도식 · 실제 경로 미확인` : `shape absent · ${candidate.transitStops.length} stops shown schematically · actual path unknown`)
+          : (locale === "ko" ? "경로 형태 미제공 · 지도 경로 미확인" : "shape not supplied · map geometry unknown")
       const routeMode = candidate.routeMode ? routeModeLabels[candidate.routeMode] ?? candidate.routeMode : locale === "ko" ? "수단 미확인" : "Mode unknown"
+      const routeName = gtfsRouteDisplayName(candidate, locale)
+      const headsign = gtfsDisplayName(candidate.headsign, candidate.headsignLocalName, candidate.headsignKoreanName, locale)
+      const originName = gtfsDisplayName(candidate.originName, candidate.originLocalName, candidate.originKoreanName, locale)
+      const destinationName = gtfsDisplayName(candidate.destinationName, candidate.destinationLocalName, candidate.destinationKoreanName, locale)
       const saveLabel = candidate.geometry
-        ? locale === "ko" ? `경로 참고 저장 · ${candidate.routeName} · ${candidate.originName}에서 ${candidate.destinationName}까지` : `Use this route reference: ${candidate.routeName} from ${candidate.originName} to ${candidate.destinationName}`
-        : locale === "ko" ? `시간표 참고 저장 · ${candidate.routeName} · ${candidate.originName}에서 ${candidate.destinationName}까지` : `Save schedule reference: ${candidate.routeName} from ${candidate.originName} to ${candidate.destinationName}`
+        ? locale === "ko" ? `경로 참고 저장 · ${routeName} · ${originName}에서 ${destinationName}까지` : `Use this route reference: ${routeName} from ${originName} to ${destinationName}`
+        : locale === "ko" ? `시간표 참고 저장 · ${routeName} · ${originName}에서 ${destinationName}까지` : `Save schedule reference: ${routeName} from ${originName} to ${destinationName}`
       return <li key={candidate.id}>
-        <div className="gtfs-candidate-heading"><strong>{candidate.routeName}{candidate.headsign ? ` · ${candidate.headsign}` : ""}</strong><span>{routeMode}{candidate.distanceKm !== null ? ` · ${candidate.distanceKm.toFixed(1)} km` : ""}</span></div>
-        <div className="gtfs-candidate-stops"><span>{candidate.originName}{candidate.originPlatform ? ` · ${candidate.originPlatform}` : ""} <small>{candidate.originDistanceMeters} m</small></span><span aria-hidden="true">→</span><span>{candidate.destinationName}{candidate.destinationPlatform ? ` · ${candidate.destinationPlatform}` : ""} <small>{candidate.destinationDistanceMeters} m</small></span></div>
+        <div className="gtfs-candidate-heading"><strong>{routeName}{headsign ? ` · ${headsign}` : ""}</strong><span>{routeMode}{candidate.distanceKm !== null ? ` · ${candidate.distanceKm.toFixed(1)} km` : ""}</span></div>
+        <div className="gtfs-candidate-stops"><span>{originName}{candidate.originPlatform ? ` · ${candidate.originPlatform}` : ""} <small>{candidate.originDistanceMeters} m</small></span><span aria-hidden="true">→</span><span>{destinationName}{candidate.destinationPlatform ? ` · ${candidate.destinationPlatform}` : ""} <small>{candidate.destinationDistanceMeters} m</small></span></div>
         <small>{scheduleState}{candidate.durationMinutes !== null ? ` · ${candidate.durationMinutes} min` : ""} · {geometryState}</small>
+        {candidate.transitStops.length > 0 && <details className="gtfs-candidate-sequence"><summary>{locale === "ko" ? `정류장 순서 · ${candidate.transitStops.length}` : `Stop sequence · ${candidate.transitStops.length}`}</summary><ol>{candidate.transitStops.map((stop) => <li key={`${candidate.id}:${stop.id}`}>{gtfsDisplayName(stop.name, stop.localName, stop.koreanName, locale)}{!stop.coordinate && <small>{locale === "ko" ? " · 위치 미확인" : " · location unknown"}</small>}</li>)}</ol></details>}
         <Button type="button" size="sm" variant="outline" aria-label={saveLabel} onClick={() => applyCandidate(candidate)}>{candidate.geometry ? locale === "ko" ? "경로 참고 저장" : "Use this route reference" : locale === "ko" ? "시간표 참고 저장" : "Save schedule reference"}</Button>
       </li>
     })}</ol>}
@@ -3504,10 +3607,10 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
       const exitLabel = segment.exitAt || (journeyToStop
         ? `${journeyToStop.localName || journeyToStop.name} · ${locale === "ko" ? "승강장·입구 미확인" : "platform/entrance unknown"}`
         : t("unknown"))
-      const sourceRouteStops = segment.routeRelation?.orderedStops ?? sourceRouteStopPoints.map((stop) => stop.localName || stop.name)
+      const sourceRouteStops = segment.routeRelation?.orderedStops ?? sourceRouteStopPoints.map((stop) => transitStopDisplayName(stop, locale))
       const sourceStopsDiffer = sourceRouteStops.length > 0 && (
         sourceRouteStops.length !== transitStops.length
-        || sourceRouteStops.some((name, index) => name !== (transitStops[index]?.localName || transitStops[index]?.name))
+        || sourceRouteStops.some((name, index) => transitStopNamesMatch([name, sourceRouteStopPoints[index]?.name, sourceRouteStopPoints[index]?.localName, sourceRouteStopPoints[index]?.englishName, sourceRouteStopPoints[index]?.koreanName], transitStops[index]) === false)
       )
       const sourceRouteHasMappedPoints = sourceRouteStopPoints.some((stop) => stop.coordinateQuality !== "unknown" && Boolean(stop.coordinate))
       const sourceRouteAttribution = sourceRouteStopPoints.find((stop) => stop.attribution)
@@ -3543,7 +3646,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
             return <li key={stop.id} data-coordinate-quality={stop.coordinateQuality}>
               <span className="transit-stop-sequence-number">{String(stop.sequence).padStart(2, "0")}</span>
               {stopRole && <span className={`transit-stop-role ${stopRole}`} aria-label={stopRole === "boarding" ? (locale === "ko" ? "승차" : "Board") : (locale === "ko" ? "하차" : "Exit")}>{stopRole === "boarding" ? (locale === "ko" ? "승차" : "BOARD") : (locale === "ko" ? "하차" : "EXIT")}</span>}
-              <span className="transit-stop-name">{locale === "ko" && stop.localName ? stop.localName : stop.name}<small>{quality}{stop.sourceName ? ` · ${stop.sourceName}` : ""}{stop.sourceRevision ? ` · ${stop.sourceRevision}` : ""}</small></span>
+              <span className="transit-stop-name">{transitStopDisplayName(stop, locale)}<small>{quality}{stop.sourceName ? ` · ${stop.sourceName}` : ""}{stop.sourceRevision ? ` · ${stop.sourceRevision}` : ""}</small></span>
             </li>
           })}</ol>
           {transitStops.some((stop) => stop.attribution || stop.license) && <small className="transit-stop-source">{transitStops.flatMap((stop) => [stop.attribution, stop.license]).filter((value, index, all): value is string => Boolean(value) && all.indexOf(value) === index).join(" · ")}</small>}
@@ -3560,7 +3663,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
                 : locale === "ko" ? "출처 경로 전체의 정류장 순서입니다. 정류장 지도 위치와 이 여정 구간에서 실제로 이용하는 정류장은 확인되지 않았습니다." : "Full stop order for the source route. Stop coordinates and which stops this journey segment uses are unconfirmed."}</p>
           <ol>{sourceRouteStops.map((orderedName, index) => {
             const stop = sourceRouteStopPoints.find((candidate) => candidate.sequence === index + 1)
-            const name = stop ? locale === "ko" && stop.localName ? stop.localName : stop.name : orderedName
+            const name = stop ? transitStopDisplayName(stop, locale) : orderedName
             const hasMapPoint = Boolean(stop && stop.coordinateQuality !== "unknown" && stop.coordinate)
             const quality = stop && hasMapPoint
               ? `${locale === "ko" ? "위치 참고" : "reference point"}${stop.sourceName ? ` · ${stop.sourceName}` : ""}${stop.sourceRevision ? ` · ${stop.sourceRevision}` : ""}`

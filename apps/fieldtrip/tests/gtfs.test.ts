@@ -4,16 +4,29 @@ import { findGtfsRouteCandidates, parseGtfsScheduleZip } from "../src/domain/gtf
 
 const feedFile = (contents: Record<string, string>) => new Uint8Array(zipSync(Object.fromEntries(Object.entries(contents).map(([name, text]) => [name, strToU8(text)]))))
 
-function sampleFeed(routeType = "2", frequencyBased = false, nested = false, includeShape = true, originCoordinates: [string, string] = ["35.6001", "139.7001"]) {
+function sampleFeed(routeType = "2", frequencyBased = false, nested = false, includeShape = true, originCoordinates: [string, string] = ["35.6001", "139.7001"], missingMiddleCoordinate = false) {
   const contents: Record<string, string> = {
     "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\na1,Test Rail,https://rail.example,Asia/Tokyo\n",
     "stops.txt": [
       "stop_id,stop_name,stop_lat,stop_lon,platform_code",
       `origin,"West Station",${originCoordinates[0]},${originCoordinates[1]},2`,
-      'middle,"River Station",35.6060,139.7120,1',
+      missingMiddleCoordinate ? 'middle,"River Station",,,1' : 'middle,"River Station",35.6060,139.7120,1',
       'destination,"Harbor Terminal",35.6972,139.8440,3',
     ].join("\n"),
     "routes.txt": `route_id,route_short_name,route_long_name,route_type\nr1,快速,City-Harbor Line,${routeType}\n`,
+    "translations.txt": [
+      "table_name,field_name,language,translation,record_id",
+      "routes,route_long_name,en,City Harbor Line,r1",
+      "routes,route_long_name,ko,시티 하버선,r1",
+      "trips,trip_headsign,en,Harbor Terminal,t1",
+      "trips,trip_headsign,ko,항구 터미널,t1",
+      "stops,stop_name,en,West Station,origin",
+      "stops,stop_name,ko,웨스트 역,origin",
+      "stops,stop_name,en,River Station,middle",
+      "stops,stop_name,ko,리버 역,middle",
+      "stops,stop_name,en,Harbor Terminal,destination",
+      "stops,stop_name,ko,항구 터미널,destination",
+    ].join("\n"),
     "trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nr1,weekday,t1,Harbor,0,s1\nr1,weekday,t2,Harbor,0,s1\n",
     "stop_times.txt": [
       "trip_id,arrival_time,departure_time,stop_id,stop_sequence",
@@ -74,10 +87,18 @@ describe("local GTFS schedule and geometry references", () => {
     expect(candidates).toHaveLength(2)
     expect(candidates[0]).toMatchObject({
       routeName: "快速",
+      routeLocalName: "City Harbor Line",
+      routeKoreanName: "시티 하버선",
       headsign: "Harbor",
+      headsignLocalName: "Harbor Terminal",
+      headsignKoreanName: "항구 터미널",
       originName: "West Station",
+      originLocalName: "West Station",
+      originKoreanName: "웨스트 역",
       originPlatform: "2",
       destinationName: "Harbor Terminal",
+      destinationLocalName: "Harbor Terminal",
+      destinationKoreanName: "항구 터미널",
       destinationPlatform: "3",
       departure: "09:10",
       arrival: "09:45",
@@ -85,6 +106,11 @@ describe("local GTFS schedule and geometry references", () => {
       serviceState: "active",
       feedCoverage: "covered",
       geometry: [[139.7001, 35.6001], [139.712, 35.606], [139.844, 35.6972]],
+      transitStops: [
+        { id: "origin", sequence: 1, name: "West Station", localName: "West Station", koreanName: "웨스트 역", coordinate: [139.7001, 35.6001] },
+        { id: "middle", sequence: 2, name: "River Station", localName: "River Station", koreanName: "리버 역", coordinate: [139.712, 35.606] },
+        { id: "destination", sequence: 3, name: "Harbor Terminal", localName: "Harbor Terminal", koreanName: "항구 터미널", coordinate: [139.844, 35.6972] },
+      ],
     })
     expect(candidates[1]).toMatchObject({ departure: "00:10 (+1d)", arrival: "00:45 (+1d)", durationMinutes: 35 })
   })
@@ -110,7 +136,28 @@ describe("local GTFS schedule and geometry references", () => {
       feedCoverage: "covered",
       geometry: null,
       distanceKm: null,
+      transitStops: [
+        { id: "origin", sequence: 1, name: "West Station", localName: "West Station", koreanName: "웨스트 역", coordinate: [139.7001, 35.6001] },
+        { id: "middle", sequence: 2, name: "River Station", localName: "River Station", koreanName: "리버 역", coordinate: [139.712, 35.606] },
+        { id: "destination", sequence: 3, name: "Harbor Terminal", localName: "Harbor Terminal", koreanName: "항구 터미널", coordinate: [139.844, 35.6972] },
+      ],
     })
+  })
+
+  it("retains an unlocated intermediate stop in the journey sequence and leaves its map point unknown", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed("3", false, false, false, ["35.6001", "139.7001"], true))
+    const candidates = findGtfsRouteCandidates(feed, {
+      mode: "bus",
+      from: [139.7001, 35.6001],
+      to: [139.844, 35.6972],
+      date: "2030-03-14",
+      targetTime: "09:08",
+    })
+    expect(candidates[0].transitStops).toEqual([
+      expect.objectContaining({ id: "origin", sequence: 1, platform: "2", coordinate: [139.7001, 35.6001] }),
+      expect.objectContaining({ id: "middle", sequence: 2, name: "River Station", platform: "1", coordinate: null }),
+      expect.objectContaining({ id: "destination", sequence: 3, coordinate: [139.844, 35.6972] }),
+    ])
   })
 
   it("honors service exceptions, feed validity, and travel direction", () => {

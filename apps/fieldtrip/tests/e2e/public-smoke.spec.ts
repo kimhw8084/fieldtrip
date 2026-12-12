@@ -17,10 +17,11 @@ async function activate(page: Page, locator: Locator) {
 function syntheticGtfsScheduleZip() {
   const tables: Record<string, string> = {
     "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\na1,Transit fixture,https://transit.example,America/Los_Angeles\n",
-    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon,platform_code\norigin,Fixture origin,0.001,0.001,1\ndestination,Fixture destination,0.008,0.009,2\n",
+    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon,platform_code\norigin,Fixture origin,0.001,0.001,1\nmid-stop,Fixture mid-stop,,,3\ndestination,Fixture destination,0.008,0.009,2\n",
     "routes.txt": "route_id,route_short_name,route_long_name,route_type\nr1,Fixture Line,Fixture Line,2\n",
+    "translations.txt": "table_name,field_name,language,translation,record_id\nroutes,route_long_name,ko,시범 노선,r1\ntrips,trip_headsign,ko,목적지,t1\nstops,stop_name,en,Fixture origin,origin\nstops,stop_name,ko,출발 정류장,origin\nstops,stop_name,en,Fixture mid-stop,mid-stop\nstops,stop_name,ko,중간 정류장,mid-stop\nstops,stop_name,en,Fixture destination,destination\nstops,stop_name,ko,도착 정류장,destination\n",
     "trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\nr1,weekday,t1,Fixture destination,0\n",
-    "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt1,09:10:00,09:10:00,origin,1\nt1,09:45:00,09:45:00,destination,2\n",
+    "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt1,09:10:00,09:10:00,origin,1\nt1,09:22:00,09:22:00,mid-stop,2\nt1,09:45:00,09:45:00,destination,3\n",
     "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nweekday,1,1,1,1,1,1,1,20310101,20311231\n",
     "feed_info.txt": "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\nTransit fixture,https://transit.example,en,20310101,20311231,1.0\n",
     "licenses.txt": "license_id,license_url\nCC BY 4.0,https://creativecommons.org/licenses/by/4.0/\n",
@@ -405,7 +406,7 @@ test("tablet route inspection keeps a map-first canvas at 1024px", async ({ page
   }
 })
 
-test("a shape-less local GTFS feed can add a static timetable to a route without drawing geometry", async ({ page }, testInfo) => {
+test("a shape-less local GTFS feed shows stop points with a schematic route connection", async ({ page }, testInfo) => {
   const mobile = testInfo.project.name === "mobile-webkit"
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await page.goto("/")
@@ -469,12 +470,13 @@ test("a shape-less local GTFS feed can add a static timetable to a route without
   await activate(page, inspector.getByRole("button", { name: "Find services" }))
   const saveSchedule = inspector.getByRole("button", { name: "Save schedule reference: Fixture Line from Fixture origin to Fixture destination" })
   await expect(saveSchedule).toBeVisible()
-  await expect(inspector.getByText("shape not supplied · map geometry unknown")).toBeVisible()
+  await expect(inspector.getByText("shape absent · 3 stops shown schematically · actual path unknown")).toBeVisible()
   await activate(page, saveSchedule)
-  await expect(page.locator(".toast-message")).toContainText("Published schedule saved. This feed does not supply route geometry; live status is unknown.")
-  await expect(inspector.locator(".segment-detail")).toContainText("geometry, which remains unknown")
+  await expect(page.locator(".toast-message")).toContainText("Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static.")
+  await expect(inspector.locator(".segment-detail")).toContainText("dotted schematic connector")
+  await expect(inspector.locator(".segment-detail")).toContainText("Journey stops · 3")
   await expect(inspector.locator(".segment-detail")).toContainText("09:10")
-  expect(await page.locator(".map-frame").getAttribute("data-selected-route-geometry")).toBe("false")
+  expect(await page.locator(".map-frame").getAttribute("data-selected-route-geometry")).toBe("true")
   const accessibility = await new AxeBuilder({ page }).include(".inspector").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
   expect(accessibility.violations.map((violation) => violation.id), JSON.stringify(accessibility.violations, null, 2)).toEqual([])
   if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("gtfs-schedule-route-desktop.png"), fullPage: false })
@@ -499,15 +501,23 @@ test("a shape-less local GTFS feed can add a static timetable to a route without
     const baselineSegment = readSegment(baseline)[0]
     const workingSegment = readSegment(working)[0]
     db.close()
-    return { baseline: { departure: baselineSegment.departure, arrival: baselineSegment.arrival, geometry: baselineSegment.geometry }, working: { departure: workingSegment.departure, arrival: workingSegment.arrival, geometry: workingSegment.geometry, durationMinutes: workingSegment.durationMinutes }, workingIsMutable: working.immutable === false }
+      return { baseline: { departure: baselineSegment.departure, arrival: baselineSegment.arrival, geometry: baselineSegment.geometry }, working: { departure: workingSegment.departure, arrival: workingSegment.arrival, geometry: workingSegment.geometry, geometryQuality: workingSegment.geometryQuality, transitStops: workingSegment.transitStops, durationMinutes: workingSegment.durationMinutes }, workingIsMutable: working.immutable === false }
   })
   expect(persisted.baseline).toEqual({ departure: null, arrival: null, geometry: null })
-  expect(persisted.working).toEqual({ departure: "09:10", arrival: "09:45", geometry: null, durationMinutes: 35 })
+  expect(persisted.working).toMatchObject({
+    departure: "09:10", arrival: "09:45", geometry: [[0.001, 0.001], [0.009, 0.008]], geometryQuality: "schematic",
+    transitStops: [
+      { sequence: 1, name: "Fixture origin", englishName: "Fixture origin", koreanName: "출발 정류장", platform: "1" },
+      { sequence: 2, name: "Fixture mid-stop", englishName: "Fixture mid-stop", koreanName: "중간 정류장", platform: "3", coordinate: null },
+      { sequence: 3, name: "Fixture destination", englishName: "Fixture destination", koreanName: "도착 정류장", platform: "2" },
+    ],
+    durationMinutes: 35,
+  })
   expect(persisted.workingIsMutable).toBe(true)
   expect(externalRequests).toEqual([])
 })
 
-test("a shape-less local GTFS feed adds timetable facts to a transport activity without implying a route", async ({ page }, testInfo) => {
+test("a shape-less local GTFS feed adds translated stop points to a transport activity without implying a route trace", async ({ page }, testInfo) => {
   const mobile = testInfo.project.name === "mobile-webkit"
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await page.goto("/")
@@ -561,15 +571,31 @@ test("a shape-less local GTFS feed adds timetable facts to a transport activity 
   const saveSchedule = inspector.getByRole("button", { name: "Save schedule reference: Fixture Line from Fixture origin to Fixture destination" })
   await expect(saveSchedule).toBeVisible()
   await activate(page, saveSchedule)
-  await expect(page.locator(".toast-message")).toContainText("Published schedule saved. This feed does not supply route geometry; live status is unknown.")
+  await expect(page.locator(".toast-message")).toContainText("Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static.")
   await activate(page, inspector.locator(".operator-schedule-editor > summary"))
   await expect(inspector.locator(".operator-schedule-editor > summary")).toContainText("Static · verified")
   await expect(inspector.locator(".operator-schedule-saved")).toContainText("09:10")
   await expect(inspector.locator(".operator-schedule-saved")).toContainText("09:45")
+  const stopSequence = page.getByTestId("activity-transit-stop-sequence")
+  await expect(stopSequence).toContainText("Stops · 3")
+  await expect(stopSequence).toContainText("BOARD")
+  await expect(stopSequence).toContainText("EXIT")
+  await expect(stopSequence).toContainText("Platform 1")
+  await expect(stopSequence).toContainText("Fixture mid-stop")
+  await expect(stopSequence).toContainText("map point unknown")
+  await stopSequence.scrollIntoViewIfNeeded()
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("gtfs-activity-stops-desktop.png"), fullPage: false })
+  if (mobile) await page.screenshot({ path: testInfo.outputPath("gtfs-activity-stops-mobile.png"), fullPage: false })
   const accessibility = await new AxeBuilder({ page }).include(".inspector").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
   expect(accessibility.violations.map((violation) => violation.id), JSON.stringify(accessibility.violations, null, 2)).toEqual([])
   if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("gtfs-activity-schedule-desktop.png"), fullPage: false })
   if (mobile) await page.screenshot({ path: testInfo.outputPath("gtfs-activity-schedule-mobile.png"), fullPage: false })
+  await activate(page, page.locator(".language-button"))
+  await expect(stopSequence).toContainText("정류장 · 3")
+  await expect(stopSequence).toContainText("출발 정류장")
+  await expect(stopSequence).toContainText("중간 정류장")
+  await expect(stopSequence).toContainText("도착 정류장")
+  await expect(stopSequence).toContainText("승강장 1")
 
   const persisted = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
@@ -598,15 +624,19 @@ test("a shape-less local GTFS feed adds timetable facts to a transport activity 
       geometryQuality: transport.geometryQuality,
       schedule: transport.operatorSchedule,
       geometrySegmentCount: segments.filter((segment) => Array.isArray(segment.geometry) && segment.geometry.length > 1).length,
-      scheduleEvidenceStatus: attachedEvidence.find((item) => item?.field === "transport_schedule")?.status,
+      segmentGeometryQuality: segments[0]?.geometryQuality,
+      transitStopCount: (segments[0]?.transitStops as Array<unknown> | undefined)?.length ?? 0,
+      scheduleEvidenceStatus: attachedEvidence.find((item) => typeof item?.field === "string" && item.field.startsWith("transport.schedule."))?.status,
       geometryEvidenceCount: attachedEvidence.filter((item) => item?.field === "transport_geometry").length,
       immutableBaseline: baseline.id !== working.id && baseline.immutable === true && JSON.stringify(original) !== JSON.stringify(findActivity(working)),
     }
   })
   expect(persisted).toMatchObject({
-    geometryQuality: "unknown",
+    geometryQuality: "schematic",
     schedule: { departure: "09:10", arrival: "09:45", durationMinutes: 35, boardAt: "Fixture origin · 1", exitAt: "Fixture destination · 2" },
-    geometrySegmentCount: 0,
+    geometrySegmentCount: 1,
+    segmentGeometryQuality: "schematic",
+    transitStopCount: 3,
     scheduleEvidenceStatus: "verified",
     geometryEvidenceCount: 0,
     immutableBaseline: true,

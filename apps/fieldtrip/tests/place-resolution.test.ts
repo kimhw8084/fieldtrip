@@ -172,6 +172,31 @@ describe("optional place coordinate resolution", () => {
     expect(saved.evidence[0].note).toContain(`SHA-256 ${"a".repeat(64)}`)
   })
 
+  it("deduplicates the same sourced OSM feature across local files while retaining coordinate conflicts", () => {
+    const feature = (longitude: number) => ({
+      type: "Feature",
+      id: "n123",
+      geometry: { type: "Point", coordinates: [longitude, 43.06] },
+      properties: { name: "Example station", "name:en": "Example station" },
+    })
+    const sources = [
+      { file: "osm-places.geojson", sha256: "c".repeat(64), payload: { type: "FeatureCollection", features: [feature(141.35)] } },
+      { file: "osm-entrances.geojson", sha256: "d".repeat(64), payload: { type: "FeatureCollection", features: [feature(141.35)] } },
+    ]
+    const job = buildPlaceResolutionJobs([place()])[0]
+    const candidates = buildPlaceResolutionReferenceIndex(sources, [place()]).get("place-a") ?? []
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0].sourceUrl).toBe("https://www.openstreetmap.org/node/123")
+    expect(automaticReferencePlaceResolutionCandidate(job, candidates)).toEqual(candidates[0])
+
+    const conflicting = buildPlaceResolutionReferenceIndex([
+      ...sources,
+      { file: "osm-updated.geojson", sha256: "e".repeat(64), payload: { type: "FeatureCollection", features: [feature(141.36)] } },
+    ], [place()]).get("place-a") ?? []
+    expect(conflicting).toHaveLength(2)
+    expect(automaticReferencePlaceResolutionCandidate(job, conflicting)).toBeNull()
+  })
+
   it("keeps local source candidates reviewable when they lack a source URL or share a place group", () => {
     const geojson = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [141.35, 43.06] }, properties: { name: "Example station" } }] }
     const candidate = buildPlaceResolutionReferenceIndex([{ file: "points.geojson", sha256: "b".repeat(64), payload: geojson }], [place()]).get("place-a")?.[0]

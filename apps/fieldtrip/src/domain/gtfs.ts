@@ -8,6 +8,18 @@ export type GtfsFeedCoverage = "covered" | "outside" | "unknown"
 export interface GtfsStop {
   id: string
   name: string
+  localName: string | null
+  koreanName: string | null
+  platform: string | null
+  coordinate: GtfsCoordinate | null
+}
+
+export interface GtfsJourneyStop {
+  id: string
+  sequence: number
+  name: string
+  localName: string | null
+  koreanName: string | null
   platform: string | null
   coordinate: GtfsCoordinate | null
 }
@@ -30,6 +42,8 @@ export interface GtfsFeedSummary {
 interface GtfsRoute {
   id: string
   name: string
+  localName: string | null
+  koreanName: string | null
   mode: TransportMode | null
 }
 
@@ -51,6 +65,8 @@ interface GtfsPattern {
   route: GtfsRoute
   serviceId: string
   headsign: string
+  headsignLocalName: string | null
+  headsignKoreanName: string | null
   frequencyBased: boolean
   shape: GtfsCoordinate[] | null
   stops: GtfsTripStop[]
@@ -67,11 +83,19 @@ export interface GtfsRouteCandidate {
   id: string
   date: string
   routeName: string
+  routeLocalName: string | null
+  routeKoreanName: string | null
   routeMode: TransportMode | null
   headsign: string
+  headsignLocalName: string | null
+  headsignKoreanName: string | null
   originName: string
+  originLocalName: string | null
+  originKoreanName: string | null
   originPlatform: string | null
   destinationName: string
+  destinationLocalName: string | null
+  destinationKoreanName: string | null
   destinationPlatform: string | null
   originDistanceMeters: number
   destinationDistanceMeters: number
@@ -83,6 +107,7 @@ export interface GtfsRouteCandidate {
   feedCoverage: GtfsFeedCoverage
   geometry: GtfsCoordinate[] | null
   distanceKm: number | null
+  transitStops: GtfsJourneyStop[]
 }
 
 type CsvRow = Record<string, string>
@@ -90,11 +115,12 @@ type CsvRow = Record<string, string>
 const MAX_ARCHIVE_BYTES = 30 * 1024 * 1024
 const MAX_EXPANDED_BYTES = 100 * 1024 * 1024
 const MAX_ENTRY_BYTES = 80 * 1024 * 1024
-const MAX_ENTRIES = 16
+const MAX_ENTRIES = 17
 const MAX_ROWS_PER_TABLE = 1_000_000
 const ALLOWED_FILES = new Set([
   "agency.txt", "stops.txt", "routes.txt", "trips.txt", "stop_times.txt", "shapes.txt",
   "calendar.txt", "calendar_dates.txt", "frequencies.txt", "feed_info.txt", "licenses.txt", "attributions.txt",
+  "translations.txt",
 ])
 const EARTH_RADIUS_METERS = 6_371_008.8
 const MAX_STOP_MATCH_METERS = 2_000
@@ -298,7 +324,9 @@ function feedCoverage(feed: GtfsFeed, visitDate: string): GtfsFeedCoverage {
 }
 
 function nearestStops(stops: GtfsTripStop[], coordinate: GtfsCoordinate) {
-  const ranked = stops.map((stop, index) => ({ stop, index, distance: distanceMeters(coordinate, stop.stop.coordinate!) }))
+  const ranked = stops.flatMap((stop, index) => stop.stop.coordinate
+    ? [{ stop, index, distance: distanceMeters(coordinate, stop.stop.coordinate) }]
+    : [])
     .filter((item) => item.distance <= MAX_STOP_MATCH_METERS)
     .sort((left, right) => left.distance - right.distance)
   const nearest = ranked[0]?.distance
@@ -325,18 +353,34 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
   const frequencyRows = csvRows(files["frequencies.txt"], "frequencies.txt", files["frequencies.txt"] ? ["trip_id", "start_time", "end_time", "headway_secs"] : [])
   const feedInfo = csvRows(files["feed_info.txt"], "feed_info.txt")[0] ?? {}
   const licenseRows = csvRows(files["licenses.txt"], "licenses.txt")
+  const translationRows = csvRows(files["translations.txt"], "translations.txt")
+  const translations = new Map<string, { localName: string | null; koreanName: string | null }>()
+  for (const row of translationRows) {
+    if (!row.table_name || !row.field_name || !row.record_id || !row.translation || (row.language !== "en" && row.language !== "ko")) continue
+    const key = `${row.table_name}:${row.field_name}:${row.record_id}`
+    const value = translations.get(key) ?? { localName: null, koreanName: null }
+    if (row.language === "en") value.localName = value.localName ?? row.translation
+    if (row.language === "ko") value.koreanName = value.koreanName ?? row.translation
+    translations.set(key, value)
+  }
+  const translated = (table: string, field: string, recordId: string) => translations.get(`${table}:${field}:${recordId}`) ?? { localName: null, koreanName: null }
 
   const stops = new Map<string, GtfsStop>()
   for (const row of stopRows) {
     const id = row.stop_id
     if (!id || stops.has(id)) throw new Error("stops.txt contains a missing or duplicate stop_id.")
-    stops.set(id, { id, name: row.stop_name || id, platform: row.platform_code || null, coordinate: coordinate(row.stop_lon, row.stop_lat) })
+    stops.set(id, { id, name: row.stop_name || id, ...translated("stops", "stop_name", id), platform: row.platform_code || null, coordinate: coordinate(row.stop_lon, row.stop_lat) })
   }
 
   const routes = new Map<string, GtfsRoute>()
   for (const row of routeRows) {
     if (!row.route_id || routes.has(row.route_id)) throw new Error("routes.txt contains a missing or duplicate route_id.")
-    routes.set(row.route_id, { id: row.route_id, name: row.route_short_name || row.route_long_name || row.route_id, mode: routeMode(row.route_type) })
+    routes.set(row.route_id, {
+      id: row.route_id,
+      name: row.route_short_name || row.route_long_name || row.route_id,
+      ...translated("routes", "route_long_name", row.route_id),
+      mode: routeMode(row.route_type),
+    })
   }
 
   const shapes = new Map<string, { sequence: number; coordinate: GtfsCoordinate }[]>()
@@ -350,10 +394,10 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
   }
   for (const shape of shapes.values()) shape.sort((left, right) => left.sequence - right.sequence)
 
-  const trips = new Map<string, { routeId: string; serviceId: string; shapeId: string; headsign: string }>()
+  const trips = new Map<string, { routeId: string; serviceId: string; shapeId: string; headsign: string; localName: string | null; koreanName: string | null }>()
   for (const row of tripRows) {
     if (!row.trip_id || !row.route_id || !row.service_id || trips.has(row.trip_id)) continue
-    trips.set(row.trip_id, { routeId: row.route_id, serviceId: row.service_id, shapeId: row.shape_id || "", headsign: row.trip_headsign || "" })
+    trips.set(row.trip_id, { routeId: row.route_id, serviceId: row.service_id, shapeId: row.shape_id || "", headsign: row.trip_headsign || "", ...translated("trips", "trip_headsign", row.trip_id) })
   }
   const frequencyTripIds = new Set(frequencyRows.map((row) => row.trip_id).filter((tripId) => trips.has(tripId)))
 
@@ -362,7 +406,7 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
     const trip = trips.get(row.trip_id)
     const stop = stops.get(row.stop_id)
     const sequence = Number(row.stop_sequence)
-    if (!trip || !stop || !stop.coordinate || !Number.isFinite(sequence)) continue
+    if (!trip || !stop || !Number.isFinite(sequence)) continue
     const tripStops = stopsByTrip.get(row.trip_id) ?? []
     tripStops.push({ stop, sequence, arrival: row.arrival_time || null, departure: row.departure_time || null })
     stopsByTrip.set(row.trip_id, tripStops)
@@ -376,7 +420,7 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
     if (!route || !tripStops || tripStops.length < 2) continue
     tripStops.sort((left, right) => left.sequence - right.sequence)
     const shape = shapePoints && shapePoints.length >= 2 ? shapePoints.map((point) => point.coordinate) : null
-    patterns.push({ id: tripId, route, serviceId: trip.serviceId, headsign: trip.headsign, frequencyBased: frequencyTripIds.has(tripId), shape, stops: tripStops })
+    patterns.push({ id: tripId, route, serviceId: trip.serviceId, headsign: trip.headsign, headsignLocalName: trip.localName, headsignKoreanName: trip.koreanName, frequencyBased: frequencyTripIds.has(tripId), shape, stops: tripStops })
   }
   if (!patterns.length) throw new Error("The GTFS feed has no trips with ordered stop times and mapped stops.")
 
@@ -452,11 +496,19 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
         id: `${pattern.id}:${origin.stop.stop.id}:${destination.stop.stop.id}`,
         date: input.date,
         routeName: pattern.route.name,
+        routeLocalName: pattern.route.localName,
+        routeKoreanName: pattern.route.koreanName,
         routeMode: pattern.route.mode,
         headsign: pattern.headsign,
+        headsignLocalName: pattern.headsignLocalName,
+        headsignKoreanName: pattern.headsignKoreanName,
         originName: origin.stop.stop.name,
+        originLocalName: origin.stop.stop.localName,
+        originKoreanName: origin.stop.stop.koreanName,
         originPlatform: origin.stop.stop.platform,
         destinationName: destination.stop.stop.name,
+        destinationLocalName: destination.stop.stop.localName,
+        destinationKoreanName: destination.stop.stop.koreanName,
         destinationPlatform: destination.stop.stop.platform,
         originDistanceMeters: Math.round(origin.distance),
         destinationDistanceMeters: Math.round(destination.distance),
@@ -468,6 +520,15 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
         feedCoverage: feedCoverage(feed, input.date),
         geometry,
         distanceKm: geometry ? Math.round(cumulativeDistances(geometry).at(-1)! / 10) / 100 : null,
+        transitStops: pattern.stops.slice(origin.index, destination.index + 1).map((item, index) => ({
+          id: item.stop.id,
+          sequence: index + 1,
+          name: item.stop.name,
+          localName: item.stop.localName,
+          koreanName: item.stop.koreanName,
+          platform: item.stop.platform,
+          coordinate: item.stop.coordinate,
+        })),
       }, targetGap })
     }
   }

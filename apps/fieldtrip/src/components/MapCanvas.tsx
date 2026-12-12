@@ -6,7 +6,7 @@ import { PMTiles, Protocol } from "pmtiles"
 import type { Feature, FeatureCollection, Point as GeoJSONPoint } from "geojson"
 import type { DayPlan, Place } from "@/domain/model"
 import { selectedRouteCoordinates, type MapCoordinate } from "@/domain/map-camera"
-import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapModeColor, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapModeColor, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary, transitStopDisplayName } from "@/domain/map-routes"
 import { connectionTiming } from "@/domain/schedule"
 import type { OfflineMapPack } from "@/lib/database"
 import { IndexedDbPackSource } from "@/lib/offline-pmtiles"
@@ -624,10 +624,10 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     return baselineGeojson ? { ...active, features: [...baselineGeojson.features, ...active.features] } : active
   }, [shownDays, selectedLegId, selectedActivityId, sourceDays, baselineGeojson, routeColorBy])
   const transitStopGeojson = useMemo(() => {
-    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays, "active", routeColorBy)
-    const baseline = comparisonVisibleDays.length ? buildMapTransitStopFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline", routeColorBy) : null
+    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays, "active", routeColorBy, locale)
+    const baseline = comparisonVisibleDays.length ? buildMapTransitStopFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline", routeColorBy, locale) : null
     return baseline ? { ...active, features: [...baseline.features, ...active.features] } : active
-  }, [shownDays, selectedLegId, selectedActivityId, sourceDays, comparisonVisibleDays, comparisonDays, routeColorBy])
+  }, [shownDays, selectedLegId, selectedActivityId, sourceDays, comparisonVisibleDays, comparisonDays, routeColorBy, locale])
   const geojsonRef = useRef(geojson)
   const transitStopGeojsonRef = useRef(transitStopGeojson)
   const routeEntries = useMemo(() => shownDays.flatMap((shownDay) => {
@@ -1381,7 +1381,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
               const exit = segment.exitAt ? `${locale === "ko" ? "하차" : "Exit"} ${segment.exitAt}` : ""
               const stopSequence = journeyTransitStopsForSegment(segment)
               const stopSummary = stopSequence.length
-                ? `${locale === "ko" ? "정류장" : "Stops"} ${stopSequence.slice(0, 2).map((stop) => stop.localName || stop.name).join(" → ")}${stopSequence.length > 2 ? ` · +${stopSequence.length - 2}` : ""}`
+                ? `${locale === "ko" ? "정류장" : "Stops"} ${stopSequence.slice(0, 2).map((stop) => transitStopDisplayName(stop, locale)).join(" → ")}${stopSequence.length > 2 ? ` · +${stopSequence.length - 2}` : ""}`
                 : ""
               return <span className="route-tray-step" key={segment.id} aria-label={`${modeLabel(segment.mode, locale)} · ${segmentKindLabel(segment.kind, locale)} · ${endpointLabel} · ${timing} · ${duration} · ${routeSegmentGeometryLabel(segment, locale)}${boarding ? ` · ${boarding}` : ""}${exit ? ` · ${exit}` : ""}${stopSummary ? ` · ${stopSummary}` : ""}`}>
                 <span className="route-tray-step-heading"><i style={{ backgroundColor: routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, sourceDays.findIndex((sourceDay) => sourceDay.id === entry.day.id)) % routePalette.length] }} aria-hidden="true" /><b>{String(segmentIndex + 1).padStart(2, "0")} {modeLabel(segment.mode, locale)} · {segmentKindLabel(segment.kind, locale)}</b><small>{routeSegmentGeometryLabel(segment, locale)}</small></span>

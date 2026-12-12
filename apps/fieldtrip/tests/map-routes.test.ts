@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary, transitStopDisplayName } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -197,6 +197,19 @@ describe("segment-level map geometry", () => {
     expect(features.map((feature) => feature.properties.sequence)).toEqual([1, 3])
     expect(features[0].properties).toMatchObject({ coordinateQuality: "verified", selected: true, mode: "bus", sourceName: "Synthetic source", sourceRevision: "test-only" })
     expect(features[1].properties).toMatchObject({ coordinateQuality: "reference", selected: true, attribution: "Synthetic attribution" })
+  })
+
+  it("uses the selected language for translated transit stop labels on the map", () => {
+    const stop = {
+      id: "sourced-stop", sequence: 1, name: "元の停留所", localName: "한국어 정류장", englishName: "English stop", koreanName: "한국어 정류장",
+      coordinate: [141.01, 43.01] as [number, number], coordinateQuality: "reference" as const,
+      sourceUrl: "https://transit.example/feed.zip", sourceName: "Synthetic GTFS", sourceRevision: "feed-hash", attribution: "Attribution", license: "CC BY",
+    }
+    const translatedSegment: Segment = { ...first, mode: "bus", transitStops: [stop] }
+    const translatedDay = { ...day, legs: [{ ...leg, segments: [translatedSegment] }] }
+    expect(transitStopDisplayName(stop, "en")).toBe("English stop")
+    expect(transitStopDisplayName(stop, "ko")).toBe("한국어 정류장")
+    expect(buildMapTransitStopFeatures([translatedDay], "leg-a", null, [translatedDay], "active", "day", "ko").features[0].properties.name).toBe("한국어 정류장")
   })
 
   it("keeps full source-route stops visually distinct from stops used by the journey segment", () => {

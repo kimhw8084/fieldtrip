@@ -131,6 +131,9 @@ export interface TransitStop {
   sequence: number
   name: string
   localName?: string | null
+  englishName?: string | null
+  koreanName?: string | null
+  platform?: string | null
   coordinate: [number, number] | null
   coordinateQuality: "verified" | "reference" | "unknown"
   sourceUrl: string | null

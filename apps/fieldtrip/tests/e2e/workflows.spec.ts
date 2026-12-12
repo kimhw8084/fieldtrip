@@ -1098,7 +1098,7 @@ test("local GTFS shapes stay on device and attach a dated schedule reference to 
   }
 })
 
-test("shape-less local GTFS saves a dated stop timetable while keeping map geometry unknown", async ({ page }) => {
+test("shape-less local GTFS shows ordered stop points with a schematic connection", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const externalRequests: string[] = []
   page.on("request", (request) => {
@@ -1122,9 +1122,9 @@ test("shape-less local GTFS saves a dated stop timetable while keeping map geome
   const addSchedule = inspector.getByRole("button", { name: "Save schedule reference: JR from Fixture origin to Fixture destination" })
   await expect(addSchedule).toBeVisible()
   await expect(inspector).toContainText("2030-03-14 · Static 10:05–10:35 · not live")
-  await expect(inspector).toContainText("shape not supplied · map geometry unknown")
+  await expect(inspector).toContainText("shape absent · 3 stops shown schematically · actual path unknown")
   await activate(page, addSchedule)
-  await expect(page.locator(".toast-message")).toContainText("Published schedule saved. This feed does not supply route geometry; live status is unknown.")
+  await expect(page.locator(".toast-message")).toContainText("Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static.")
   expect(externalRequests).toEqual([])
 
   const stored = await page.evaluate(async () => {
@@ -1153,15 +1153,15 @@ test("shape-less local GTFS saves a dated stop timetable while keeping map geome
       geometryQuality: transport.geometryQuality,
       schedule: transport.operatorSchedule,
       geometrySegmentCount: ((current.segments as Array<Record<string, unknown>> | undefined) ?? []).filter((segment) => Array.isArray(segment.geometry) && segment.geometry.length > 1).length,
-      scheduleEvidenceStatus: attachedEvidence.find((item) => item?.field === "transport_schedule")?.status,
+      scheduleEvidenceStatus: attachedEvidence.find((item) => typeof item?.field === "string" && item.field.startsWith("transport.schedule."))?.status,
       geometryEvidenceCount: attachedEvidence.filter((item) => item?.field === "transport_geometry").length,
       immutableBaseline: baseline.id !== active.id && baseline.immutable === true && JSON.stringify(findActivity(baseline)) === JSON.stringify(original),
     }
   })
   expect(stored).toMatchObject({
-    geometryQuality: "unknown",
+    geometryQuality: "schematic",
     schedule: { departure: "10:05", arrival: "10:35", durationMinutes: 30, boardAt: "Fixture origin · 1", exitAt: "Fixture destination · 3" },
-    geometrySegmentCount: 0,
+    geometrySegmentCount: 1,
     scheduleEvidenceStatus: "verified",
     geometryEvidenceCount: 0,
     immutableBaseline: true,
@@ -1221,10 +1221,11 @@ test("GTFS timetable references attach to one-segment route legs without drawing
   const addSchedule = inspector.getByRole("button", { name: "Save schedule reference: JR from Fixture origin to Fixture destination" })
   await expect(addSchedule).toBeVisible()
   await activate(page, addSchedule)
-  await expect(page.locator(".toast-message")).toContainText("Published schedule saved. This feed does not supply route geometry; live status is unknown.")
-  await expect(inspector.locator(".segment-detail")).toContainText("geometry, which remains unknown")
+  await expect(page.locator(".toast-message")).toContainText("Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static.")
+  await expect(inspector.locator(".segment-detail")).toContainText("dotted schematic connector")
+  await expect(inspector.locator(".segment-detail")).toContainText("Journey stops · 3")
   await expect(inspector.locator(".segment-detail")).toContainText("10:05")
-  expect(await page.locator(".map-frame").getAttribute("data-selected-route-geometry")).toBe("false")
+  expect(await page.locator(".map-frame").getAttribute("data-selected-route-geometry")).toBe("true")
   const accessibility = await new AxeBuilder({ page }).include(".inspector").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
   expect(accessibility.violations.map((violation) => violation.id), JSON.stringify(accessibility.violations, null, 2)).toEqual([])
   if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("gtfs-schedule-only-leg.png"), fullPage: false })
@@ -1773,6 +1774,16 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await activate(page, page.getByTestId("playback-scope-trip"))
   await expect(page.locator(".time-scrubber")).toHaveAttribute("data-playback-scope", "trip")
   await expect(playbackSlider).toHaveAttribute("max", "7199")
+  for (const modeChip of await page.locator(".mode-filter-strip .map-filter-chip[data-mode]").all()) {
+    if (await modeChip.getAttribute("data-mode") !== "bus") await activate(page, modeChip)
+  }
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "bus")
+  await setRangeValue(playbackSlider, 9 * 60 + 30)
+  const tripBusPlaybackPosition = page.getByTestId("map-playback-position")
+  await expect(tripBusPlaybackPosition).toBeVisible()
+  await expect(tripBusPlaybackPosition).toHaveAttribute("data-playback-day-id", "day:portland-1")
+  await activate(page, page.locator(".mode-filter-strip .map-filter-chip").first())
+  await expect(mapFrame).toHaveAttribute("data-visible-modes", "all")
   await setRangeValue(playbackSlider, 23 * 60 + 45)
   await expect(playbackClock).toHaveText("Day 1 · 23:45")
   await activate(page, page.getByRole("button", { name: "Play planned route" }))

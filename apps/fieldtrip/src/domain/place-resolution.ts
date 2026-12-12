@@ -138,9 +138,21 @@ export async function findPlaceResolutionCandidatesForQuery(
 
 export function placeResolutionCandidateIdentity(candidate: PlaceResolutionCandidate): string {
   if (candidate.sourceKind === "local_reference") {
+    const osmReference = parseOsmReferenceFeatureId(candidate.referenceFeatureId)
+    if (osmReference) return `osm-reference:${osmReference.type}:${osmReference.id}:${candidate.coordinate[0]},${candidate.coordinate[1]}`
     return `reference:${candidate.referenceSha256 ?? ""}:${candidate.referenceFile ?? ""}:${candidate.referenceFeatureId ?? ""}`
   }
   return `osm:${candidate.osmType ?? ""}:${candidate.osmId ?? ""}`
+}
+
+function parseOsmReferenceFeatureId(value: string | undefined): { type: "node" | "way" | "relation"; id: string } | null {
+  if (!value) return null
+  const match = /^(?:([nwr])(\d+)|(node|way|relation)[/:](\d+))$/i.exec(value.trim())
+  if (!match) return null
+  const rawType = match[1]?.toLowerCase() ?? match[3]?.toLowerCase()
+  const type = rawType === "n" ? "node" : rawType === "w" ? "way" : rawType === "r" ? "relation" : rawType
+  if (type !== "node" && type !== "way" && type !== "relation") return null
+  return { type, id: match[2] ?? match[4] }
 }
 
 type PlaceResolutionReferenceFile = {
@@ -210,6 +222,7 @@ export function buildPlaceResolutionReferenceIndex(
       const names = featureNames(properties)
       if (!names.length) continue
       const featureId = String(feature.id ?? properties.id ?? featureIndex + 1).slice(0, 240)
+      const osmReference = parseOsmReferenceFeatureId(featureId)
       const candidate: PlaceResolutionCandidate = {
         sourceKind: "local_reference",
         coordinate: feature.coordinate as PlaceCoordinate,
@@ -217,7 +230,7 @@ export function buildPlaceResolutionReferenceIndex(
         ...(extractSourceAddress(properties) ? { address: extractSourceAddress(properties)! } : {}),
         category: typeof properties.category === "string" ? properties.category.slice(0, 120) : typeof properties.kind === "string" ? properties.kind.slice(0, 120) : null,
         type: typeof properties.type === "string" ? properties.type.slice(0, 120) : null,
-        sourceUrl: safeReferenceUrl(properties),
+        sourceUrl: safeReferenceUrl(properties) ?? (osmReference ? `https://www.openstreetmap.org/${osmReference.type}/${osmReference.id}` : null),
         sourceName: file.file,
         matchedNames: names,
         referenceFile: file.file,

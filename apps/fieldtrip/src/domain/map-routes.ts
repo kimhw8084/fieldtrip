@@ -45,6 +45,11 @@ export interface MapTransitStopProperties {
   scenarioRole: "active" | "baseline"
 }
 
+export function transitStopDisplayName(stop: TransitStop, locale: Locale): string {
+  if (locale === "ko") return stop.koreanName || stop.localName || stop.englishName || stop.name
+  return stop.englishName || stop.name
+}
+
 /** Returns the transit stops this journey segment actually uses, when the endpoints are sourced. */
 export function journeyTransitStopsForSegment(segment: Segment): TransitStop[] {
   if (segment.transitStops?.length) return [...segment.transitStops].sort((left, right) => left.sequence - right.sequence)
@@ -400,6 +405,7 @@ export function buildMapTransitStopFeatures(
   paletteDays: DayPlan[] = days,
   scenarioRole: "active" | "baseline" = "active",
   colorBy: "day" | "mode" = "day",
+  locale: Locale = "en",
 ): FeatureCollection<GeoJSONPoint, MapTransitStopProperties> {
   const features: Feature<GeoJSONPoint, MapTransitStopProperties>[] = []
   for (const day of days) {
@@ -426,7 +432,7 @@ export function buildMapTransitStopFeatures(
             mode: segment.mode,
             sequence: stop.sequence,
             endpointRole,
-            name: stop.localName || stop.name,
+            name: transitStopDisplayName(stop, locale),
             scope,
             coordinateQuality: stop.coordinateQuality,
             sourceName: stop.sourceName,
