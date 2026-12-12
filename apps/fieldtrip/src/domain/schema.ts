@@ -112,6 +112,19 @@ const segment = z.object({
     .strict()
     .nullable()
     .optional(),
+  transitStops: z.array(z.object({
+    id: z.string().min(1).max(160),
+    sequence: z.number().int().min(1).max(200),
+    name: z.string().min(1).max(500),
+    localName: z.string().max(500).nullable().optional(),
+    coordinate: coordinate.nullable(),
+    coordinateQuality: z.enum(["verified", "reference", "unknown"]),
+    sourceUrl: z.string().url().max(2048).nullable(),
+    sourceName: z.string().max(240).nullable(),
+    sourceRevision: z.string().max(512).nullable(),
+    attribution: z.string().max(1000).nullable(),
+    license: z.string().max(240).nullable(),
+  }).strict()).max(200).optional(),
   routeWay: z
     .object({
       id: z.string().max(160),

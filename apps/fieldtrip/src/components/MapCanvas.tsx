@@ -6,7 +6,7 @@ import { PMTiles, Protocol } from "pmtiles"
 import type { Feature, FeatureCollection, Point as GeoJSONPoint } from "geojson"
 import type { DayPlan, Place } from "@/domain/model"
 import { selectedRouteCoordinates, type MapCoordinate } from "@/domain/map-camera"
-import { buildMapRouteFeatures, mapModeColor, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, mapModeColor, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeGeometryCoverage, routeSegmentGeometryLabel, routeSegmentSummary } from "@/domain/map-routes"
 import { connectionTiming } from "@/domain/schedule"
 import type { OfflineMapPack } from "@/lib/database"
 import { IndexedDbPackSource } from "@/lib/offline-pmtiles"
@@ -96,13 +96,27 @@ function routeLayers(dark: boolean, visibleModes: string[] | null = null): NonNu
   ]
 }
 
-function addOnlineRouteOverlay(map: MapLibreMap, data: FeatureCollection, dark: boolean) {
+function transitStopLayers(dark: boolean, visibleModes: string[] | null = null): NonNullable<StyleSpecification["layers"]> {
+  const active = ["==", ["get", "scenarioRole"], "active"] as FilterSpecification
+  const baseline = ["==", ["get", "scenarioRole"], "baseline"] as FilterSpecification
+  const selected = ["==", ["get", "selected"], true] as FilterSpecification
+  return [
+    { id: "transit-stop-baseline", type: "circle", source: "transit-stops", filter: routeFilter(baseline, visibleModes), paint: { "circle-color": dark ? "#aeb0b1" : "#717679", "circle-radius": 4, "circle-stroke-color": dark ? "#202326" : "#ffffff", "circle-stroke-width": 1.5, "circle-opacity": 0.64 } },
+    { id: "transit-stop-points", type: "circle", source: "transit-stops", filter: routeFilter(active, visibleModes), paint: { "circle-color": ["get", "color"], "circle-radius": ["case", ["get", "selected"], 8, 6.5], "circle-stroke-color": dark ? "#17191b" : "#ffffff", "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1.8], "circle-opacity": ["case", ["==", ["get", "coordinateQuality"], "verified"], 0.96, 0.3] } },
+    { id: "transit-stop-sequence", type: "symbol", source: "transit-stops", filter: routeFilter(active, visibleModes), layout: { "text-field": ["to-string", ["get", "sequence"]], "text-font": ["Noto Sans Regular"], "text-size": 9, "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 2 }, paint: { "text-color": dark ? "#ffffff" : "#ffffff", "text-halo-color": ["get", "color"], "text-halo-width": 1.1 } },
+    { id: "transit-stop-selected-label", type: "symbol", source: "transit-stops", minzoom: 13, filter: routeFilter(["all", active, selected] as unknown as FilterSpecification, visibleModes), layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-variable-anchor": ["top", "bottom", "left", "right"], "text-offset": [0, 0.8], "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 4, "text-optional": true }, paint: { "text-color": dark ? "#f6f6f2" : "#202326", "text-halo-color": dark ? "#17191b" : "#ffffff", "text-halo-width": 1.6 } },
+  ] as NonNullable<StyleSpecification["layers"]>
+}
+
+function addOnlineRouteOverlay(map: MapLibreMap, data: FeatureCollection, stopData: FeatureCollection, dark: boolean) {
   if (!map.getSource("routes")) map.addSource("routes", { type: "geojson", data })
+  if (!map.getSource("transit-stops")) map.addSource("transit-stops", { type: "geojson", data: stopData })
   if (!map.hasImage("fieldtrip-arrow")) map.addImage("fieldtrip-arrow", makeArrowImage(), { pixelRatio: 2 })
   const firstSymbolLayer = map.getStyle().layers?.find((layer) => layer.type === "symbol")?.id
   for (const layer of routeLayers(dark)) {
     if (!map.getLayer(layer.id)) map.addLayer(layer, firstSymbolLayer)
   }
+  for (const layer of transitStopLayers(dark)) if (!map.getLayer(layer.id)) map.addLayer(layer)
 }
 
 function installProtocol(pack: OfflineMapPack, onCorruption: (message: string) => void) {
@@ -599,7 +613,13 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     const active = buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays, "active", routeColorBy)
     return baselineGeojson ? { ...active, features: [...baselineGeojson.features, ...active.features] } : active
   }, [shownDays, selectedLegId, selectedActivityId, sourceDays, baselineGeojson, routeColorBy])
+  const transitStopGeojson = useMemo(() => {
+    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays, "active", routeColorBy)
+    const baseline = comparisonVisibleDays.length ? buildMapTransitStopFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline", routeColorBy) : null
+    return baseline ? { ...active, features: [...baseline.features, ...active.features] } : active
+  }, [shownDays, selectedLegId, selectedActivityId, sourceDays, comparisonVisibleDays, comparisonDays, routeColorBy])
   const geojsonRef = useRef(geojson)
+  const transitStopGeojsonRef = useRef(transitStopGeojson)
   const routeEntries = useMemo(() => shownDays.flatMap((shownDay) => {
     const visibleSegments = (segments: DayPlan["legs"][number]["segments"]) => visibleModes === null ? segments : segments.filter((segment) => visibleModes.includes(segment.mode))
     const legs = shownDay.legs.flatMap((leg) => {
@@ -629,7 +649,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     ? `${routeCoverage.mapped}/${routeCoverage.total} 표시`
     : `${routeCoverage.mapped}/${routeCoverage.total} mapped`
   const hasPlanEntries = shownDays.some((shownDay) => shownDay.activities.length > 0 || shownDay.legs.length > 0)
-  const hasSourcedMapFeatures = activePlaces.length > 0 || geojson.features.length > 0
+  const hasSourcedMapFeatures = activePlaces.length > 0 || geojson.features.length > 0 || transitStopGeojson.features.length > 0
   const missingBasemap = !offlineMapPack && !onlineBasemap
   const showOfflineMapAction = missingBasemap && status !== "loading"
   const showMapRetryAction = onlineBasemap && (status === "offline" || status === "error")
@@ -656,6 +676,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   useEffect(() => { routeColorByRef.current = routeColorBy }, [routeColorBy])
   useEffect(() => { activePlacesRef.current = activePlaces }, [activePlaces])
   useEffect(() => { geojsonRef.current = geojson }, [geojson])
+  useEffect(() => { transitStopGeojsonRef.current = transitStopGeojson }, [transitStopGeojson])
 
   useEffect(() => {
     const frame = container.current?.closest<HTMLElement>(".map-frame")
@@ -720,15 +741,17 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       sources: {
         ...(baseSource ? { base: baseSource } : {}),
         routes: { type: "geojson", data: geojson },
+        "transit-stops": { type: "geojson", data: transitStopGeojson },
       },
       layers: [
         { id: "background", type: "background", paint: { "background-color": dark ? "#17191b" : "#e9e8e3" } },
         ...baseLayers,
         ...routeLayers(dark),
+        ...transitStopLayers(dark),
       ],
     }
     const lastView = lastViewRef.current
-    const hasTripMapContext = places.some((place) => place.coordinate) || (contextDays ?? [day]).some((contextDay) => [
+    const hasTripMapContext = places.some((place) => place.coordinate) || transitStopGeojson.features.length > 0 || (contextDays ?? [day]).some((contextDay) => [
       ...contextDay.legs.flatMap((leg) => leg.segments),
       ...contextDay.activities.flatMap((activity) => activity.segments ?? []),
     ].some((segment) => Boolean(mapSegmentCoordinates(segment)?.length)))
@@ -776,10 +799,12 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     }
     map.on("load", () => {
       mapLoadReadyRef.current = true
-      if (usesOnlineBasemap) addOnlineRouteOverlay(map, geojsonRef.current, dark)
+      if (usesOnlineBasemap) addOnlineRouteOverlay(map, geojsonRef.current, transitStopGeojsonRef.current, dark)
       else if (!map.hasImage("fieldtrip-arrow")) map.addImage("fieldtrip-arrow", makeArrowImage(), { pixelRatio: 2 })
       const routes = map.getSource("routes") as GeoJSONSource | undefined
       routes?.setData(geojsonRef.current)
+      const transitStops = map.getSource("transit-stops") as GeoJSONSource | undefined
+      transitStops?.setData(transitStopGeojsonRef.current)
       setStatus("ready")
       updateRouteLabel()
       updateViewport()
@@ -792,6 +817,10 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       map.on("click", "route-lines-verified", handleRouteClick)
       map.on("click", "route-lines-reference", handleRouteClick)
       map.on("click", "route-lines-schematic", handleRouteClick)
+      map.on("click", "transit-stop-points", handleRouteClick)
+      map.on("click", "transit-stop-sequence", handleRouteClick)
+      map.on("mouseenter", "transit-stop-points", () => { map.getCanvas().style.cursor = "pointer" })
+      map.on("mouseleave", "transit-stop-points", () => { map.getCanvas().style.cursor = "" })
     })
     map.on("movestart", () => setMapIdle(false))
     map.on("idle", () => {
@@ -881,6 +910,13 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
+    const source = map.getSource("transit-stops") as GeoJSONSource | undefined
+    source?.setData(transitStopGeojson)
+  }, [transitStopGeojson])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
     const verified = ["==", ["get", "geometryQuality"], "verified"] as FilterSpecification
     const reference = ["==", ["get", "geometryQuality"], "reference"] as FilterSpecification
     const schematic = ["==", ["get", "geometryQuality"], "schematic"] as FilterSpecification
@@ -892,6 +928,10 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       ["route-lines-reference", routeFilter(reference, visibleModes)],
       ["route-lines-schematic", routeFilter(schematic, visibleModes)],
       ["route-arrows", routeFilter(directional, visibleModes)],
+      ["transit-stop-baseline", routeFilter(["==", ["get", "scenarioRole"], "baseline"] as FilterSpecification, visibleModes)],
+      ["transit-stop-points", routeFilter(["==", ["get", "scenarioRole"], "active"] as FilterSpecification, visibleModes)],
+      ["transit-stop-sequence", routeFilter(["==", ["get", "scenarioRole"], "active"] as FilterSpecification, visibleModes)],
+      ["transit-stop-selected-label", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "selected"], true]] as unknown as FilterSpecification, visibleModes)],
     ]
     for (const [id, filter] of filters) if (map.getLayer(id)) map.setFilter(id, filter)
   }, [visibleModes, status])
@@ -952,7 +992,10 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       ...shownDay.legs.flatMap((leg) => leg.segments),
       ...shownDay.activities.filter((activity) => activity.status !== "skipped").flatMap((activity) => activity.segments ?? []),
     ]).filter((segment) => visibleModes === null || visibleModes.includes(segment.mode)).flatMap((segment) => mapSegmentCoordinates(segment) ?? [])
-    const points = [...activePlaces.flatMap((place) => place.coordinate ? [place.coordinate] : []), ...routePoints]
+    const transitStopPoints = transitStopGeojson.features
+      .filter((feature) => visibleModes === null || visibleModes.includes(feature.properties.mode))
+      .map((feature) => feature.geometry.coordinates as MapCoordinate)
+    const points = [...activePlaces.flatMap((place) => place.coordinate ? [place.coordinate] : []), ...routePoints, ...transitStopPoints]
     const layoutChanged = layoutKeyRef.current !== layoutKey
     layoutKeyRef.current = layoutKey
     if (!map || selectedRoute || points.length === 0) return
@@ -1004,7 +1047,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       cancelled = true
       map.off("load", fitWhenReady)
     }
-  }, [activePlaces, comparisonVisibleDays, day.id, layoutKey, offlineMapPack?.maxZoom, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute, shownDays, visibleModes])
+  }, [activePlaces, comparisonVisibleDays, day.id, layoutKey, offlineMapPack?.maxZoom, selectedPlace?.coordinate, selectedPlaceZoom, selectedRoute, shownDays, visibleModes, transitStopGeojson])
 
   useEffect(() => {
     if (mapContextKeyRef.current !== contextKey) {
@@ -1018,7 +1061,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       ...contextDay.activities.flatMap((activity) => activity.segments ?? []),
     ])
     const routePoint = contextSegments.map(mapSegmentCoordinates).find((coordinates) => coordinates?.length)?.[0]
-    const contextPoint = places.find((place) => place.coordinate)?.coordinate ?? routePoint
+    const contextPoint = places.find((place) => place.coordinate)?.coordinate ?? routePoint ?? (transitStopGeojson.features[0]?.geometry.coordinates as MapCoordinate | undefined)
     if (!contextPoint) return
     const centerFromContext = () => {
       if (mapContextCenteredRef.current) return
@@ -1028,7 +1071,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     if (mapLoadReadyRef.current || map.isStyleLoaded()) centerFromContext()
     else map.once("load", centerFromContext)
     return () => { map.off("load", centerFromContext) }
-  }, [activePlaces.length, contextDays, contextKey, day, places, selectedRoute])
+  }, [activePlaces.length, contextDays, contextKey, day, places, selectedRoute, transitStopGeojson])
 
   useEffect(() => {
     const map = mapRef.current
@@ -1168,7 +1211,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   }, [dark])
 
   return (
-    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-route-color-by={routeColorBy} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
+    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-transit-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active").length} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-route-color-by={routeColorBy} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
       <div ref={container} className="map-canvas" />
       {selectedPlace?.coordinate && selectedPlaceZoom !== null && <button
         type="button"
@@ -1278,11 +1321,15 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
                 : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`
               const boarding = segment.boardAt ? `${locale === "ko" ? "탑승" : "Board"} ${segment.boardAt}` : ""
               const exit = segment.exitAt ? `${locale === "ko" ? "하차" : "Exit"} ${segment.exitAt}` : ""
-              return <span className="route-tray-step" key={segment.id} aria-label={`${modeLabel(segment.mode, locale)} · ${segmentKindLabel(segment.kind, locale)} · ${endpointLabel} · ${timing} · ${duration} · ${routeSegmentGeometryLabel(segment, locale)}${boarding ? ` · ${boarding}` : ""}${exit ? ` · ${exit}` : ""}`}>
+              const stopSequence = (segment.transitStops ?? []).slice().sort((left, right) => left.sequence - right.sequence)
+              const stopSummary = stopSequence.length
+                ? `${locale === "ko" ? "정류장" : "Stops"} ${stopSequence.slice(0, 2).map((stop) => stop.localName || stop.name).join(" → ")}${stopSequence.length > 2 ? ` · +${stopSequence.length - 2}` : ""}`
+                : ""
+              return <span className="route-tray-step" key={segment.id} aria-label={`${modeLabel(segment.mode, locale)} · ${segmentKindLabel(segment.kind, locale)} · ${endpointLabel} · ${timing} · ${duration} · ${routeSegmentGeometryLabel(segment, locale)}${boarding ? ` · ${boarding}` : ""}${exit ? ` · ${exit}` : ""}${stopSummary ? ` · ${stopSummary}` : ""}`}>
                 <span className="route-tray-step-heading"><i style={{ backgroundColor: routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, sourceDays.findIndex((sourceDay) => sourceDay.id === entry.day.id)) % routePalette.length] }} aria-hidden="true" /><b>{String(segmentIndex + 1).padStart(2, "0")} {modeLabel(segment.mode, locale)} · {segmentKindLabel(segment.kind, locale)}</b><small>{routeSegmentGeometryLabel(segment, locale)}</small></span>
                 <span className="route-tray-step-endpoints">{endpointLabel}</span>
                 <span className="route-tray-step-timing">{timing} · {duration}</span>
-                {(boarding || exit) && <span className="route-tray-step-stops">{[boarding, exit].filter(Boolean).join(" · ")}</span>}
+                {(boarding || exit || stopSummary) && <span className="route-tray-step-stops">{[boarding, exit, stopSummary].filter(Boolean).join(" · ")}</span>}
               </span>
             })
             const common = <><span className="route-tray-mark" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><span className="route-tray-copy"><small className="route-tray-day">{allDays?.length ? `${shortDate} · ` : ""}{entry.time ?? "—"}</small><strong>{entry.title}</strong>{segmentRows.length ? <span className="route-tray-steps">{segmentRows}</span> : <small>{entry.summary}</small>}</span></>

@@ -1545,6 +1545,11 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
         geometry: [[-122.678, 45.527], [-122.674, 45.525], [-122.667, 45.515]], geometryQuality: "reference", geometryDirection: "forward",
         boardAt: "Example Bus Stop · Bay A", exitAt: "Example Children's Museum stop", operatorPolicy: null,
         sourceUrl: null, sourceName: "Synthetic browser fixture", geometrySourceName: "Synthetic browser fixture", geometrySourceRevision: "test-only",
+        transitStops: [
+          { id: "fixture-stop-a", sequence: 1, name: "Example Bus Stop", localName: null, coordinate: [-122.678, 45.527], coordinateQuality: "verified", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: null, license: null },
+          { id: "fixture-stop-b", sequence: 2, name: "Example Park Stop", localName: null, coordinate: [-122.674, 45.525], coordinateQuality: "reference", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: "Synthetic browser fixture only", license: "test-only" },
+          { id: "fixture-stop-c", sequence: 3, name: "Example Children's Museum stop", localName: null, coordinate: [-122.667, 45.515], coordinateQuality: "verified", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: null, license: null },
+        ],
         note: "Synthetic bus route used only to verify segment labels and mode-filtered playback.",
       },
     ]
@@ -1568,6 +1573,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await activate(page, page.getByRole("button", { name: "Trip map" }))
   const mapFrame = page.locator(".map-frame")
   await expect(mapFrame).toHaveAttribute("data-visible-days", "5")
+  await expect(mapFrame).toHaveAttribute("data-transit-stop-count", "3")
   const firstPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-a"]')
   const secondPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-b"]')
   const thirdPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-c"]')
@@ -1686,6 +1692,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect(firstRoute.locator(".route-tray-step").nth(0)).toContainText("09:00 → 09:10")
   await expect(firstRoute.locator(".route-tray-step").nth(1)).toContainText("Time unknown")
   await expect(firstRoute.locator(".route-tray-step").nth(2)).toContainText("Board Example Bus Stop · Bay A")
+  await expect(firstRoute.locator(".route-tray-step").nth(2)).toContainText("Stops Example Bus Stop → Example Park Stop · +1")
   const routeId = await firstRoute.getAttribute("data-leg-id")
   await activate(page, firstRoute)
   await expect(mapFrame).toHaveAttribute("data-selected-leg-id", routeId ?? "")
@@ -1698,6 +1705,13 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect(routeSegments.nth(2).locator(".inspector-facts")).toContainText("Example Bus Stop · Bay A")
   await expect(routeSegments.nth(2).locator(".inspector-facts")).toContainText("Example Children's Museum stop")
   await expect(routeSegments.nth(2).locator(".segment-endpoint-evidence")).toContainText("entrance unconfirmed")
+  await expect(routeSegments.nth(2).locator(".segment-transit-stops li")).toHaveCount(3)
+  await expect(routeSegments.nth(2).locator(".segment-transit-stops li").nth(1)).toContainText("Example Park Stop")
+  await expect(routeSegments.nth(2).locator(".segment-transit-stops li").nth(1)).toContainText("reference point")
+  await expect(routeSegments.nth(2).locator(".transit-stop-source")).toHaveText("Synthetic browser fixture only · test-only")
+  await routeSegments.nth(2).scrollIntoViewIfNeeded()
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/transit-stops-segment-desktop.png", fullPage: false })
+  if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/transit-stops-segment-mobile.png", fullPage: false })
   if ((page.viewportSize()?.width ?? 1440) < 600) {
     await expect(mapFrame).toHaveAttribute("data-selected-route-geometry", "true")
     await expect(page.locator(".inspector")).toBeVisible()

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { attachMlitRailCorridorReference, findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
+import { attachMlitRailCorridorReference, findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitStationPlaceId, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
 import type { Activity, Place, RouteLeg, Segment } from "../src/domain/model"
 
 const fixture: MlitRailNetwork = {
@@ -26,6 +26,14 @@ describe("official MLIT rail corridor matching", () => {
     expect(normalizeMlitStationName(" 北　駅 ")).toBe("北")
     expect(normalizeMlitStationName("北駅前")).toBe("北駅前")
     expect(findMlitRailRouteCandidates(fixture, "北駅前", "南駅", "rail")).toMatchObject({ status: "none", reason: "station-name-unknown" })
+  })
+
+  it("does not attach a station corridor to a different surrounding activity place", () => {
+    const station = { id: "station", name: "北駅", localName: "北駅" } as Place
+    const venue = { id: "venue", name: "Museum", localName: "Museum" } as Place
+    expect(mlitStationPlaceId("station", "北駅 · platform 1", [station, venue])).toBe("station")
+    expect(mlitStationPlaceId("venue", "北駅", [station, venue])).toBeNull()
+    expect(mlitStationPlaceId("venue", null, [station, venue])).toBe("venue")
   })
 
   it("requires a shared exact line and presents multiple valid corridors as choices", () => {
@@ -102,6 +110,38 @@ describe("official MLIT rail corridor matching", () => {
     const matches = findMlitRailDayRouteCandidates(fixture, day, places)
     expect(matches.map((match) => match.candidate.routeName).sort()).toEqual(["North Line", "South Line"])
     expect(findMlitRailDayRouteCandidates(fixture, { ...day, activities: [activity("from", "north", "skipped"), activity("to", "south")] }, places)).toEqual([])
+  })
+
+  it("matches explicit segment station endpoints inside multimodal legs", () => {
+    const place = (id: string, localName: string): Place => ({
+      id, name: localName, localName, coordinate: null, address: null, sourceUrl: null, evidence: [],
+      familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [],
+    })
+    const activity = (id: string, placeId: string): Activity => ({
+      id, placeId, title: id, localTitle: null, kind: "place", priority: "core", status: "planned",
+      targetStart: null, targetEnd: null, targetTimeText: null, timeStatus: "unknown", durationMinutes: null, delayMinutes: 0,
+      fixed: false, fixedReason: null, openingWindow: null, dependencies: [], branchKind: "main", reason: "fixture", notes: "",
+    })
+    const places = [place("museum", "Museum"), place("hotel", "Hotel"), place("north", "北駅"), place("south", "南駅")]
+    const railSegment: Segment = {
+      id: "leg-rail-segment", kind: "ride", mode: "metro", fromPlaceId: "north", toPlaceId: "south",
+      departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry: null,
+      geometryQuality: "unknown", boardAt: "北駅 · platform 2", exitAt: "南駅 · exit 4", operatorPolicy: null, sourceUrl: null, sourceName: null, note: "",
+    }
+    const leg: RouteLeg = {
+      id: "mixed-leg", fromActivityId: "from", toActivityId: "to", mode: "metro", label: "Walk, subway and walk",
+      segments: [
+        { ...railSegment, id: "walk-segment", mode: "walk", kind: "walk", boardAt: null, exitAt: null },
+        railSegment,
+        { ...railSegment, id: "exit-walk-segment", mode: "walk", kind: "walk", boardAt: null, exitAt: null },
+      ],
+      geometryQuality: "unknown", branchKind: "main", continuityGroup: null, reconnectRequired: false,
+    }
+    const day = { activities: [activity("from", "museum"), activity("to", "hotel")], legs: [leg] }
+    const matches = findMlitRailDayRouteCandidates(fixture, day, places)
+    expect(matches).toHaveLength(1)
+    expect(matches.every((match) => match.target.kind === "leg-segment" && match.target.segmentId === "leg-rail-segment")).toBe(true)
+    expect(matches.every((match) => match.originName === "北駅" && match.destinationName === "南駅")).toBe(true)
   })
 
   it("finds official corridors for imported activity-level rail segments", () => {

@@ -14,9 +14,12 @@ type Props = {
   onApplyBatch: (references: { dayId: string; legId: string; target: MlitRailDayRouteCandidate["target"]; candidate: MlitRailRouteCandidate }[]) => { appliedKeys: string[]; failed: number }
 }
 
-const matchKey = (match: Pick<TripMatch, "dayId" | "legId">) => `${match.dayId}:${match.legId}`
+const matchKey = (match: Pick<TripMatch, "dayId" | "target">) => `${match.dayId}:${match.target.kind}:${match.target.kind === "leg" ? match.target.legId : match.target.kind === "leg-segment" ? `${match.target.legId}:${match.target.segmentId}` : `${match.target.activityId}:${match.target.segmentId}`}`
 const eligibleRailCount = (days: DayPlan[]) => days.reduce((count, day) => count
-  + day.legs.filter((leg) => (leg.mode === "rail" || leg.mode === "metro") && leg.segments.length === 1).length
+  + day.legs.reduce((total, leg) => total + leg.segments.filter((segment) => {
+    const mode = segment.mode === "unknown" ? leg.mode : segment.mode
+    return mode === "rail" || mode === "metro"
+  }).length, 0)
   + day.activities.filter((activity) => activity.status !== "skipped").reduce((total, activity) => total + (activity.segments ?? []).filter((segment) => segment.mode === "rail" || segment.mode === "metro").length, 0), 0)
 const candidateCache = new WeakMap<MlitRailNetwork, Map<string, TripMatch[]>>()
 
@@ -28,9 +31,9 @@ function tripMatchInputKey(days: DayPlan[], places: Place[]) {
       day.date,
       day.legs.map((leg) => {
         const endpoints = resolveMlitRailRouteEndpointPlaces(day, leg, places)
-        return [leg.id, leg.mode, leg.fromActivityId, leg.toActivityId, leg.segments.map((segment) => [segment.mode === "unknown" ? leg.mode : segment.mode, endpoints?.origin.id ?? null, endpoints?.destination.id ?? null])]
+        return [leg.id, leg.mode, leg.fromActivityId, leg.toActivityId, leg.segments.map((segment) => [segment.id, segment.mode === "unknown" ? leg.mode : segment.mode, segment.fromPlaceId, segment.toPlaceId, segment.boardAt, segment.exitAt, endpoints?.origin.id ?? null, endpoints?.destination.id ?? null])]
       }),
-      day.activities.map((activity) => [activity.id, activity.status, activity.kind, activity.placeId ?? null, activity.transport?.mode ?? null, activity.transport?.fromPlaceId ?? null, activity.transport?.toPlaceId ?? null, (activity.segments ?? []).map((segment) => [segment.id, segment.mode, segment.fromPlaceId ?? null, segment.toPlaceId ?? null, Boolean(segment.geometry?.length)])]),
+      day.activities.map((activity) => [activity.id, activity.status, activity.kind, activity.placeId ?? null, activity.transport?.mode ?? null, activity.transport?.fromPlaceId ?? null, activity.transport?.toPlaceId ?? null, (activity.segments ?? []).map((segment) => [segment.id, segment.mode, segment.fromPlaceId ?? null, segment.toPlaceId ?? null, segment.boardAt, segment.exitAt, Boolean(segment.geometry?.length)])]),
     ]),
   })
 }
@@ -92,6 +95,7 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
     const day = days.find((item) => item.id === match.dayId)
     const target = match.target
     if (target.kind === "leg") return day?.legs.find((leg) => leg.id === target.legId)?.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1)) ?? false
+    if (target.kind === "leg-segment") return Boolean(day?.legs.find((leg) => leg.id === target.legId)?.segments.find((segment) => segment.id === target.segmentId)?.geometry?.length)
     return Boolean(day?.activities.find((activity) => activity.id === target.activityId)?.segments?.find((segment) => segment.id === target.segmentId)?.geometry?.length)
   }
   const unappliedUniqueMatches = (matches ?? []).filter((match) => candidateCounts.get(matchKey(match)) === 1 && !hasReference(match) && !applied.includes(matchKey(match)))

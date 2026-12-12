@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -139,6 +139,25 @@ describe("segment-level map geometry", () => {
     expect(modeColor.filter((feature) => feature.properties?.mode === "rail").map((feature) => feature.properties?.color).every((color) => color === modeColor[0].properties?.color)).toBe(true)
     expect(modeColor.find((feature) => feature.properties?.mode === "rail")?.properties?.color)
       .not.toBe(modeColor.find((feature) => feature.properties?.mode === "walk")?.properties?.color)
+  })
+
+  it("maps ordered sourced transit stop points and omits unknown or invalid coordinates", () => {
+    const busSegment: Segment = {
+      ...first,
+      id: "bus-with-stops",
+      mode: "bus",
+      transitStops: [
+        { id: "stop-3", sequence: 3, name: "Reference stop", coordinate: [141.03, 43.03], coordinateQuality: "reference", sourceName: "Synthetic source", sourceUrl: null, sourceRevision: "test-only", attribution: "Synthetic attribution", license: null },
+        { id: "stop-1", sequence: 1, name: "Verified stop", coordinate: [141.01, 43.01], coordinateQuality: "verified", sourceName: "Synthetic source", sourceUrl: null, sourceRevision: "test-only", attribution: "Synthetic attribution", license: null },
+        { id: "stop-2", sequence: 2, name: "Unknown stop", coordinate: [141.02, 43.02], coordinateQuality: "unknown", sourceName: null, sourceUrl: null, sourceRevision: null, attribution: null, license: null },
+        { id: "stop-invalid", sequence: 4, name: "Invalid stop", coordinate: [999, 43], coordinateQuality: "verified", sourceName: null, sourceUrl: null, sourceRevision: null, attribution: null, license: null },
+      ],
+    }
+    const busDay = { ...day, legs: [{ ...leg, segments: [busSegment] }] }
+    const features = buildMapTransitStopFeatures([busDay], "leg-a", null, [busDay], "active", "mode").features
+    expect(features.map((feature) => feature.properties.sequence)).toEqual([1, 3])
+    expect(features[0].properties).toMatchObject({ coordinateQuality: "verified", selected: true, mode: "bus", sourceName: "Synthetic source", sourceRevision: "test-only" })
+    expect(features[1].properties).toMatchObject({ coordinateQuality: "reference", selected: true, attribution: "Synthetic attribution" })
   })
 
   it("measures adjacent segment join evidence without claiming route continuity", () => {

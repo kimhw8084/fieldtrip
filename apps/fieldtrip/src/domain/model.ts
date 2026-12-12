@@ -158,6 +158,20 @@ export interface OperatorSchedule {
   operatorPolicy: string | null
 }
 
+export interface TransitStop {
+  id: string
+  sequence: number
+  name: string
+  localName?: string | null
+  coordinate: [number, number] | null
+  coordinateQuality: "verified" | "reference" | "unknown"
+  sourceUrl: string | null
+  sourceName: string | null
+  sourceRevision: string | null
+  attribution: string | null
+  license: string | null
+}
+
 export interface Segment {
   id: string
   kind: SegmentKind
@@ -183,6 +197,7 @@ export interface Segment {
   routeGuidanceSourceName?: string | null
   routeGuidanceObservedAt?: string | null
   routeGuidanceSourceRevision?: string | null
+  transitStops?: TransitStop[]
   geometryDistanceKm?: number | null
   geometryDurationMinutes?: number | null
   geometryEndpointSnapMeters?: { from: number; to: number } | null

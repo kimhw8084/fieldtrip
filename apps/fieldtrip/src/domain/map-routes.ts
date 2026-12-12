@@ -1,5 +1,5 @@
-import type { Feature, FeatureCollection, LineString } from "geojson"
-import type { DayPlan, Segment } from "./model"
+import type { Feature, FeatureCollection, LineString, Point as GeoJSONPoint } from "geojson"
+import type { DayPlan, Segment, TransitStop } from "./model"
 import type { Locale } from "./labels"
 
 export type MapCoordinate = [longitude: number, latitude: number]
@@ -20,6 +20,27 @@ export interface MapRouteProperties {
   color: string
   weight: number
   offset: number
+}
+
+export interface MapTransitStopProperties {
+  stopId: string
+  routeId: string
+  legId?: string
+  activityId?: string
+  segmentId: string
+  dayId: string
+  mode: string
+  sequence: number
+  name: string
+  coordinateQuality: TransitStop["coordinateQuality"]
+  sourceName: string | null
+  sourceUrl: string | null
+  sourceRevision: string | null
+  attribution: string | null
+  license: string | null
+  color: string
+  selected: boolean
+  scenarioRole: "active" | "baseline"
 }
 
 const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
@@ -349,6 +370,59 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
           geometry: { type: "LineString", coordinates: segment.geometry! },
         })
       }
+    }
+  }
+  return { type: "FeatureCollection", features }
+}
+
+export function buildMapTransitStopFeatures(
+  days: DayPlan[],
+  selectedLegId: string | null,
+  selectedActivityId: string | null,
+  paletteDays: DayPlan[] = days,
+  scenarioRole: "active" | "baseline" = "active",
+  colorBy: "day" | "mode" = "day",
+): FeatureCollection<GeoJSONPoint, MapTransitStopProperties> {
+  const features: Feature<GeoJSONPoint, MapTransitStopProperties>[] = []
+  for (const day of days) {
+    const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
+    const dayColor = routePalette[paletteIndex % routePalette.length]
+    const add = (segment: Segment, routeId: string, legId?: string, activityId?: string) => {
+      for (const stop of [...(segment.transitStops ?? [])].sort((left, right) => left.sequence - right.sequence)) {
+        const coordinate = stop.coordinate
+        if (stop.coordinateQuality === "unknown" || !coordinate || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1]) || coordinate[0] < -180 || coordinate[0] > 180 || coordinate[1] < -90 || coordinate[1] > 90) continue
+        features.push({
+          type: "Feature",
+          id: `${scenarioRole}:${day.id}:${segment.id}:${stop.id}`,
+          properties: {
+            stopId: stop.id,
+            routeId,
+            ...(scenarioRole === "active" && legId ? { legId } : {}),
+            ...(scenarioRole === "active" && activityId ? { activityId } : {}),
+            segmentId: segment.id,
+            dayId: day.id,
+            mode: segment.mode,
+            sequence: stop.sequence,
+            name: stop.localName || stop.name,
+            coordinateQuality: stop.coordinateQuality,
+            sourceName: stop.sourceName,
+            sourceUrl: stop.sourceUrl,
+            sourceRevision: stop.sourceRevision,
+            attribution: stop.attribution,
+            license: stop.license,
+            color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
+            selected: legId === selectedLegId || activityId === selectedActivityId,
+            scenarioRole,
+          },
+          geometry: { type: "Point", coordinates: coordinate },
+        })
+      }
+    }
+
+    for (const leg of day.legs) for (const segment of leg.segments) add(segment, leg.id, leg.id)
+    for (const activity of day.activities) {
+      if (activity.status === "skipped") continue
+      for (const segment of activity.segments ?? []) add(segment, activity.id, undefined, activity.id)
     }
   }
   return { type: "FeatureCollection", features }

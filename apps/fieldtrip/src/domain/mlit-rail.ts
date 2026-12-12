@@ -67,7 +67,7 @@ export interface MlitRailRouteCandidate {
 
 export function attachMlitRailCorridorReference(
   existing: Segment | undefined,
-  endpoints: { id: string; fromPlaceId: string; toPlaceId: string; mode: TransportMode },
+  endpoints: { id: string; fromPlaceId: string | null; toPlaceId: string | null; mode: TransportMode },
   candidate: MlitRailRouteCandidate,
 ): Segment {
   const sourceName = `${candidate.routeName} · ${candidate.operatorName} · MLIT N02-25`.slice(0, 240)
@@ -108,7 +108,7 @@ export function attachMlitRailCorridorReference(
 export interface MlitRailDayRouteCandidate {
   legId: string
   legLabel: string
-  target: { kind: "leg"; legId: string } | { kind: "activity-segment"; activityId: string; segmentId: string }
+  target: { kind: "leg"; legId: string } | { kind: "leg-segment"; legId: string; segmentId: string } | { kind: "activity-segment"; activityId: string; segmentId: string }
   originName: string
   destinationName: string
   candidate: MlitRailRouteCandidate
@@ -373,6 +373,32 @@ function resolveDayRouteEndpointPlaces(
   return origin && destination ? { origin, destination } : null
 }
 
+export function mlitStationEndpointName(value: string | null | undefined) {
+  return value?.split(/[·•|]/u, 1)[0]?.trim() || null
+}
+
+export function mlitStationPlaceId(placeId: string | null, stationName: string | null | undefined, places: Place[]) {
+  if (!stationName) return placeId
+  if (!placeId) return null
+  const place = places.find((item) => item.id === placeId)
+  const endpointName = mlitStationEndpointName(stationName) ?? stationName
+  return place && normalizeMlitStationName(place.localName ?? place.name) === normalizeMlitStationName(endpointName) ? placeId : null
+}
+
+function segmentEndpointNames(
+  segment: Segment,
+  fallback: { origin?: Place; destination?: Place } | undefined,
+  placesById: Map<string, Place>,
+) {
+  const originPlace = placesById.get(segment.fromPlaceId ?? "")
+  const destinationPlace = placesById.get(segment.toPlaceId ?? "")
+  const name = (stopName: string | null, place: Place | undefined) => stopName ?? (place?.localName ?? place?.name) ?? null
+  return {
+    originName: name(mlitStationEndpointName(segment.boardAt), originPlace ?? fallback?.origin),
+    destinationName: name(mlitStationEndpointName(segment.exitAt), destinationPlace ?? fallback?.destination),
+  }
+}
+
 export function resolveMlitRailRouteEndpointPlaces(day: Pick<DayPlan, "activities">, leg: RouteLeg, places: Place[]) {
   return resolveDayRouteEndpointPlaces(leg, new Map(places.map((place) => [place.id, place])), new Map(day.activities.map((activity) => [activity.id, activity])))
 }
@@ -381,36 +407,30 @@ export function findMlitRailDayRouteCandidates(network: MlitRailNetwork, day: Pi
   const placesById = new Map(places.map((place) => [place.id, place]))
   const activitiesById = new Map(day.activities.map((activity) => [activity.id, activity]))
   const legMatches = day.legs.flatMap((leg) => {
-    if ((leg.mode !== "rail" && leg.mode !== "metro") || leg.segments.length !== 1) return []
-    const segment = leg.segments[0]
-    if (segment.mode !== "unknown" && segment.mode !== leg.mode) return []
-    const endpoints = resolveDayRouteEndpointPlaces(leg, placesById, activitiesById)
-    if (!endpoints) return []
-    const { origin, destination } = endpoints
-    const originName = origin.localName ?? origin.name
-    const destinationName = destination.localName ?? destination.name
-    const match = findMlitRailRouteCandidates(network, originName, destinationName, leg.mode)
-    if (match.status !== "matched") return []
-    return match.candidates.map((candidate) => ({
-      legId: leg.id,
-      legLabel: leg.label,
-      target: { kind: "leg" as const, legId: leg.id },
-      originName,
-      destinationName,
-      candidate,
-    }))
+    const fallbackEndpoints = leg.segments.length === 1 ? resolveDayRouteEndpointPlaces(leg, placesById, activitiesById) ?? undefined : undefined
+    return leg.segments.flatMap((segment) => {
+      const mode = segment.mode === "unknown" ? leg.mode : segment.mode
+      if (mode !== "rail" && mode !== "metro") return []
+      const { originName, destinationName } = segmentEndpointNames(segment, fallbackEndpoints, placesById)
+      if (!originName || !destinationName) return []
+      const match = findMlitRailRouteCandidates(network, originName, destinationName, mode)
+      if (match.status !== "matched") return []
+      const target = leg.segments.length === 1
+        ? { kind: "leg" as const, legId: leg.id }
+        : { kind: "leg-segment" as const, legId: leg.id, segmentId: segment.id }
+      return match.candidates.map((candidate) => ({ legId: leg.id, legLabel: leg.label, target, originName, destinationName, candidate }))
+    })
   })
   const activityMatches = day.activities.flatMap((activity) => {
     if (activity.status === "skipped" || (activity.kind !== "transport" && !activity.transport)) return []
     return (activity.segments ?? []).flatMap((segment) => {
       if (segment.mode !== "rail" && segment.mode !== "metro") return []
-      const originId = segment.fromPlaceId ?? activity.transport?.fromPlaceId
-      const destinationId = segment.toPlaceId ?? activity.transport?.toPlaceId
-      const origin = originId ? placesById.get(originId) : undefined
-      const destination = destinationId ? placesById.get(destinationId) : undefined
-      if (!origin || !destination) return []
-      const originName = origin.localName ?? origin.name
-      const destinationName = destination.localName ?? destination.name
+      const fallbackEndpoints = {
+        origin: placesById.get(activity.transport?.fromPlaceId ?? "") ?? undefined,
+        destination: placesById.get(activity.transport?.toPlaceId ?? "") ?? undefined,
+      }
+      const { originName, destinationName } = segmentEndpointNames(segment, fallbackEndpoints, placesById)
+      if (!originName || !destinationName) return []
       const match = findMlitRailRouteCandidates(network, originName, destinationName, segment.mode)
       if (match.status !== "matched") return []
       const workId = `activity-segment:${activity.id}:${segment.id}`
