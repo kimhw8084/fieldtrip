@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Activity, DayPlan, RouteLeg, Segment } from "../src/domain/model"
-import { buildMapRouteFeatures, buildMapTransitStopFeatures, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
+import { buildMapRouteFeatures, buildMapTransitStopFeatures, journeyTransitStopsForSegment, mapSegmentCoordinates, mapStopOrderByPlaceId, plannedPositionOnRoute, routeContinuityEvidence, routeContinuitySummary, routeGeometryCoverage, routeJourneyLabel, routeSegmentSummary } from "../src/domain/map-routes"
 
 function segment(id: string, kind: Segment["kind"], geometryQuality: Segment["geometryQuality"], geometry: Segment["geometry"]): Segment {
   return {
@@ -188,6 +188,40 @@ describe("segment-level map geometry", () => {
     expect(points.map((feature) => feature.properties.sequence)).toEqual([1, 2, 3])
     expect(points.every((feature) => feature.properties.coordinateQuality === "reference")).toBe(true)
     expect(points.every((feature) => feature.properties.sourceUrl?.startsWith("https://www.openstreetmap.org/node/") === true)).toBe(true)
+  })
+
+  it("maps only the source stops between exact boarding and exit endpoints", () => {
+    const sourcedSegment: Segment = {
+      ...first,
+      id: "rail-with-bounded-journey-stops",
+      mode: "rail",
+      routeRelation: {
+        id: "relation:synthetic-1",
+        name: "Synthetic source route",
+        ref: null,
+        operator: "Synthetic operator",
+        routeType: "train",
+        directionInItinerary: "reverse",
+        orderedStops: ["Start", "Middle", "End"],
+        sourceUrl: "https://www.openstreetmap.org/relation/1",
+        journeyStopRange: { fromStopId: "osm-node:103", toStopId: "osm-node:101" },
+        transitStops: [
+          { id: "osm-node:101", sequence: 1, name: "Start", coordinate: [141, 43], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/101", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v1 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:102", sequence: 2, name: "Middle", coordinate: [141.01, 43.01], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/102", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v2 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:103", sequence: 3, name: "End", coordinate: [141.02, 43.02], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/103", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v3 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:104", sequence: 4, name: "Beyond exit", coordinate: [141.03, 43.03], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/104", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v4 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+        ],
+      },
+    }
+    const boundedDay = { ...day, legs: [{ ...leg, segments: [sourcedSegment] }] }
+    const journeyStops = journeyTransitStopsForSegment(sourcedSegment)
+    expect(journeyStops.map((stop) => stop.name)).toEqual(["End", "Middle", "Start"])
+    expect(journeyStops.map((stop) => stop.sequence)).toEqual([1, 2, 3])
+    const points = buildMapTransitStopFeatures([boundedDay], "leg-a", null).features
+    expect(points.map((feature) => feature.properties.scope)).toEqual(["journey", "journey", "journey"])
+    expect(points.map((feature) => feature.properties.sequence)).toEqual([1, 2, 3])
+    expect(points.map((feature) => feature.properties.endpointRole)).toEqual(["boarding", null, "exit"])
+    expect(points.map((feature) => feature.properties.name)).toEqual(["End", "Middle", "Start"])
   })
 
   it("measures adjacent segment join evidence without claiming route continuity", () => {

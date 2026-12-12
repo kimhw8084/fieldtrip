@@ -345,6 +345,7 @@ describe("local route reference imports", () => {
     expect(result.added).toBe(1)
     expect(result.scenario.days[0].legs[0].segments[0].routeRelation?.transitStops).toEqual(stops)
     expect(result.scenario.days[0].legs[0].segments[0].transitStops).toBeUndefined()
+    expect(result.scenario.days[0].legs[0].segments[0].routeRelation?.journeyStopRange).toEqual({ fromStopId: "osm-node:501", toStopId: "osm-node:502" })
   })
 
   it("applies only to the exact walk segment and preserves all schedule and service facts", () => {

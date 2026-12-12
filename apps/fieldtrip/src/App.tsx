@@ -34,7 +34,7 @@ import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weathe
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
 import { buildOperatorSchedule, operatorScheduleInputFor, type OperatorScheduleInput } from "@/domain/operator-schedule"
 import { buildDirectionsUrl } from "@/domain/directions"
-import { routeContinuitySummary, routeJourneyLabel, routeSegmentGeometryLabel } from "@/domain/map-routes"
+import { journeyTransitStopsForSegment, routeContinuitySummary, routeJourneyLabel, routeSegmentGeometryLabel } from "@/domain/map-routes"
 
 type Section = "map" | "plan" | "today" | "bookings" | "more"
 type Sheet = "compact" | "expanded" | "full"
@@ -3483,8 +3483,16 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
             : locale === "ko" ? "대표 지점 · 입구 미확인" : "Representative point · entrance unconfirmed"
       }
       const segmentLookup = routeLookup?.targetId === segment.id ? routeLookup : null
-      const transitStops = (segment.transitStops ?? []).slice().sort((left, right) => left.sequence - right.sequence)
+      const transitStops = journeyTransitStopsForSegment(segment)
       const sourceRouteStopPoints = (segment.routeRelation?.transitStops ?? []).slice().sort((left, right) => left.sequence - right.sequence)
+      const journeyStopRange = segment.routeRelation?.journeyStopRange
+      const journeyFromStop = journeyStopRange ? sourceRouteStopPoints.find((stop) => stop.id === journeyStopRange.fromStopId) : undefined
+      const journeyToStop = journeyStopRange ? sourceRouteStopPoints.find((stop) => stop.id === journeyStopRange.toStopId) : undefined
+      const journeyStopRangeLabel = journeyFromStop && journeyToStop
+        ? locale === "ko"
+          ? `출처 정류장 승차 ${String(journeyFromStop.sequence).padStart(2, "0")} ${journeyFromStop.localName || journeyFromStop.name} → 하차 ${String(journeyToStop.sequence).padStart(2, "0")} ${journeyToStop.localName || journeyToStop.name} · 출처 지도 점 참고, 승하차 플랫폼/입구 미확인`
+          : `Source stops · board ${String(journeyFromStop.sequence).padStart(2, "0")} ${journeyFromStop.name} → exit ${String(journeyToStop.sequence).padStart(2, "0")} ${journeyToStop.name} · sourced stop points; platform or entrance unverified`
+        : null
       const sourceRouteStops = segment.routeRelation?.orderedStops ?? sourceRouteStopPoints.map((stop) => stop.localName || stop.name)
       const sourceStopsDiffer = sourceRouteStops.length > 0 && (
         sourceRouteStops.length !== transitStops.length
@@ -3498,14 +3506,17 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
           segmentFromPlace ? `${locale === "ko" ? "출발점" : "From"}: ${entrancePointLabel(segmentFromPlace)}` : "",
           segmentToPlace ? `${locale === "ko" ? "도착점" : "To"}: ${entrancePointLabel(segmentToPlace)}` : "",
         ].filter(Boolean).join(" · ")}</small>}
+        {journeyStopRangeLabel && <small className="segment-endpoint-evidence segment-transit-endpoint-summary">{journeyStopRangeLabel}</small>}
         <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>
-        {transitStops.length > 0 && <div className="segment-transit-stops" aria-label={locale === "ko" ? "정류장 순서 및 위치 근거" : "Transit stop order and map evidence"}>
-          <h4>{locale === "ko" ? `정류장 순서 · ${transitStops.length}` : `Stop sequence · ${transitStops.length}`}</h4>
-          <ol>{transitStops.map((stop) => {
+        {transitStops.length > 0 && <div className="segment-transit-stops" aria-label={locale === "ko" ? "여정 정류장 순서 및 위치 근거" : "Journey stop sequence and map evidence"} data-testid="journey-transit-stop-sequence">
+          <h4>{locale === "ko" ? `여정 정류장 · ${transitStops.length}` : `Journey stops · ${transitStops.length}`}</h4>
+          <ol>{transitStops.map((stop, stopIndex) => {
             const hasCoordinate = stop.coordinateQuality !== "unknown" && Boolean(stop.coordinate)
             const quality = !hasCoordinate ? (locale === "ko" ? "지도 위치 미확인" : "map point unknown") : stop.coordinateQuality === "verified" ? (locale === "ko" ? "좌표 확인" : "verified point") : (locale === "ko" ? "위치 참고" : "reference point")
+            const stopRole = transitStops.length > 1 && stopIndex === 0 ? "boarding" : transitStops.length > 1 && stopIndex === transitStops.length - 1 ? "exit" : null
             return <li key={stop.id} data-coordinate-quality={stop.coordinateQuality}>
               <span className="transit-stop-sequence-number">{String(stop.sequence).padStart(2, "0")}</span>
+              {stopRole && <span className={`transit-stop-role ${stopRole}`} aria-label={stopRole === "boarding" ? (locale === "ko" ? "승차" : "Board") : (locale === "ko" ? "하차" : "Exit")}>{stopRole === "boarding" ? (locale === "ko" ? "승차" : "BOARD") : (locale === "ko" ? "하차" : "EXIT")}</span>}
               <span className="transit-stop-name">{locale === "ko" && stop.localName ? stop.localName : stop.name}<small>{quality}{stop.sourceName ? ` · ${stop.sourceName}` : ""}{stop.sourceRevision ? ` · ${stop.sourceRevision}` : ""}</small></span>
             </li>
           })}</ol>
@@ -3514,9 +3525,13 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
         </div>}
         {sourceStopsDiffer && <details className="segment-transit-stops segment-source-route-stops" data-testid="source-route-stop-order">
           <summary>{locale === "ko" ? `출처 경로 정류장 순서 · ${sourceRouteStops.length}` : `Source route stop order · ${sourceRouteStops.length}`}</summary>
-          <p>{sourceRouteHasMappedPoints
-            ? locale === "ko" ? "출처 경로 전체의 정류장 순서입니다. 지도 점은 위치 참고이며, 이 여정 구간에서 실제로 이용하는 정류장은 확인되지 않았습니다." : "Full stop order for the source route. Mapped points are location references; which stops this journey segment uses is unconfirmed."
-            : locale === "ko" ? "출처 경로 전체의 정류장 순서입니다. 정류장 지도 위치와 이 여정 구간에서 실제로 이용하는 정류장은 확인되지 않았습니다." : "Full stop order for the source route. Stop coordinates and which stops this journey segment uses are unconfirmed."}</p>
+          <p>{journeyFromStop && journeyToStop
+            ? journeyStopRangeLabel!
+            : transitStops.length > 0
+              ? locale === "ko" ? "위 정류장 목록은 이 여정 구간의 정류장입니다. 출처 경로의 모든 정류장과의 일치는 확인되지 않아 전체 노드를 해당 구간 정류장으로 표시하지 않습니다." : "The stop list above belongs to this journey segment. Its stops are not matched to every node on this full source route."
+              : sourceRouteHasMappedPoints
+                ? locale === "ko" ? "출처 경로 전체의 정류장 순서입니다. 지도 점은 위치 참고이며, 이 여정 구간에서 실제로 이용하는 정류장은 확인되지 않았습니다." : "Full stop order for the source route. Mapped points are location references; which stops this journey segment uses is unconfirmed."
+                : locale === "ko" ? "출처 경로 전체의 정류장 순서입니다. 정류장 지도 위치와 이 여정 구간에서 실제로 이용하는 정류장은 확인되지 않았습니다." : "Full stop order for the source route. Stop coordinates and which stops this journey segment uses are unconfirmed."}</p>
           <ol>{sourceRouteStops.map((orderedName, index) => {
             const stop = sourceRouteStopPoints.find((candidate) => candidate.sequence === index + 1)
             const name = stop ? locale === "ko" && stop.localName ? stop.localName : stop.name : orderedName

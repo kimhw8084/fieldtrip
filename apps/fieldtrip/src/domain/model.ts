@@ -149,6 +149,8 @@ export interface RouteRelationReference {
   directionInItinerary: string
   orderedStops: string[]
   transitStops?: TransitStop[]
+  /** Exact source-stop IDs bounding the portion of this route relation used by this segment. */
+  journeyStopRange?: { fromStopId: string; toStopId: string }
   sourceUrl: string
 }
 

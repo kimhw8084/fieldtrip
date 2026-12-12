@@ -31,6 +31,7 @@ export interface MapTransitStopProperties {
   dayId: string
   mode: string
   sequence: number
+  endpointRole: "boarding" | "exit" | null
   name: string
   scope: "journey" | "source-route"
   coordinateQuality: TransitStop["coordinateQuality"]
@@ -42,6 +43,22 @@ export interface MapTransitStopProperties {
   color: string
   selected: boolean
   scenarioRole: "active" | "baseline"
+}
+
+/** Returns the transit stops this journey segment actually uses, when the endpoints are sourced. */
+export function journeyTransitStopsForSegment(segment: Segment): TransitStop[] {
+  if (segment.transitStops?.length) return [...segment.transitStops].sort((left, right) => left.sequence - right.sequence)
+  const relation = segment.routeRelation
+  const range = relation?.journeyStopRange
+  if (!relation || !range) return []
+  const stops = [...(relation.transitStops ?? [])].sort((left, right) => left.sequence - right.sequence)
+  const fromIndex = stops.findIndex((stop) => stop.id === range.fromStopId)
+  const toIndex = stops.findIndex((stop) => stop.id === range.toStopId)
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return []
+  const selected = fromIndex < toIndex
+    ? stops.slice(fromIndex, toIndex + 1)
+    : stops.slice(toIndex, fromIndex + 1).reverse()
+  return selected.map((stop, index) => ({ ...stop, sequence: index + 1 }))
 }
 
 const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
@@ -389,9 +406,13 @@ export function buildMapTransitStopFeatures(
     const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
     const dayColor = routePalette[paletteIndex % routePalette.length]
     const add = (segment: Segment, routeId: string, stops: TransitStop[], scope: MapTransitStopProperties["scope"], legId?: string, activityId?: string) => {
-      for (const stop of [...stops].sort((left, right) => left.sequence - right.sequence)) {
+      const orderedStops = [...stops].sort((left, right) => left.sequence - right.sequence)
+      for (const [index, stop] of orderedStops.entries()) {
         const coordinate = stop.coordinate
         if (stop.coordinateQuality === "unknown" || !coordinate || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1]) || coordinate[0] < -180 || coordinate[0] > 180 || coordinate[1] < -90 || coordinate[1] > 90) continue
+        const endpointRole = scope === "journey"
+          ? index === 0 ? "boarding" : index === orderedStops.length - 1 ? "exit" : null
+          : null
         features.push({
           type: "Feature",
           id: `${scenarioRole}:${day.id}:${segment.id}:${scope}:${stop.id}`,
@@ -404,6 +425,7 @@ export function buildMapTransitStopFeatures(
             dayId: day.id,
             mode: segment.mode,
             sequence: stop.sequence,
+            endpointRole,
             name: stop.localName || stop.name,
             scope,
             coordinateQuality: stop.coordinateQuality,
@@ -422,14 +444,16 @@ export function buildMapTransitStopFeatures(
     }
 
     for (const leg of day.legs) for (const segment of leg.segments) {
-      add(segment, leg.id, segment.transitStops ?? [], "journey", leg.id)
-      add(segment, leg.id, segment.routeRelation?.transitStops ?? [], "source-route", leg.id)
+      const journeyStops = journeyTransitStopsForSegment(segment)
+      if (journeyStops?.length) add(segment, leg.id, journeyStops, "journey", leg.id)
+      else add(segment, leg.id, segment.routeRelation?.transitStops ?? [], "source-route", leg.id)
     }
     for (const activity of day.activities) {
       if (activity.status === "skipped") continue
       for (const segment of activity.segments ?? []) {
-        add(segment, activity.id, segment.transitStops ?? [], "journey", undefined, activity.id)
-        add(segment, activity.id, segment.routeRelation?.transitStops ?? [], "source-route", undefined, activity.id)
+        const journeyStops = journeyTransitStopsForSegment(segment)
+        if (journeyStops?.length) add(segment, activity.id, journeyStops, "journey", undefined, activity.id)
+        else add(segment, activity.id, segment.routeRelation?.transitStops ?? [], "source-route", undefined, activity.id)
       }
     }
   }

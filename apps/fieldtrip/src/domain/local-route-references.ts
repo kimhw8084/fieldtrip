@@ -253,6 +253,21 @@ const routeReference = z
     }
   })
 
+function exactTransitJourneyStopRange(reference: z.infer<typeof routeReference>) {
+  const relation = reference.routeRelation
+  const endpoints = reference.endpointSources
+  if (!relation || !endpoints || endpoints.from.kind !== "osm_route_relation_stop" || endpoints.to.kind !== "osm_route_relation_stop") return null
+  const stopForNode = (nodeId: string | number) => {
+    const suffix = `/node/${String(nodeId)}`
+    const matches = relation.transitStops?.filter((stop) => stop.sourceUrl?.split(/[?#]/u)[0]?.endsWith(suffix)) ?? []
+    return matches.length === 1 ? matches[0] : null
+  }
+  const from = stopForNode(endpoints.from.osmNodeId!)
+  const to = stopForNode(endpoints.to.osmNodeId!)
+  if (!from || !to || from.id === to.id || !from.coordinate || !to.coordinate || from.coordinateQuality === "unknown" || to.coordinateQuality === "unknown") return null
+  return { fromStopId: from.id, toStopId: to.id }
+}
+
 export const localRouteReferencePackageSchema = z
   .object({
     schema: z.literal("fieldtrip-local-route-references/v1"),
@@ -472,10 +487,19 @@ export function applyLocalRouteReferencePackage(
       segment.note.includes(guidanceMarker)
     )
     const guidanceChanged = Boolean(guidance && !guidanceAlreadyApplied)
+    const exactJourneyStopRange = exactTransitJourneyStopRange(reference)
+    const sourcedRouteRelation = reference.routeRelation
+      ? {
+          ...reference.routeRelation,
+          ...(exactJourneyStopRange
+            ? { journeyStopRange: exactJourneyStopRange }
+            : {}),
+        }
+      : null
     const relationChanged = Boolean(
-      reference.routeRelation &&
+      sourcedRouteRelation &&
       JSON.stringify(segment.routeRelation ?? null) !==
-        JSON.stringify(reference.routeRelation)
+        JSON.stringify(sourcedRouteRelation)
     )
     if (guidanceAlreadyApplied && !geometryAlreadyApplied)
       result.alreadyApplied++
@@ -537,7 +561,7 @@ export function applyLocalRouteReferencePackage(
           }
         : {}),
       ...(relationChanged && reference.routeRelation
-        ? { routeRelation: reference.routeRelation }
+        ? { routeRelation: sourcedRouteRelation! }
         : {}),
       ...(wayChanged && reference.routeWay
         ? { routeWay: reference.routeWay }

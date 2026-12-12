@@ -167,10 +167,12 @@ a { color: inherit; }
 .map-key-unknown { width: 21px; flex: 0 0 21px; color: var(--soft-text); font-style: normal; text-align: center; opacity: .6; }
 .map-key-direction { width: 21px; flex: 0 0 21px; color: var(--foreground); font-size: 15px; font-style: normal; line-height: 1; text-align: center; }
 .map-key-stop-source { width: 10px; height: 10px; flex: 0 0 10px; border: 1.5px solid var(--soft-text); border-radius: 50%; background: var(--panel); }
+.map-key-stop-endpoint { min-width: 21px; flex: 0 0 21px; color: var(--foreground); font-size: 9px; font-style: normal; font-weight: 700; letter-spacing: -.04em; text-align: center; }
 @media (max-width: 720px) {
   .map-geometry-key-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; padding-bottom: 6px; }
   .map-geometry-key-item { gap: 4px; font-size: 9px; white-space: nowrap; }
   .map-key-line, .map-key-unknown, .map-key-direction { width: 18px; flex-basis: 18px; }
+  .map-key-stop-endpoint { min-width: 18px; flex-basis: 18px; }
   .map-key-stop-source { width: 9px; height: 9px; flex-basis: 9px; }
 }
 .map-filter-strip { display: flex; gap: 3px; overflow-x: auto; padding: 5px 1px 3px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
@@ -236,6 +238,10 @@ a { color: inherit; }
 .map-place-dot.has-stop-order { display: grid; width: 22px; height: 22px; place-items: center; border: 2px solid var(--panel); background: var(--foreground); color: var(--panel); box-shadow: 0 0 0 2px var(--day-accent), 0 1px 5px rgb(0 0 0 / 30%); font-size: 9px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 .map-place-dot.has-stop-order.is-selected { width: 26px; height: 26px; outline: 2px solid var(--foreground); outline-offset: 1px; }
 .map-place-repeat-count { position: absolute; z-index: 4; top: calc(50% - 17px); left: calc(50% + 7px); min-width: 19px; height: 16px; display: grid; place-items: center; padding: 0 3px; border: 1px solid var(--panel); border-radius: 9px; background: var(--panel); color: var(--foreground); box-shadow: 0 1px 4px rgb(0 0 0 / 24%); font-size: 8px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.map-journey-endpoint-marker { position: relative; min-width: 27px; height: 22px; display: grid; place-items: center; padding: 0 4px; border: 1.5px solid var(--route-color, var(--foreground)); border-radius: 6px; background: var(--panel); color: var(--foreground); box-shadow: 0 1px 5px rgb(0 0 0 / 26%); font-size: 9px; font-variant-numeric: tabular-nums; font-weight: 760; letter-spacing: -.02em; line-height: 1; pointer-events: none; white-space: nowrap; }
+.map-journey-endpoint-marker::after { position: absolute; bottom: -4px; left: calc(50% - 3px); width: 6px; height: 6px; border-right: 1.5px solid var(--route-color, var(--foreground)); border-bottom: 1.5px solid var(--route-color, var(--foreground)); background: var(--panel); content: ""; transform: rotate(45deg); }
+.map-journey-endpoint-marker.boarding { border-bottom-width: 3px; }
+.map-journey-endpoint-marker.exit { border-style: double; }
 .time-scrubber { position: absolute; right: 14px; bottom: 14px; z-index: 3; width: min(300px, 38%); padding: 10px 12px 8px; border: 1px solid rgb(0 0 0 / 8%); border-radius: 8px; background: var(--panel); box-shadow: 0 2px 10px rgb(0 0 0 / 9%); }
 .scrubber-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ft-type-control); }
 .scrubber-heading > span { min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--soft-text); }
@@ -495,6 +501,8 @@ a { color: inherit; }
 .segment-transit-stops ol { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .segment-transit-stops li { min-width: 0; display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; }
 .transit-stop-sequence-number { width: 22px; flex: 0 0 22px; color: var(--soft-text); font-size: var(--ft-type-micro); font-variant-numeric: tabular-nums; text-align: right; }
+.transit-stop-role { flex: 0 0 auto; min-width: 42px; padding: 1px 4px; border: 1px solid var(--line-strong, var(--line)); border-radius: 3px; color: var(--foreground); font-size: 9px; font-weight: 680; letter-spacing: .04em; line-height: 1.35; text-align: center; }
+.transit-stop-role.exit { border-style: double; }
 .transit-stop-name { min-width: 0; color: var(--foreground); font-size: var(--ft-type-caption); line-height: 1.35; }
 .transit-stop-name small { display: block; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .transit-stop-source, .transit-stop-source-link { display: block; margin: 4px 0; color: var(--soft-text); font-size: var(--ft-type-micro); line-height: 1.4; }

@@ -121,9 +121,32 @@ const segment = z.object({
       directionInItinerary: z.string().max(120),
       orderedStops: z.array(z.string().max(200)).max(200),
       transitStops: z.array(transitStop).max(200).optional(),
+      journeyStopRange: z.object({
+        fromStopId: z.string().min(1).max(160),
+        toStopId: z.string().min(1).max(160),
+      }).strict().optional(),
       sourceUrl: z.string().url().max(2048),
     })
     .strict()
+    .superRefine((relation, context) => {
+      if (!relation.journeyStopRange || !relation.transitStops) return
+      for (const [side, stopId] of Object.entries(relation.journeyStopRange)) {
+        if (!relation.transitStops.some((stop) => stop.id === stopId)) {
+          context.addIssue({
+            code: "custom",
+            path: ["journeyStopRange", side],
+            message: "Journey stop range must reference stops in the sourced route relation.",
+          })
+        }
+      }
+      if (relation.journeyStopRange.fromStopId === relation.journeyStopRange.toStopId) {
+        context.addIssue({
+          code: "custom",
+          path: ["journeyStopRange"],
+          message: "Journey stop range requires distinct boarding and exit stops.",
+        })
+      }
+    })
     .nullable()
     .optional(),
   transitStops: z.array(transitStop).max(200).optional(),
