@@ -3467,6 +3467,11 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
       const segmentToId = segment.toPlaceId ?? (leg.segments.length === 1 ? to?.placeId ?? null : null)
       const segmentFromPlace = trip.places.find((place) => place.id === segmentFromId)
       const segmentToPlace = trip.places.find((place) => place.id === segmentToId)
+      const stationarySegment = segmentFromId !== null && segmentFromId === segmentToId && ["wait", "transfer", "buffer"].includes(segment.kind)
+      const transitRide = segment.kind === "ride" && ["rail", "metro", "bus", "shuttle", "ropeway", "ferry", "flight"].includes(segmentMode)
+      const pickupDropoff = segment.kind === "ride" && ["drive", "taxi"].includes(segmentMode) && Boolean(segment.boardAt || segment.exitAt)
+      const showBoardingExit = transitRide || pickupDropoff
+      const segmentHeading = segmentMode === segment.kind ? segmentKinds[segment.kind] : `${modeNames[segmentMode]} · ${segmentKinds[segment.kind]}`
       const segmentPlaceName = (place: Place | undefined, fallback: string | null) => place
         ? locale === "ko" && place.localName ? place.localName : place.name
         : fallback ?? t("unknown")
@@ -3493,6 +3498,12 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
           ? `출처 정류장 승차 ${String(journeyFromStop.sequence).padStart(2, "0")} ${journeyFromStop.localName || journeyFromStop.name} → 하차 ${String(journeyToStop.sequence).padStart(2, "0")} ${journeyToStop.localName || journeyToStop.name} · 출처 지도 점 참고, 승하차 플랫폼/입구 미확인`
           : `Source stops · board ${String(journeyFromStop.sequence).padStart(2, "0")} ${journeyFromStop.name} → exit ${String(journeyToStop.sequence).padStart(2, "0")} ${journeyToStop.name} · sourced stop points; platform or entrance unverified`
         : null
+      const boardLabel = segment.boardAt || (journeyFromStop
+        ? `${journeyFromStop.localName || journeyFromStop.name} · ${locale === "ko" ? "승강장 미확인" : "platform unknown"}`
+        : t("unknown"))
+      const exitLabel = segment.exitAt || (journeyToStop
+        ? `${journeyToStop.localName || journeyToStop.name} · ${locale === "ko" ? "승강장·입구 미확인" : "platform/entrance unknown"}`
+        : t("unknown"))
       const sourceRouteStops = segment.routeRelation?.orderedStops ?? sourceRouteStopPoints.map((stop) => stop.localName || stop.name)
       const sourceStopsDiffer = sourceRouteStops.length > 0 && (
         sourceRouteStops.length !== transitStops.length
@@ -3500,14 +3511,29 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, routeProviderEndpoi
       )
       const sourceRouteHasMappedPoints = sourceRouteStopPoints.some((stop) => stop.coordinateQuality !== "unknown" && Boolean(stop.coordinate))
       const sourceRouteAttribution = sourceRouteStopPoints.find((stop) => stop.attribution)
-      return <section className="segment-detail" key={segment.id} data-testid="route-segment-detail" data-segment-index={segmentIndex + 1} data-segment-id={segment.id}><div className="segment-title"><span><i className="segment-step-number" aria-hidden="true">{String(segmentIndex + 1).padStart(2, "0")}</i>{modeNames[segment.mode]} · {segmentKinds[segment.kind]}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{geometryLabel(segment.geometryQuality)}</span></div>
-        <p className="segment-endpoint-flow"><span>{segmentPlaceName(segmentFromPlace, segment.boardAt)}</span><span aria-hidden="true">→</span><span>{segmentPlaceName(segmentToPlace, segment.exitAt)}</span></p>
-        {(segmentFromPlace || segmentToPlace) && <small className="segment-endpoint-evidence">{[
-          segmentFromPlace ? `${locale === "ko" ? "출발점" : "From"}: ${entrancePointLabel(segmentFromPlace)}` : "",
-          segmentToPlace ? `${locale === "ko" ? "도착점" : "To"}: ${entrancePointLabel(segmentToPlace)}` : "",
-        ].filter(Boolean).join(" · ")}</small>}
+      const durationLabel = segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`
+      const segmentFacts = [
+        { key: "depart", label: t("depart"), value: segment.departure ?? "—" },
+        { key: "arrive", label: t("arrive"), value: segment.arrival ?? "—" },
+        { key: "duration", label: t("duration"), value: durationLabel },
+        ...(segment.distanceKm !== null ? [{ key: "distance", label: locale === "ko" ? "거리" : "Distance", value: segment.distanceKm < 1 ? `${Math.round(segment.distanceKm * 1000)} m` : `${segment.distanceKm.toFixed(1)} km` }] : []),
+        ...(showBoardingExit ? [
+          { key: "boarding", label: pickupDropoff ? locale === "ko" ? "승차 장소" : "Pickup" : t("boarding"), value: pickupDropoff ? segment.boardAt || t("unknown") : boardLabel },
+          { key: "exit", label: pickupDropoff ? locale === "ko" ? "하차 장소" : "Drop-off" : t("exit"), value: pickupDropoff ? segment.exitAt || t("unknown") : exitLabel },
+        ] : []),
+      ]
+      const segmentFromName = segmentPlaceName(segmentFromPlace, segment.boardAt)
+      const segmentToName = segmentPlaceName(segmentToPlace, segment.exitAt)
+      return <section className="segment-detail" key={segment.id} data-testid="route-segment-detail" data-segment-index={segmentIndex + 1} data-segment-id={segment.id}><div className="segment-title"><span><i className="segment-step-number" aria-hidden="true">{String(segmentIndex + 1).padStart(2, "0")}</i>{segmentHeading}</span><span className={`evidence-pill ${segment.geometryQuality}`}>{geometryLabel(segment.geometryQuality)}</span></div>
+        <p className={`segment-endpoint-flow${stationarySegment ? " segment-endpoint-at" : ""}`} aria-label={stationarySegment ? `${segmentKinds[segment.kind]} · ${segmentFromName}` : undefined}>{stationarySegment ? <><span>{locale === "ko" ? "위치" : "At"}</span><span>{segmentFromName}</span></> : <><span>{segmentFromName}</span><span aria-hidden="true">→</span><span>{segmentToName}</span></>}</p>
+        {(segmentFromPlace || (!stationarySegment && segmentToPlace)) && <small className="segment-endpoint-evidence">{stationarySegment
+          ? `${locale === "ko" ? "위치" : "At"}: ${entrancePointLabel(segmentFromPlace)}`
+          : [
+            segmentFromPlace ? `${locale === "ko" ? "출발점" : "From"}: ${entrancePointLabel(segmentFromPlace)}` : "",
+            segmentToPlace ? `${locale === "ko" ? "도착점" : "To"}: ${entrancePointLabel(segmentToPlace)}` : "",
+          ].filter(Boolean).join(" · ")}</small>}
         {journeyStopRangeLabel && <small className="segment-endpoint-evidence segment-transit-endpoint-summary">{journeyStopRangeLabel}</small>}
-        <dl className="inspector-facts"><div><dt>{t("depart")}</dt><dd>{segment.departure ?? "—"}</dd></div><div><dt>{t("arrive")}</dt><dd>{segment.arrival ?? "—"}</dd></div><div><dt>{t("duration")}</dt><dd>{segment.durationMinutes === null ? t("unknown") : `~${Math.round(segment.durationMinutes)} min · ${segment.durationStatus}`}</dd></div><div><dt>{t("boarding")}</dt><dd>{segment.boardAt ?? t("unknown")}</dd></div><div><dt>{t("exit")}</dt><dd>{segment.exitAt ?? t("unknown")}</dd></div></dl>
+        <dl className="inspector-facts segment-facts">{segmentFacts.map((fact) => <div key={fact.key} data-fact={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
         {transitStops.length > 0 && <div className="segment-transit-stops" aria-label={locale === "ko" ? "여정 정류장 순서 및 위치 근거" : "Journey stop sequence and map evidence"} data-testid="journey-transit-stop-sequence">
           <h4>{locale === "ko" ? `여정 정류장 · ${transitStops.length}` : `Journey stops · ${transitStops.length}`}</h4>
           <ol>{transitStops.map((stop, stopIndex) => {

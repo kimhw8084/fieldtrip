@@ -88,7 +88,7 @@ export function attachMlitRailCorridorReference(
     distanceKm: existing?.distanceKm ?? null,
     geometry: candidate.geometry,
     geometryQuality: "reference",
-    geometryDirection: "unknown",
+    geometryDirection: "forward",
     geometrySourceUrl: candidate.sourceUrl,
     geometrySourceName: sourceName,
     geometrySourceModel: null,

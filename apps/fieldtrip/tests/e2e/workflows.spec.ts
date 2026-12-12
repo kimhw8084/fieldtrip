@@ -1854,6 +1854,98 @@ test("Today exposes external directions for the next stop without changing route
   }
 })
 
+test("mobile map keeps a selected multimodal journey readable", async ({ page, isMobile }, testInfo) => {
+  if (!isMobile) test.skip()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    const day = (scenario.days as Array<Record<string, unknown>>)[0]
+    const leg = (day.legs as Array<Record<string, unknown>>)[0]
+    const places = trip.places as Array<Record<string, unknown>>
+    const intermediate = structuredClone(places.find((place) => place.id === "pdx-b")!)
+    Object.assign(intermediate, { id: "pdx-mobile-stop", name: "Example Transfer Stop", coordinate: [-122.678, 45.527], coordinateKind: "representative_point" })
+    places.push(intermediate)
+    const template = structuredClone((leg.segments as Array<Record<string, unknown>>)[0])
+    leg.segments = [
+      {
+        ...template, id: "mobile-walk-segment", kind: "walk", mode: "walk", fromPlaceId: "pdx-a", toPlaceId: "pdx-mobile-stop",
+        departure: "09:00", arrival: "09:10", durationMinutes: 10, durationStatus: "planned", distanceKm: null,
+        geometry: [[-122.681, 45.520], [-122.680, 45.523], [-122.678, 45.527]], geometryQuality: "reference", geometryDirection: "forward",
+        boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: "Synthetic browser fixture",
+        geometrySourceName: "Synthetic browser fixture", geometrySourceRevision: "test-only", note: "Test-only walk.",
+      },
+      {
+        ...template, id: "mobile-transfer-wait", kind: "wait", mode: "transfer", fromPlaceId: "pdx-mobile-stop", toPlaceId: "pdx-mobile-stop",
+        departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null,
+        geometry: null, geometryQuality: "unknown", geometryDirection: "unknown", boardAt: null, exitAt: null, operatorPolicy: null,
+        sourceUrl: null, sourceName: null, geometrySourceName: null, geometrySourceRevision: null, note: "Wait time unknown.",
+      },
+      {
+        ...template, id: "mobile-bus-segment", kind: "ride", mode: "bus", fromPlaceId: "pdx-mobile-stop", toPlaceId: "pdx-c",
+        departure: "09:15", arrival: "10:15", durationMinutes: 60, durationStatus: "planned", distanceKm: null,
+        geometry: [[-122.678, 45.527], [-122.674, 45.525], [-122.667, 45.515]], geometryQuality: "reference", geometryDirection: "forward",
+        boardAt: "Example Transfer Stop · Bay A", exitAt: "Example Museum Stop", operatorPolicy: null,
+        sourceUrl: null, sourceName: "Synthetic browser fixture", geometrySourceName: "Synthetic browser fixture", geometrySourceRevision: "test-only",
+        transitStops: [
+          { id: "mobile-stop-a", sequence: 1, name: "Example Transfer Stop", localName: null, coordinate: [-122.678, 45.527], coordinateQuality: "verified", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: null, license: null },
+          { id: "mobile-stop-b", sequence: 2, name: "Example Park Stop", localName: null, coordinate: [-122.674, 45.525], coordinateQuality: "reference", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: "Synthetic fixture", license: "test-only" },
+          { id: "mobile-stop-c", sequence: 3, name: "Example Museum Stop", localName: null, coordinate: [-122.667, 45.515], coordinateQuality: "verified", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: null, license: null },
+        ],
+        note: "Test-only bus route.",
+      },
+    ]
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put(store)
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await activate(page, page.getByRole("button", { name: "Map", exact: true }))
+  await activate(page, page.getByRole("button", { name: "Trip map" }))
+  const mapFrame = page.locator(".map-frame")
+  const route = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
+  await expect(route).toBeVisible()
+  await activate(page, route)
+  await expect(page.locator(".inspector")).toBeVisible()
+  const segments = page.getByTestId("route-segment-detail")
+  await expect(segments).toHaveCount(3)
+  await expect(segments.nth(0).locator(".segment-title")).toContainText("Walk")
+  await expect(segments.nth(0).locator(".segment-title")).not.toContainText("Walk · Walk")
+  await expect(segments.nth(0).locator('[data-fact="boarding"], [data-fact="exit"]')).toHaveCount(0)
+  await expect(segments.nth(1).locator(".segment-title")).toContainText("Transfer")
+  await expect(segments.nth(1).locator(".segment-endpoint-flow")).toHaveAttribute("aria-label", "Wait · Example Transfer Stop")
+  await expect(segments.nth(1).locator(".segment-endpoint-flow span").first()).toHaveText("At")
+  await expect(segments.nth(1).locator(".segment-endpoint-flow span").last()).toHaveText("Example Transfer Stop")
+  await expect(segments.nth(1).locator(".inspector-facts")).toContainText(/unknown/i)
+  await expect(segments.nth(1).locator('[data-fact="boarding"], [data-fact="exit"]')).toHaveCount(0)
+  await expect(segments.nth(2).locator(".segment-title")).toContainText("Bus")
+  await expect(segments.nth(2).locator('[data-fact="boarding"]')).toContainText("Bay A")
+  await expect(segments.nth(2).locator('[data-fact="exit"]')).toContainText("Example Museum Stop")
+  await expect(segments.nth(2).getByTestId("journey-transit-stop-sequence").locator(".transit-stop-role").first()).toHaveText("BOARD")
+  await expect(segments.nth(2).getByTestId("journey-transit-stop-sequence").locator(".transit-stop-role").last()).toHaveText("EXIT")
+  await expect(mapFrame).toHaveAttribute("data-transit-boarding-count", "1")
+  await expect(mapFrame).toHaveAttribute("data-transit-exit-count", "1")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+})
+
 test("Today sends a place name instead of a logistics label when the destination point is unknown", async ({ page }) => {
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {

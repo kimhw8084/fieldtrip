@@ -65,7 +65,7 @@ describe("official MLIT rail corridor matching", () => {
       id: "planned-ride", departure: "09:12", arrival: "09:38", durationMinutes: 26, durationStatus: "reference", distanceKm: 24.8,
       boardAt: "Sapporo · platform 7", exitAt: "Otaru · main exit", operatorPolicy: "Stroller folded in rush hour",
       sourceUrl: "https://example.org/booking", sourceName: "Family reservation", geometryQuality: "reference",
-      geometrySourceUrl: candidate.sourceUrl, geometrySourceRevision: candidate.releaseThrough, geometryDistanceKm: candidate.distanceKm,
+      geometryDirection: "forward", geometrySourceUrl: candidate.sourceUrl, geometrySourceRevision: candidate.releaseThrough, geometryDistanceKm: candidate.distanceKm,
       geometryDurationMinutes: null, geometryEndpointSnapMeters: null,
     })
     expect(attached.note).toContain("Reserved seats for four.")
