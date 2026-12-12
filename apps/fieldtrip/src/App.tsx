@@ -1192,10 +1192,11 @@ export default function App() {
     const activeScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId)
     if (!activeScenario) throw new Error("The active scenario could not be found.")
     const preview = applyLocalRouteReferencePackage({ ...structuredClone(activeScenario), immutable: false }, bundle, activeTrip.places)
-    if (preview.added + preview.updated + preview.guidanceAdded === 0) {
+    if (preview.added + preview.updated + preview.guidanceAdded + preview.routeDetailsAdded === 0) {
       const outcomes = [
         preview.alreadyApplied ? `${preview.alreadyApplied} already applied` : "",
         preview.protected ? `${preview.protected} existing routes protected` : "",
+        preview.geometryRejected ? `${preview.geometryRejected} route geometry withheld because its trace does not reach the known place endpoint` : "",
         preview.unmatched ? `${preview.unmatched} unmatched` : "",
       ].filter(Boolean)
       return outcomes.length ? `No changes. ${outcomes.join(" · ")}.` : "No matching route references were found; the trip was not changed."
@@ -1206,11 +1207,13 @@ export default function App() {
       applied = applyLocalRouteReferencePackage(working, bundle, activeTrip.places)
       return applied.scenario
     }, "")
-    announce(`${applied.added + applied.updated} local route geometries added or refreshed${applied.guidanceAdded ? `; ${applied.guidanceAdded} operator guidance records added` : ""} in a working scenario. Baseline and timetable facts are unchanged.`)
+    announce(`${applied.added + applied.updated} local route geometries added or refreshed${applied.guidanceAdded ? `; ${applied.guidanceAdded} operator guidance records added` : ""}${applied.routeDetailsAdded ? `; ${applied.routeDetailsAdded} sourced route details added` : ""}${applied.geometryRejected ? `; ${applied.geometryRejected} incomplete route shapes withheld at known place endpoints` : ""} in a working scenario. Baseline and timetable facts are unchanged.`)
     const outcomes = [
       `${applied.added} added`,
       applied.updated ? `${applied.updated} refreshed` : "",
       applied.guidanceAdded ? `${applied.guidanceAdded} operator guidance records added` : "",
+      applied.routeDetailsAdded ? `${applied.routeDetailsAdded} sourced route details added` : "",
+      applied.geometryRejected ? `${applied.geometryRejected} route shapes withheld because known place endpoints do not match` : "",
       applied.alreadyApplied ? `${applied.alreadyApplied} already applied` : "",
       applied.protected ? `${applied.protected} existing routes protected` : "",
       applied.unmatched ? `${applied.unmatched} unmatched` : "",

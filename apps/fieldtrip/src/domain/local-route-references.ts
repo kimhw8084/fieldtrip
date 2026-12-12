@@ -328,6 +328,8 @@ export interface AppliedLocalRouteReferences {
   unmatched: number
   protected: number
   guidanceAdded: number
+  routeDetailsAdded: number
+  geometryRejected: number
 }
 
 function sourceRouteIdentity(
@@ -411,6 +413,8 @@ export function applyLocalRouteReferencePackage(
     unmatched: 0,
     protected: 0,
     guidanceAdded: 0,
+    routeDetailsAdded: 0,
+    geometryRejected: 0,
   }
   const appliedAt = new Date().toISOString()
 
@@ -481,16 +485,15 @@ export function applyLocalRouteReferencePackage(
       result.unmatched++
       continue
     }
-    if (!referenceMatchesKnownPlaceEndpoints(reference, places)) {
-      result.unmatched++
-      continue
-    }
-    const hasGeometry = Boolean(
+    const hasGeometryCandidate = Boolean(
       reference.coordinates &&
       reference.geometryQuality &&
       reference.geometryModel &&
       reference.endpointSnapMeters
     )
+    const endpointsMatch = referenceMatchesKnownPlaceEndpoints(reference, places)
+    if (hasGeometryCandidate && !endpointsMatch) result.geometryRejected++
+    const hasGeometry = hasGeometryCandidate && endpointsMatch
     const sameSourceReference =
       segment.geometryQuality === "reference" &&
       (segment.geometrySourcePackageUrl === bundle.source.url ||
@@ -546,14 +549,15 @@ export function applyLocalRouteReferencePackage(
       JSON.stringify(segment.routeRelation ?? null) !==
         JSON.stringify(sourcedRouteRelation)
     )
-    if (guidanceAlreadyApplied && !geometryAlreadyApplied)
-      result.alreadyApplied++
-    if (guidanceChanged) result.guidanceAdded++
     const wayChanged = Boolean(
       reference.routeWay &&
       JSON.stringify(segment.routeWay ?? null) !==
         JSON.stringify(reference.routeWay)
     )
+    if (relationChanged || wayChanged) result.routeDetailsAdded++
+    if (guidanceAlreadyApplied && !geometryAlreadyApplied)
+      result.alreadyApplied++
+    if (guidanceChanged) result.guidanceAdded++
     if (!geometryChanged && !guidanceChanged && !relationChanged && !wayChanged)
       continue
 

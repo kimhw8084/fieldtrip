@@ -390,11 +390,42 @@ describe("local route reference imports", () => {
       { id: "place-a", name: "Origin", localName: null, coordinate: [0, 0], coordinateKind: "facility_proxy", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
       { id: "place-b", name: "Destination", localName: null, coordinate: [0.01, 0.01], coordinateKind: "representative_point", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
     ]
-    const result = applyLocalRouteReferencePackage(mutableScenario(), bundle, places)
+    const referenceWithStopEvidence = {
+      ...reference,
+      mode: "metro" as const,
+      geometryModel: "transit" as const,
+      endpointSources: {
+        from: { kind: "osm_route_relation_stop" as const, osmNodeId: "101", routeRelationId: "relation:synthetic" },
+        to: { kind: "osm_route_relation_stop" as const, osmNodeId: "102", routeRelationId: "relation:synthetic" },
+      },
+      routeRelation: {
+        id: "relation:synthetic", name: "Synthetic metro", ref: null, operator: "Synthetic operator", routeType: "subway",
+        directionInItinerary: "forward", orderedStops: ["Synthetic Origin", "Synthetic Destination"],
+        transitStops: [
+          { id: "osm-node:101", sequence: 1, name: "Synthetic Origin", localName: null, coordinate: [10, 10], coordinateQuality: "reference" as const, sourceUrl: "https://www.openstreetmap.org/node/101", sourceName: "OpenStreetMap stop", sourceRevision: "test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:102", sequence: 2, name: "Synthetic Destination", localName: null, coordinate: [10.01, 10.01], coordinateQuality: "reference" as const, sourceUrl: "https://www.openstreetmap.org/node/102", sourceName: "OpenStreetMap stop", sourceRevision: "test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+        ],
+        sourceUrl: "https://www.openstreetmap.org/relation/9001",
+      },
+      guidance: { boardAt: "Synthetic Origin", exitAt: "Synthetic Destination", note: "Access portions are not included.", observedAt: "2026-12-12", sourceName: "Synthetic operator guidance", sourceUrl: "https://example.org/guidance", operatorPolicy: null },
+    }
+    const metroBundle = localRouteReferencePackageSchema.parse({ schema: "fieldtrip-local-route-references/v1", source: { ...source, profile: "mixed" }, references: [referenceWithStopEvidence] })
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].mode = "metro"
+    scenario.days[0].legs[0].segments[0].mode = "metro"
+    const result = applyLocalRouteReferencePackage(scenario, metroBundle, places)
+    const segment = result.scenario.days[0].legs[0].segments[0]
 
     expect(result.added).toBe(0)
-    expect(result.unmatched).toBe(1)
-    expect(result.scenario.days[0].legs[0].segments[0].geometry).toBeNull()
+    expect(result.unmatched).toBe(0)
+    expect(result.geometryRejected).toBe(1)
+    expect(result.routeDetailsAdded).toBe(1)
+    expect(result.guidanceAdded).toBe(1)
+    expect(segment.geometry).toBeNull()
+    expect(segment.geometryQuality).toBe("unknown")
+    expect(segment.routeRelation?.journeyStopRange).toEqual({ fromStopId: "osm-node:101", toStopId: "osm-node:102" })
+    expect(segment.boardAt).toBe("Synthetic Origin")
+    expect(segment.exitAt).toBe("Synthetic Destination")
   })
 
   it("leaves a verified route protected and reports a nonmatching route without changing the scenario", () => {
