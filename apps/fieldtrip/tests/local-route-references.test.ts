@@ -385,7 +385,23 @@ describe("local route reference imports", () => {
     })
   })
 
-  it("rejects a source trace that starts far from a known place endpoint", () => {
+  it("rejects a source trace that does not reach the known place endpoints", () => {
+    const places: Place[] = [
+      { id: "place-a", name: "Origin", localName: null, coordinate: [0, 0], coordinateKind: "facility_proxy", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+      { id: "place-b", name: "Destination", localName: null, coordinate: [0.01, 0.01], coordinateKind: "representative_point", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
+    ]
+    const result = applyLocalRouteReferencePackage(mutableScenario(), bundle, places)
+    const segment = result.scenario.days[0].legs[0].segments[0]
+
+    expect(result.added).toBe(0)
+    expect(result.unmatched).toBe(0)
+    expect(result.geometryRejected).toBe(1)
+    expect(result.schematicAdded).toBe(0)
+    expect(segment.geometry).toBeNull()
+    expect(segment.geometryQuality).toBe("unknown")
+  })
+
+  it("draws only a dotted sourced-stop connector when a transit trace misses the known places", () => {
     const places: Place[] = [
       { id: "place-a", name: "Origin", localName: null, coordinate: [0, 0], coordinateKind: "facility_proxy", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
       { id: "place-b", name: "Destination", localName: null, coordinate: [0.01, 0.01], coordinateKind: "representative_point", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
@@ -419,13 +435,24 @@ describe("local route reference imports", () => {
     expect(result.added).toBe(0)
     expect(result.unmatched).toBe(0)
     expect(result.geometryRejected).toBe(1)
+    expect(result.schematicAdded).toBe(1)
     expect(result.routeDetailsAdded).toBe(1)
     expect(result.guidanceAdded).toBe(1)
-    expect(segment.geometry).toBeNull()
-    expect(segment.geometryQuality).toBe("unknown")
+    expect(segment.geometry).toEqual([[10, 10], [10.01, 10.01]])
+    expect(segment.geometryQuality).toBe("schematic")
+    expect(segment.geometrySourceModel).toBe("transit")
+    expect(segment.geometryDistanceKm).toBeNull()
+    expect(segment.geometryDurationMinutes).toBeNull()
+    expect(segment.geometryEndpointSnapMeters).toBeNull()
     expect(segment.routeRelation?.journeyStopRange).toEqual({ fromStopId: "osm-node:101", toStopId: "osm-node:102" })
     expect(segment.boardAt).toBe("Synthetic Origin")
     expect(segment.exitAt).toBe("Synthetic Destination")
+
+    const reapplied = applyLocalRouteReferencePackage(result.scenario, metroBundle, places)
+    expect(reapplied.schematicAdded).toBe(0)
+    expect(reapplied.geometryRejected).toBe(1)
+    expect(reapplied.alreadyApplied).toBe(1)
+    expect(reapplied.scenario.days[0].legs[0].segments[0].geometry).toEqual([[10, 10], [10.01, 10.01]])
   })
 
   it("leaves a verified route protected and reports a nonmatching route without changing the scenario", () => {

@@ -330,6 +330,7 @@ export interface AppliedLocalRouteReferences {
   guidanceAdded: number
   routeDetailsAdded: number
   geometryRejected: number
+  schematicAdded: number
 }
 
 function sourceRouteIdentity(
@@ -415,6 +416,7 @@ export function applyLocalRouteReferencePackage(
     guidanceAdded: 0,
     routeDetailsAdded: 0,
     geometryRejected: 0,
+    schematicAdded: 0,
   }
   const appliedAt = new Date().toISOString()
 
@@ -536,6 +538,30 @@ export function applyLocalRouteReferencePackage(
     )
     const guidanceChanged = Boolean(guidance && !guidanceAlreadyApplied)
     const exactJourneyStopRange = exactTransitJourneyStopRange(reference)
+    const schematicStopCoordinates = exactJourneyStopRange && reference.routeRelation?.transitStops
+      ? (() => {
+          const stops = reference.routeRelation!.transitStops!
+          const from = stops.find((stop) => stop.id === exactJourneyStopRange.fromStopId)
+          const to = stops.find((stop) => stop.id === exactJourneyStopRange.toStopId)
+          return from?.coordinate && to?.coordinate
+            ? [from.coordinate, to.coordinate] as [[number, number], [number, number]]
+            : null
+        })()
+      : null
+    const sameSourceSchematicReference =
+      segment.geometryQuality === "schematic" &&
+      segment.geometrySourcePackageUrl === bundle.source.url
+    const canAddSchematic = Boolean(
+      !hasGeometry && schematicStopCoordinates &&
+      (segment.geometryQuality === "unknown" || sameSourceSchematicReference)
+    )
+    const schematicAlreadyApplied = Boolean(
+      canAddSchematic && sameSourceSchematicReference &&
+      segment.geometrySourceRevision === sourceRevision &&
+      JSON.stringify(segment.geometry) === JSON.stringify(schematicStopCoordinates)
+    )
+    const schematicChanged = Boolean(canAddSchematic && !schematicAlreadyApplied)
+    if (schematicAlreadyApplied) result.alreadyApplied++
     const sourcedRouteRelation = reference.routeRelation
       ? {
           ...reference.routeRelation,
@@ -555,17 +581,22 @@ export function applyLocalRouteReferencePackage(
         JSON.stringify(reference.routeWay)
     )
     if (relationChanged || wayChanged) result.routeDetailsAdded++
-    if (guidanceAlreadyApplied && !geometryAlreadyApplied)
+    if (guidanceAlreadyApplied && !geometryAlreadyApplied && !schematicAlreadyApplied)
       result.alreadyApplied++
     if (guidanceChanged) result.guidanceAdded++
-    if (!geometryChanged && !guidanceChanged && !relationChanged && !wayChanged)
+    if (!geometryChanged && !schematicChanged && !guidanceChanged && !relationChanged && !wayChanged)
       continue
 
     const before = {
+      geometry: segment.geometry ? structuredClone(segment.geometry) : null,
       geometryQuality: segment.geometryQuality,
       geometrySourceUrl: segment.geometrySourceUrl ?? null,
+      geometrySourceName: segment.geometrySourceName ?? null,
+      geometrySourcePackageUrl: segment.geometrySourcePackageUrl ?? null,
       geometrySourceModel: segment.geometrySourceModel ?? null,
       geometrySourceRevision: segment.geometrySourceRevision ?? null,
+      geometryDistanceKm: segment.geometryDistanceKm ?? null,
+      geometryDurationMinutes: segment.geometryDurationMinutes ?? null,
       geometryEndpointSnapMeters: segment.geometryEndpointSnapMeters ?? null,
       geometryDirection: segment.geometryDirection ?? null,
       boardAt: segment.boardAt,
@@ -579,6 +610,14 @@ export function applyLocalRouteReferencePackage(
     if (guidanceChanged && guidance) {
       note = note.replace(/\s*\[Local route guidance: [^\]]*\]/gu, "").trim()
       note = [note, guidanceMarker].filter(Boolean).join(" ")
+    }
+    const schematicMarker = "[Schematic transit connector: sourced stop positions only; actual route path unknown.]"
+    if (schematicChanged) {
+      note = note.replace(/\s*\[Schematic transit connector: [^\]]*\]/gu, "").trim()
+      note = [note, schematicMarker].filter(Boolean).join(" ")
+    }
+    if (geometryChanged) {
+      note = note.replace(/\s*\[Schematic transit connector: [^\]]*\]/gu, "").trim()
     }
     const updated: Segment = {
       ...segment,
@@ -595,6 +634,21 @@ export function applyLocalRouteReferencePackage(
             geometryDistanceKm: reference.geometryDistanceKm ?? null,
             geometryDurationMinutes: reference.geometryDurationMinutes ?? null,
             geometryEndpointSnapMeters: reference.endpointSnapMeters!,
+          }
+        : {}),
+      ...(schematicChanged
+        ? {
+            geometry: schematicStopCoordinates!,
+            geometryQuality: "schematic" as const,
+            geometryDirection: "forward" as const,
+            geometrySourceUrl: reference.routeRelation!.sourceUrl,
+            geometrySourceName: "OpenStreetMap transit stop relation",
+            geometrySourcePackageUrl: bundle.source.url,
+            geometrySourceModel: "transit" as const,
+            geometrySourceRevision: sourceRevision,
+            geometryDistanceKm: null,
+            geometryDurationMinutes: null,
+            geometryEndpointSnapMeters: null,
           }
         : {}),
       ...(guidanceChanged && guidance
@@ -622,8 +676,8 @@ export function applyLocalRouteReferencePackage(
     )
     if (leg.type === "leg" && leg.leg) {
       leg.leg.segments = nextSegments
-      if (geometryChanged && leg.leg.segments.length === 1)
-        leg.leg.geometryQuality = "reference"
+      if ((geometryChanged || schematicChanged) && leg.leg.segments.length === 1)
+        leg.leg.geometryQuality = geometryChanged ? "reference" : "schematic"
     } else if (leg.activity) {
       leg.activity.segments = nextSegments
     }
@@ -633,39 +687,42 @@ export function applyLocalRouteReferencePackage(
       activityId: leg.activityId,
       before,
       after: {
+        geometry: geometryChanged || schematicChanged
+          ? structuredClone(updated.geometry)
+          : (segment.geometry ? structuredClone(segment.geometry) : null),
         geometryQuality: geometryChanged
           ? "reference"
-          : segment.geometryQuality,
+          : schematicChanged ? "schematic" : segment.geometryQuality,
         geometryDirection: geometryChanged
           ? (reference.geometryDirection ?? "forward")
-          : (segment.geometryDirection ?? null),
+          : schematicChanged ? "forward" : (segment.geometryDirection ?? null),
         sourceRouteId: reference.sourceRouteId,
         sourceRouteIndex: reference.sourceRouteIndex,
         geometrySourceUrl: geometryChanged
           ? geometrySourceUrl
-          : (segment.geometrySourceUrl ?? null),
+          : schematicChanged ? reference.routeRelation!.sourceUrl : (segment.geometrySourceUrl ?? null),
         dataUrl: bundle.source.dataUrl,
         geometrySourceName: geometryChanged
           ? geometrySourceName
-          : (segment.geometrySourceName ?? null),
+          : schematicChanged ? "OpenStreetMap transit stop relation" : (segment.geometrySourceName ?? null),
         geometrySourcePackageUrl: geometryChanged
           ? bundle.source.url
-          : (segment.geometrySourcePackageUrl ?? null),
+          : schematicChanged ? bundle.source.url : (segment.geometrySourcePackageUrl ?? null),
         geometrySourceModel: geometryChanged
           ? reference.geometryModel
-          : (segment.geometrySourceModel ?? null),
+          : schematicChanged ? "transit" : (segment.geometrySourceModel ?? null),
         geometrySourceRevision: geometryChanged
           ? sourceRevision
-          : (segment.geometrySourceRevision ?? null),
+          : schematicChanged ? sourceRevision : (segment.geometrySourceRevision ?? null),
         geometryDistanceKm: geometryChanged
           ? (reference.geometryDistanceKm ?? null)
-          : (segment.geometryDistanceKm ?? null),
+          : schematicChanged ? null : (segment.geometryDistanceKm ?? null),
         geometryDurationMinutes: geometryChanged
           ? (reference.geometryDurationMinutes ?? null)
-          : (segment.geometryDurationMinutes ?? null),
+          : schematicChanged ? null : (segment.geometryDurationMinutes ?? null),
         geometryEndpointSnapMeters: geometryChanged
           ? (reference.endpointSnapMeters ?? null)
-          : (segment.geometryEndpointSnapMeters ?? null),
+          : schematicChanged ? null : (segment.geometryEndpointSnapMeters ?? null),
         pbfSha256: bundle.source.pbfSha256,
         routingGraphManifestSha256: bundle.source.routingGraphManifestSha256,
         routingEngine: bundle.source.routingEngine,
@@ -687,12 +744,15 @@ export function applyLocalRouteReferencePackage(
         ? "Refreshed a local OpenStreetMap walking-network shape reference from a newer routing graph. It does not change travel time, departure, service, or entrance facts."
         : geometryChanged
           ? `Added a local OpenStreetMap ${reference.mode} route shape reference. It does not change travel time, departure, service, or entrance facts.`
+          : schematicChanged
+            ? "Added a dotted connector between sourced transit stops. The actual route path is unknown, and this does not change timetable facts."
           : "Added sourced local route relation or operator guidance without changing timetable facts.",
     })
     if (geometryChanged) {
       if (geometryRefresh) result.updated++
       else result.added++
     }
+    if (schematicChanged) result.schematicAdded++
   }
 
   return result
