@@ -160,6 +160,36 @@ describe("segment-level map geometry", () => {
     expect(features[1].properties).toMatchObject({ coordinateQuality: "reference", selected: true, attribution: "Synthetic attribution" })
   })
 
+  it("keeps full source-route stops visually distinct from stops used by the journey segment", () => {
+    const sourcedSegment: Segment = {
+      ...first,
+      id: "rail-with-source-route-stops",
+      mode: "rail",
+      routeRelation: {
+        id: "relation:synthetic-1",
+        name: "Synthetic source route",
+        ref: null,
+        operator: "Synthetic operator",
+        routeType: "train",
+        directionInItinerary: "forward",
+        orderedStops: ["Start", "Middle", "End"],
+        sourceUrl: "https://www.openstreetmap.org/relation/1",
+        transitStops: [
+          { id: "osm-node:101", sequence: 1, name: "Start", coordinate: [141, 43], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/101", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v1 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:102", sequence: 2, name: "Middle", coordinate: [141.01, 43.01], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/102", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v2 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:103", sequence: 3, name: "End", coordinate: [141.02, 43.02], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/103", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v3 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "ambiguous-stop", sequence: 4, name: "Unknown stop", coordinate: null, coordinateQuality: "unknown", sourceUrl: null, sourceName: "Ambiguous name match · not plotted", sourceRevision: null, attribution: null, license: null },
+        ],
+      },
+    }
+    const sourceRouteDay = { ...day, legs: [{ ...leg, segments: [sourcedSegment] }] }
+    const points = buildMapTransitStopFeatures([sourceRouteDay], "leg-a", null).features
+    expect(points.map((feature) => feature.properties.scope)).toEqual(["source-route", "source-route", "source-route"])
+    expect(points.map((feature) => feature.properties.sequence)).toEqual([1, 2, 3])
+    expect(points.every((feature) => feature.properties.coordinateQuality === "reference")).toBe(true)
+    expect(points.every((feature) => feature.properties.sourceUrl?.startsWith("https://www.openstreetmap.org/node/") === true)).toBe(true)
+  })
+
   it("measures adjacent segment join evidence without claiming route continuity", () => {
     const sharedStopNext = segment("ride-b", "ride", "reference", [[141.02, 43.02], [141.03, 43.03]])
     sharedStopNext.fromPlaceId = first.toPlaceId

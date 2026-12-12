@@ -32,6 +32,7 @@ export interface MapTransitStopProperties {
   mode: string
   sequence: number
   name: string
+  scope: "journey" | "source-route"
   coordinateQuality: TransitStop["coordinateQuality"]
   sourceName: string | null
   sourceUrl: string | null
@@ -387,13 +388,13 @@ export function buildMapTransitStopFeatures(
   for (const day of days) {
     const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
     const dayColor = routePalette[paletteIndex % routePalette.length]
-    const add = (segment: Segment, routeId: string, legId?: string, activityId?: string) => {
-      for (const stop of [...(segment.transitStops ?? [])].sort((left, right) => left.sequence - right.sequence)) {
+    const add = (segment: Segment, routeId: string, stops: TransitStop[], scope: MapTransitStopProperties["scope"], legId?: string, activityId?: string) => {
+      for (const stop of [...stops].sort((left, right) => left.sequence - right.sequence)) {
         const coordinate = stop.coordinate
         if (stop.coordinateQuality === "unknown" || !coordinate || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1]) || coordinate[0] < -180 || coordinate[0] > 180 || coordinate[1] < -90 || coordinate[1] > 90) continue
         features.push({
           type: "Feature",
-          id: `${scenarioRole}:${day.id}:${segment.id}:${stop.id}`,
+          id: `${scenarioRole}:${day.id}:${segment.id}:${scope}:${stop.id}`,
           properties: {
             stopId: stop.id,
             routeId,
@@ -404,6 +405,7 @@ export function buildMapTransitStopFeatures(
             mode: segment.mode,
             sequence: stop.sequence,
             name: stop.localName || stop.name,
+            scope,
             coordinateQuality: stop.coordinateQuality,
             sourceName: stop.sourceName,
             sourceUrl: stop.sourceUrl,
@@ -419,10 +421,16 @@ export function buildMapTransitStopFeatures(
       }
     }
 
-    for (const leg of day.legs) for (const segment of leg.segments) add(segment, leg.id, leg.id)
+    for (const leg of day.legs) for (const segment of leg.segments) {
+      add(segment, leg.id, segment.transitStops ?? [], "journey", leg.id)
+      add(segment, leg.id, segment.routeRelation?.transitStops ?? [], "source-route", leg.id)
+    }
     for (const activity of day.activities) {
       if (activity.status === "skipped") continue
-      for (const segment of activity.segments ?? []) add(segment, activity.id, undefined, activity.id)
+      for (const segment of activity.segments ?? []) {
+        add(segment, activity.id, segment.transitStops ?? [], "journey", undefined, activity.id)
+        add(segment, activity.id, segment.routeRelation?.transitStops ?? [], "source-route", undefined, activity.id)
+      }
     }
   }
   return { type: "FeatureCollection", features }

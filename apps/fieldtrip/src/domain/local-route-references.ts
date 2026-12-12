@@ -67,6 +67,19 @@ const routeRelation = z
     routeType: z.string().max(80),
     directionInItinerary: z.string().max(120),
     orderedStops: z.array(z.string().max(200)).max(200),
+    transitStops: z.array(z.object({
+      id: z.string().min(1).max(160),
+      sequence: z.number().int().min(1).max(200),
+      name: z.string().min(1).max(500),
+      localName: z.string().max(500).nullable().optional(),
+      coordinate: mapCoordinate.nullable(),
+      coordinateQuality: z.enum(["verified", "reference", "unknown"]),
+      sourceUrl: z.string().url().max(2048).nullable(),
+      sourceName: z.string().max(240).nullable(),
+      sourceRevision: z.string().max(512).nullable(),
+      attribution: z.string().max(1000).nullable(),
+      license: z.string().max(240).nullable(),
+    }).strict()).max(200).optional(),
     sourceUrl: z.string().url().max(2048),
   })
   .strict()

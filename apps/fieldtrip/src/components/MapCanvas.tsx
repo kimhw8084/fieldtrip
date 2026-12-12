@@ -100,11 +100,16 @@ function transitStopLayers(dark: boolean, visibleModes: string[] | null = null):
   const active = ["==", ["get", "scenarioRole"], "active"] as FilterSpecification
   const baseline = ["==", ["get", "scenarioRole"], "baseline"] as FilterSpecification
   const selected = ["==", ["get", "selected"], true] as FilterSpecification
+  const journey = ["==", ["get", "scope"], "journey"] as FilterSpecification
+  const sourceRoute = ["==", ["get", "scope"], "source-route"] as FilterSpecification
   return [
-    { id: "transit-stop-baseline", type: "circle", source: "transit-stops", filter: routeFilter(baseline, visibleModes), paint: { "circle-color": dark ? "#aeb0b1" : "#717679", "circle-radius": 4, "circle-stroke-color": dark ? "#202326" : "#ffffff", "circle-stroke-width": 1.5, "circle-opacity": 0.64 } },
-    { id: "transit-stop-points", type: "circle", source: "transit-stops", filter: routeFilter(active, visibleModes), paint: { "circle-color": ["get", "color"], "circle-radius": ["case", ["get", "selected"], 8, 6.5], "circle-stroke-color": dark ? "#17191b" : "#ffffff", "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1.8], "circle-opacity": ["case", ["==", ["get", "coordinateQuality"], "verified"], 0.96, 0.3] } },
-    { id: "transit-stop-sequence", type: "symbol", source: "transit-stops", filter: routeFilter(active, visibleModes), layout: { "text-field": ["to-string", ["get", "sequence"]], "text-font": ["Noto Sans Regular"], "text-size": 9, "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 2 }, paint: { "text-color": dark ? "#ffffff" : "#ffffff", "text-halo-color": ["get", "color"], "text-halo-width": 1.1 } },
-    { id: "transit-stop-selected-label", type: "symbol", source: "transit-stops", minzoom: 13, filter: routeFilter(["all", active, selected] as unknown as FilterSpecification, visibleModes), layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-variable-anchor": ["top", "bottom", "left", "right"], "text-offset": [0, 0.8], "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 4, "text-optional": true }, paint: { "text-color": dark ? "#f6f6f2" : "#202326", "text-halo-color": dark ? "#17191b" : "#ffffff", "text-halo-width": 1.6 } },
+    { id: "transit-stop-baseline", type: "circle", source: "transit-stops", filter: routeFilter(["all", baseline, journey] as unknown as FilterSpecification, visibleModes), paint: { "circle-color": dark ? "#aeb0b1" : "#717679", "circle-radius": 4, "circle-stroke-color": dark ? "#202326" : "#ffffff", "circle-stroke-width": 1.5, "circle-opacity": 0.64 } },
+    { id: "transit-stop-source-baseline", type: "circle", source: "transit-stops", filter: routeFilter(["all", baseline, sourceRoute] as unknown as FilterSpecification, visibleModes), paint: { "circle-color": "rgba(255,255,255,0)", "circle-radius": 4.5, "circle-stroke-color": dark ? "#bfc1c2" : "#62676a", "circle-stroke-width": 1.5, "circle-opacity": 0.68 } },
+    { id: "transit-stop-points", type: "circle", source: "transit-stops", filter: routeFilter(["all", active, journey] as unknown as FilterSpecification, visibleModes), paint: { "circle-color": ["get", "color"], "circle-radius": ["case", ["get", "selected"], 8, 6.5], "circle-stroke-color": dark ? "#17191b" : "#ffffff", "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1.8], "circle-opacity": ["case", ["==", ["get", "coordinateQuality"], "verified"], 0.96, 0.3] } },
+    { id: "transit-stop-source-points", type: "circle", source: "transit-stops", filter: routeFilter(["all", active, sourceRoute, selected] as unknown as FilterSpecification, visibleModes), paint: { "circle-color": "rgba(255,255,255,0)", "circle-radius": 8.5, "circle-stroke-color": ["get", "color"], "circle-stroke-width": 2.5, "circle-opacity": ["case", ["==", ["get", "coordinateQuality"], "verified"], 0.96, 0.88] } },
+    { id: "transit-stop-sequence", type: "symbol", source: "transit-stops", filter: routeFilter(["all", active, journey] as unknown as FilterSpecification, visibleModes), layout: { "text-field": ["to-string", ["get", "sequence"]], "text-font": ["Noto Sans Regular"], "text-size": 9, "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 2 }, paint: { "text-color": dark ? "#ffffff" : "#ffffff", "text-halo-color": ["get", "color"], "text-halo-width": 1.1 } },
+    { id: "transit-stop-source-sequence", type: "symbol", source: "transit-stops", filter: routeFilter(["all", active, sourceRoute, selected] as unknown as FilterSpecification, visibleModes), layout: { "text-field": ["to-string", ["get", "sequence"]], "text-font": ["Noto Sans Regular"], "text-size": 8, "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 2 }, paint: { "text-color": dark ? "#ffffff" : "#ffffff", "text-halo-color": dark ? "#24282b" : "#42474a", "text-halo-width": 1.2 } },
+    { id: "transit-stop-selected-label", type: "symbol", source: "transit-stops", minzoom: 13, filter: routeFilter(["all", active, selected, journey] as unknown as FilterSpecification, visibleModes), layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-variable-anchor": ["top", "bottom", "left", "right"], "text-offset": [0, 0.8], "text-allow-overlap": false, "text-ignore-placement": false, "text-padding": 4, "text-optional": true }, paint: { "text-color": dark ? "#f6f6f2" : "#202326", "text-halo-color": dark ? "#17191b" : "#ffffff", "text-halo-width": 1.6 } },
   ] as NonNullable<StyleSpecification["layers"]>
 }
 
@@ -819,8 +824,12 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       map.on("click", "route-lines-schematic", handleRouteClick)
       map.on("click", "transit-stop-points", handleRouteClick)
       map.on("click", "transit-stop-sequence", handleRouteClick)
+      map.on("click", "transit-stop-source-points", handleRouteClick)
+      map.on("click", "transit-stop-source-sequence", handleRouteClick)
       map.on("mouseenter", "transit-stop-points", () => { map.getCanvas().style.cursor = "pointer" })
       map.on("mouseleave", "transit-stop-points", () => { map.getCanvas().style.cursor = "" })
+      map.on("mouseenter", "transit-stop-source-points", () => { map.getCanvas().style.cursor = "pointer" })
+      map.on("mouseleave", "transit-stop-source-points", () => { map.getCanvas().style.cursor = "" })
     })
     map.on("movestart", () => setMapIdle(false))
     map.on("idle", () => {
@@ -929,9 +938,12 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       ["route-lines-schematic", routeFilter(schematic, visibleModes)],
       ["route-arrows", routeFilter(directional, visibleModes)],
       ["transit-stop-baseline", routeFilter(["==", ["get", "scenarioRole"], "baseline"] as FilterSpecification, visibleModes)],
-      ["transit-stop-points", routeFilter(["==", ["get", "scenarioRole"], "active"] as FilterSpecification, visibleModes)],
-      ["transit-stop-sequence", routeFilter(["==", ["get", "scenarioRole"], "active"] as FilterSpecification, visibleModes)],
-      ["transit-stop-selected-label", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "selected"], true]] as unknown as FilterSpecification, visibleModes)],
+      ["transit-stop-source-baseline", routeFilter(["all", ["==", ["get", "scenarioRole"], "baseline"], ["==", ["get", "scope"], "source-route"]] as unknown as FilterSpecification, visibleModes)],
+      ["transit-stop-points", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "scope"], "journey"]] as unknown as FilterSpecification, visibleModes)],
+      ["transit-stop-source-points", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "scope"], "source-route"], ["get", "selected"]] as unknown as FilterSpecification, visibleModes)],
+      ["transit-stop-sequence", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "scope"], "journey"]] as unknown as FilterSpecification, visibleModes)],
+      ["transit-stop-source-sequence", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "scope"], "source-route"], ["get", "selected"]] as unknown as FilterSpecification, visibleModes)],
+      ["transit-stop-selected-label", routeFilter(["all", ["==", ["get", "scenarioRole"], "active"], ["==", ["get", "selected"], true], ["==", ["get", "scope"], "journey"]] as unknown as FilterSpecification, visibleModes)],
     ]
     for (const [id, filter] of filters) if (map.getLayer(id)) map.setFilter(id, filter)
   }, [visibleModes, status])
@@ -1211,7 +1223,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   }, [dark])
 
   return (
-    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-transit-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active").length} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-route-color-by={routeColorBy} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
+    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-transit-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey").length} data-source-route-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "source-route").length} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-route-color-by={routeColorBy} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
       <div ref={container} className="map-canvas" />
       {selectedPlace?.coordinate && selectedPlaceZoom !== null && <button
         type="button"
@@ -1257,6 +1269,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
             <span className="map-geometry-key-item" title={locale === "ko" ? "관계만 보여 주는 도식이며 실제 경로가 아닙니다" : "Schematic connection, not a route"}><i className="map-key-line schematic" aria-hidden="true" />{locale === "ko" ? "도식" : "Schematic"}</span>
             <span className="map-geometry-key-item" title={locale === "ko" ? "위치를 알 수 없어 지도에 선을 그리지 않습니다" : "Unknown geometry is not drawn"}><i className="map-key-unknown" aria-hidden="true">×</i>{locale === "ko" ? "미확인" : "Unknown"}</span>
             <span className="map-geometry-key-item" title={locale === "ko" ? "화살표 방향을 뒷받침하는 출처 근거가 있습니다" : "Arrow indicates source-supported direction"}><i className="map-key-direction" aria-hidden="true">→</i>{locale === "ko" ? "방향" : "Direction"}</span>
+            {transitStopGeojson.features.some((feature) => feature.properties.scope === "source-route") && <span className="map-geometry-key-item" title={locale === "ko" ? "선택한 경로의 출처 정류장 순서 · 여정 구간과 일치한다고 확인되지 않음" : "Sourced route stop order; not confirmed as stops used by this journey segment"}><i className="map-key-stop-source" aria-hidden="true" />{locale === "ko" ? "출처 경로 정류장" : "Source route stops"}</span>}
             {comparisonDays && <span className="map-geometry-key-item" title={locale === "ko" ? "비교용 기준 일정" : "Compared baseline scenario"}><i className="map-key-line baseline" aria-hidden="true" />{locale === "ko" ? "비교 일정" : "Compared plan"}</span>}
           </div>
         </details>

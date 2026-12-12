@@ -126,6 +126,20 @@ export type GeometryQuality = "verified" | "reference" | "schematic" | "unknown"
 export type GeometryReferenceModel =
   "pedestrian" | "auto" | "bicycle" | "multimodal" | "transit"
 
+export interface TransitStop {
+  id: string
+  sequence: number
+  name: string
+  localName?: string | null
+  coordinate: [number, number] | null
+  coordinateQuality: "verified" | "reference" | "unknown"
+  sourceUrl: string | null
+  sourceName: string | null
+  sourceRevision: string | null
+  attribution: string | null
+  license: string | null
+}
+
 export interface RouteRelationReference {
   id: string
   name: string
@@ -134,6 +148,7 @@ export interface RouteRelationReference {
   routeType: string
   directionInItinerary: string
   orderedStops: string[]
+  transitStops?: TransitStop[]
   sourceUrl: string
 }
 
@@ -156,20 +171,6 @@ export interface OperatorSchedule {
   exitAt: string | null
   fareNote: string | null
   operatorPolicy: string | null
-}
-
-export interface TransitStop {
-  id: string
-  sequence: number
-  name: string
-  localName?: string | null
-  coordinate: [number, number] | null
-  coordinateQuality: "verified" | "reference" | "unknown"
-  sourceUrl: string | null
-  sourceName: string | null
-  sourceRevision: string | null
-  attribution: string | null
-  license: string | null
 }
 
 export interface Segment {

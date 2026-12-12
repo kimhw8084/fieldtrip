@@ -1550,7 +1550,17 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
           { id: "fixture-stop-b", sequence: 2, name: "Example Park Stop", localName: null, coordinate: [-122.674, 45.525], coordinateQuality: "reference", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: "Synthetic browser fixture only", license: "test-only" },
           { id: "fixture-stop-c", sequence: 3, name: "Example Children's Museum stop", localName: null, coordinate: [-122.667, 45.515], coordinateQuality: "verified", sourceUrl: null, sourceName: "Synthetic browser fixture", sourceRevision: "test-only", attribution: null, license: null },
         ],
-        routeRelation: { id: "relation:test-123", name: "Synthetic Bus Line", ref: "S-1", operator: "Synthetic Transit", routeType: "bus", directionInItinerary: "forward", orderedStops: ["Example Bus Stop", "Example Park Stop", "Example Children's Museum stop", "Synthetic Terminal"], sourceUrl: "https://www.openstreetmap.org/relation/123" },
+        routeRelation: {
+          id: "relation:test-123", name: "Synthetic Bus Line", ref: "S-1", operator: "Synthetic Transit", routeType: "bus", directionInItinerary: "forward",
+          orderedStops: ["Example Bus Stop", "Example Park Stop", "Example Children's Museum stop", "Synthetic Terminal", "Ambiguous exact-name stop"], sourceUrl: "https://www.openstreetmap.org/relation/123",
+          transitStops: [
+            { id: "fixture-route-node-a", sequence: 1, name: "Example Bus Stop", localName: null, coordinate: [-122.678, 45.527], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/1001", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v1 · test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+            { id: "fixture-route-node-b", sequence: 2, name: "Example Park Stop", localName: null, coordinate: [-122.674, 45.525], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/1002", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v2 · test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+            { id: "fixture-route-node-c", sequence: 3, name: "Example Children's Museum stop", localName: null, coordinate: [-122.667, 45.515], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/1003", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v3 · test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+            { id: "fixture-route-node-d", sequence: 4, name: "Synthetic Terminal", localName: null, coordinate: [-122.660, 45.510], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/1004", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v4 · test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+            { id: "fixture-route-node-ambiguous", sequence: 5, name: "Ambiguous exact-name stop", localName: null, coordinate: null, coordinateQuality: "unknown", sourceUrl: null, sourceName: "Ambiguous exact-name match · 2 candidates · not plotted", sourceRevision: null, attribution: null, license: null },
+          ],
+        },
         note: "Synthetic bus route used only to verify segment labels and mode-filtered playback.",
       },
     ]
@@ -1697,6 +1707,8 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const routeId = await firstRoute.getAttribute("data-leg-id")
   await activate(page, firstRoute)
   await expect(mapFrame).toHaveAttribute("data-selected-leg-id", routeId ?? "")
+  await expect(mapFrame).toHaveAttribute("data-source-route-stop-count", "4")
+  await expect(page.locator(".map-geometry-key")).toContainText("Source route stops")
   const routeSegments = page.getByTestId("route-segment-detail")
   await expect(routeSegments).toHaveCount(3)
   await expect(routeSegments.nth(0).locator(".segment-endpoint-flow")).toHaveText(/Example Garden\s*→\s*Example Bus Stop/)
@@ -1710,13 +1722,18 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect(mappedTransitStops).toHaveCount(3)
   await expect(mappedTransitStops.nth(1)).toContainText("Example Park Stop")
   await expect(mappedTransitStops.nth(1)).toContainText("reference point")
-  await expect(routeSegments.nth(2).locator(".transit-stop-source")).toHaveText("Synthetic browser fixture only · test-only")
+  await expect(routeSegments.nth(2).locator(".segment-transit-stops:not(.segment-source-route-stops) .transit-stop-source")).toHaveText("Synthetic browser fixture only · test-only")
   const relationStopOrder = routeSegments.nth(2).getByTestId("source-route-stop-order")
-  await expect(relationStopOrder.locator("summary")).toHaveText("Source route stop order · 4")
+  await expect(relationStopOrder.locator("summary")).toHaveText("Source route stop order · 5")
   await relationStopOrder.locator("summary").click()
-  await expect(relationStopOrder.locator("li")).toHaveCount(4)
-  await expect(relationStopOrder).toContainText("Stops for this journey segment and their map points are unconfirmed.")
-  await expect(relationStopOrder.locator("li").last()).toContainText("Synthetic Terminal")
+  await expect(relationStopOrder.locator("li")).toHaveCount(5)
+  await expect(relationStopOrder).toContainText("Mapped points are location references; which stops this journey segment uses is unconfirmed.")
+  await expect(relationStopOrder.locator("li").nth(3)).toContainText("Synthetic Terminal")
+  await expect(relationStopOrder.locator("li").nth(1)).toContainText("reference point")
+  await expect(relationStopOrder.locator("li").nth(1)).toContainText("OpenStreetMap stop/platform node")
+  await expect(relationStopOrder.locator("li").last()).toContainText("map point unconfirmed · Ambiguous exact-name match · 2 candidates · not plotted")
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/source-route-stops-desktop.png", fullPage: false })
+  if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/source-route-stops-mobile.png", fullPage: false })
   await relationStopOrder.locator("summary").click()
   await routeSegments.nth(2).locator(".segment-transit-stops:not(.segment-source-route-stops)").scrollIntoViewIfNeeded()
   if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/transit-stops-segment-desktop.png", fullPage: false })

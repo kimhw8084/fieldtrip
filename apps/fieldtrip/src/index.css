@@ -166,10 +166,12 @@ a { color: inherit; }
 .map-key-line.baseline { border-color: var(--soft-text); border-top-style: dashed; opacity: .7; }
 .map-key-unknown { width: 21px; flex: 0 0 21px; color: var(--soft-text); font-style: normal; text-align: center; opacity: .6; }
 .map-key-direction { width: 21px; flex: 0 0 21px; color: var(--foreground); font-size: 15px; font-style: normal; line-height: 1; text-align: center; }
+.map-key-stop-source { width: 10px; height: 10px; flex: 0 0 10px; border: 1.5px solid var(--soft-text); border-radius: 50%; background: var(--panel); }
 @media (max-width: 720px) {
   .map-geometry-key-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; padding-bottom: 6px; }
   .map-geometry-key-item { gap: 4px; font-size: 9px; white-space: nowrap; }
   .map-key-line, .map-key-unknown, .map-key-direction { width: 18px; flex-basis: 18px; }
+  .map-key-stop-source { width: 9px; height: 9px; flex-basis: 9px; }
 }
 .map-filter-strip { display: flex; gap: 3px; overflow-x: auto; padding: 5px 1px 3px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
 .map-filter-strip::-webkit-scrollbar { display: none; }

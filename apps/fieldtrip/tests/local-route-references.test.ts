@@ -312,6 +312,41 @@ describe("local route reference imports", () => {
     expect(saved.note).not.toContain("Older extract says no line geometry")
   })
 
+  it("imports source-route stop coordinates without treating them as journey-segment stops", () => {
+    const stops = [
+      { id: "osm-node:501", sequence: 1, name: "Synthetic Origin", coordinate: [10, 10] as [number, number], coordinateQuality: "reference" as const, sourceUrl: "https://www.openstreetmap.org/node/501", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v2 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+      { id: "osm-node:502", sequence: 2, name: "Synthetic Destination", coordinate: [10.01, 10.01] as [number, number], coordinateQuality: "reference" as const, sourceUrl: "https://www.openstreetmap.org/node/502", sourceName: "OpenStreetMap stop/platform node", sourceRevision: "v3 · 2026-01-01T00:00:00Z", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+      { id: "ambiguous-name-1", sequence: 3, name: "Synthetic Intermediate Stop", coordinate: null, coordinateQuality: "unknown" as const, sourceUrl: null, sourceName: "Ambiguous exact-name match · 2 candidates · not plotted", sourceRevision: null, attribution: null, license: null },
+    ]
+    const relationReference = {
+      ...reference,
+      mode: "rail" as const,
+      geometryModel: "transit" as const,
+      geometryDurationMinutes: null,
+      endpointSources: {
+        from: { kind: "osm_route_relation_stop" as const, osmNodeId: "501", routeRelationId: "relation:synthetic" },
+        to: { kind: "osm_route_relation_stop" as const, osmNodeId: "502", routeRelationId: "relation:synthetic" },
+      },
+      routeRelation: {
+        id: "relation:synthetic", name: "Synthetic line", ref: null, operator: "Synthetic operator", routeType: "train",
+        directionInItinerary: "forward", orderedStops: ["Synthetic Origin", "Synthetic Destination", "Synthetic Intermediate Stop"], transitStops: stops,
+        sourceUrl: "https://www.openstreetmap.org/relation/9001",
+      },
+    }
+    const transitBundle = localRouteReferencePackageSchema.parse({
+      schema: "fieldtrip-local-route-references/v1",
+      source: { ...source, profile: "mixed" },
+      references: [relationReference],
+    })
+    const scenario = mutableScenario()
+    scenario.days[0].legs[0].mode = "rail"
+    scenario.days[0].legs[0].segments[0].mode = "rail"
+    const result = applyLocalRouteReferencePackage(scenario, transitBundle)
+    expect(result.added).toBe(1)
+    expect(result.scenario.days[0].legs[0].segments[0].routeRelation?.transitStops).toEqual(stops)
+    expect(result.scenario.days[0].legs[0].segments[0].transitStops).toBeUndefined()
+  })
+
   it("applies only to the exact walk segment and preserves all schedule and service facts", () => {
     const scenario = mutableScenario()
     const before = structuredClone(scenario)
