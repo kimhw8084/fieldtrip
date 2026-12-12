@@ -51,12 +51,29 @@ describe("official MLIT rail corridor matching", () => {
     const result = findMlitRailRouteCandidates(fixture, "北駅", "南駅", "rail")
     if (result.status !== "matched") throw new Error("Expected fixture corridor candidates")
     const candidate = result.candidates[0]
+    const transitStops = [
+      {
+        id: "source-north", sequence: 1, name: "北駅", localName: "北駅", coordinate: [141.0, 43.0] as [number, number],
+        coordinateQuality: "verified" as const, sourceUrl: "https://example.org/stops", sourceName: "Source stops", sourceRevision: "fixture-v1",
+        attribution: null, license: null,
+      },
+      {
+        id: "source-south", sequence: 2, name: "南駅", localName: "南駅", coordinate: [141.02, 43.01] as [number, number],
+        coordinateQuality: "verified" as const, sourceUrl: "https://example.org/stops", sourceName: "Source stops", sourceRevision: "fixture-v1",
+        attribution: null, license: null,
+      },
+    ]
     const existing: Segment = {
       id: "planned-ride", kind: "ride", mode: "rail", fromPlaceId: "north", toPlaceId: "south",
       departure: "09:12", arrival: "09:38", durationMinutes: 26, durationStatus: "reference", distanceKm: 24.8,
       geometry: null, geometryQuality: "unknown", boardAt: "Sapporo · platform 7", exitAt: "Otaru · main exit",
       operatorPolicy: "Stroller folded in rush hour", sourceUrl: "https://example.org/booking", sourceName: "Family reservation",
-      note: "Reserved seats for four.",
+      routeRelation: {
+        id: "source-route", name: "Source route", ref: null, operator: "Source operator", routeType: "rail", directionInItinerary: "forward",
+        orderedStops: ["北駅", "南駅"], transitStops, journeyStopRange: { fromStopId: "source-north", toStopId: "source-south" },
+        sourceUrl: "https://example.org/route",
+      },
+      transitStops, note: "Reserved seats for four.",
     }
 
     const attached = attachMlitRailCorridorReference(existing, { id: "mlit-id", fromPlaceId: "north", toPlaceId: "south", mode: "rail" }, candidate)
@@ -70,6 +87,8 @@ describe("official MLIT rail corridor matching", () => {
     })
     expect(attached.note).toContain("Reserved seats for four.")
     expect(attached.note).toContain("Official rail corridor reference")
+    expect(attached.routeRelation).toEqual(existing.routeRelation)
+    expect(attached.transitStops).toEqual(transitStops)
   })
 
   it("keeps rail, subway and unsupported modes separate", () => {
@@ -144,7 +163,7 @@ describe("official MLIT rail corridor matching", () => {
     expect(matches.every((match) => match.originName === "北駅" && match.destinationName === "南駅")).toBe(true)
   })
 
-  it("matches source stop ranges before surrounding places when boarding and exit are unknown", () => {
+  it("matches qualified source stop ranges when explicit boarding and exit notes are not station names", () => {
     const places: Place[] = [
       { id: "museum", name: "Museum", localName: "Museum", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
       { id: "hotel", name: "Hotel", localName: "Hotel", coordinate: null, address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
@@ -156,7 +175,7 @@ describe("official MLIT rail corridor matching", () => {
     const segmentBase: Segment = {
       id: "unused", kind: "ride", mode: "metro", fromPlaceId: "museum", toPlaceId: "hotel",
       departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry: null,
-      geometryQuality: "unknown", boardAt: null, exitAt: null, operatorPolicy: null, sourceUrl: null, sourceName: null, note: "",
+      geometryQuality: "unknown", boardAt: "Museum pickup point", exitAt: "Hotel entrance", operatorPolicy: null, sourceUrl: null, sourceName: null, note: "",
     }
     const stationStops = [stop("north", 1, "北駅"), stop("south", 2, "南駅")]
     const rangeSegment: Segment = {

@@ -76,6 +76,7 @@ export function attachMlitRailCorridorReference(
     ? `${existing.note.trim()} ${mlitNote}`.slice(0, 2400)
     : `${candidate.note} ${mlitNote}`.slice(0, 2400)
   return {
+    ...(existing ?? {}),
     id: existing?.id ?? endpoints.id,
     kind: "ride",
     mode: endpoints.mode,
@@ -385,7 +386,7 @@ export function mlitStationPlaceId(placeId: string | null, stationName: string |
   return place && normalizeMlitStationName(place.localName ?? place.name) === normalizeMlitStationName(endpointName) ? placeId : null
 }
 
-function segmentEndpointNames(
+function segmentEndpointNamePairs(
   segment: Segment,
   fallback: { origin?: Place; destination?: Place } | undefined,
   placesById: Map<string, Place>,
@@ -400,11 +401,45 @@ function segmentEndpointNames(
   const journeyOrigin = rangeOrigin ?? (segmentStops.length > 1 ? segmentStops[0] : undefined)
   const journeyDestination = rangeDestination ?? (segmentStops.length > 1 ? segmentStops.at(-1) : undefined)
   const stationName = (stop: typeof rangeOrigin) => stop?.localName || stop?.name || null
-  const name = (stopName: string | null, journeyStopName: string | null, place: Place | undefined) => stopName ?? journeyStopName ?? (place?.localName ?? place?.name) ?? null
-  return {
-    originName: name(mlitStationEndpointName(segment.boardAt), stationName(journeyOrigin), originPlace ?? fallback?.origin),
-    destinationName: name(mlitStationEndpointName(segment.exitAt), stationName(journeyDestination), destinationPlace ?? fallback?.destination),
+  const explicitOrigin = mlitStationEndpointName(segment.boardAt)
+  const explicitDestination = mlitStationEndpointName(segment.exitAt)
+  const journeyOriginName = stationName(journeyOrigin)
+  const journeyDestinationName = stationName(journeyDestination)
+  const placeOrigin = (originPlace ?? fallback?.origin)?.localName ?? (originPlace ?? fallback?.origin)?.name ?? null
+  const placeDestination = (destinationPlace ?? fallback?.destination)?.localName ?? (destinationPlace ?? fallback?.destination)?.name ?? null
+  const candidates: Array<[string | null, string | null]> = [
+    [explicitOrigin, explicitDestination],
+    [explicitOrigin, journeyDestinationName],
+    [journeyOriginName, explicitDestination],
+    [journeyOriginName, journeyDestinationName],
+    [explicitOrigin, placeDestination],
+    [placeOrigin, explicitDestination],
+    [journeyOriginName, placeDestination],
+    [placeOrigin, journeyDestinationName],
+    [placeOrigin, placeDestination],
+  ]
+  const seen = new Set<string>()
+  return candidates.flatMap(([originName, destinationName]) => {
+    if (!originName || !destinationName) return []
+    const key = `${normalizeMlitStationName(originName)}:${normalizeMlitStationName(destinationName)}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{ originName, destinationName }]
+  })
+}
+
+function matchedMlitSegmentEndpoints(
+  network: MlitRailNetwork,
+  segment: Segment,
+  fallback: { origin?: Place; destination?: Place } | undefined,
+  placesById: Map<string, Place>,
+  mode: Segment["mode"],
+) {
+  for (const pair of segmentEndpointNamePairs(segment, fallback, placesById)) {
+    const match = findMlitRailRouteCandidates(network, pair.originName, pair.destinationName, mode)
+    if (match.status === "matched") return { ...pair, candidates: match.candidates }
   }
+  return null
 }
 
 export function resolveMlitRailRouteEndpointPlaces(day: Pick<DayPlan, "activities">, leg: RouteLeg, places: Place[]) {
@@ -419,14 +454,12 @@ export function findMlitRailDayRouteCandidates(network: MlitRailNetwork, day: Pi
     return leg.segments.flatMap((segment) => {
       const mode = segment.mode === "unknown" ? leg.mode : segment.mode
       if (mode !== "rail" && mode !== "metro") return []
-      const { originName, destinationName } = segmentEndpointNames(segment, fallbackEndpoints, placesById)
-      if (!originName || !destinationName) return []
-      const match = findMlitRailRouteCandidates(network, originName, destinationName, mode)
-      if (match.status !== "matched") return []
+      const match = matchedMlitSegmentEndpoints(network, segment, fallbackEndpoints, placesById, mode)
+      if (!match) return []
       const target = leg.segments.length === 1
         ? { kind: "leg" as const, legId: leg.id }
         : { kind: "leg-segment" as const, legId: leg.id, segmentId: segment.id }
-      return match.candidates.map((candidate) => ({ legId: leg.id, legLabel: leg.label, target, originName, destinationName, candidate }))
+      return match.candidates.map((candidate) => ({ legId: leg.id, legLabel: leg.label, target, originName: match.originName, destinationName: match.destinationName, candidate }))
     })
   })
   const activityMatches = day.activities.flatMap((activity) => {
@@ -437,17 +470,15 @@ export function findMlitRailDayRouteCandidates(network: MlitRailNetwork, day: Pi
         origin: placesById.get(activity.transport?.fromPlaceId ?? "") ?? undefined,
         destination: placesById.get(activity.transport?.toPlaceId ?? "") ?? undefined,
       }
-      const { originName, destinationName } = segmentEndpointNames(segment, fallbackEndpoints, placesById)
-      if (!originName || !destinationName) return []
-      const match = findMlitRailRouteCandidates(network, originName, destinationName, segment.mode)
-      if (match.status !== "matched") return []
+      const match = matchedMlitSegmentEndpoints(network, segment, fallbackEndpoints, placesById, segment.mode)
+      if (!match) return []
       const workId = `activity-segment:${activity.id}:${segment.id}`
       return match.candidates.map((candidate) => ({
         legId: workId,
         legLabel: activity.title,
         target: { kind: "activity-segment" as const, activityId: activity.id, segmentId: segment.id },
-        originName,
-        destinationName,
+        originName: match.originName,
+        destinationName: match.destinationName,
         candidate,
       }))
     })
