@@ -1590,6 +1590,7 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const firstPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-a"]')
   const secondPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-b"]')
   const thirdPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-c"]')
+  const intermediateStopMarker = page.locator('.map-place-hit[data-place-id="pdx-stop"]')
   await expect(firstPlaceMarker).toHaveAttribute("data-stop-order", "1")
   await expect(firstPlaceMarker).toHaveAttribute("data-visit-count", "3")
   await expect(firstPlaceMarker.locator(".map-place-repeat-count")).toHaveText("×3")
@@ -1597,6 +1598,8 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect(firstPlaceMarker).toHaveAttribute("aria-label", /Day 1 · Stop 01: Example Garden/)
   await expect(firstPlaceMarker).toHaveAttribute("data-stop-day-id", "day:portland-1")
   await expect(thirdPlaceMarker).toHaveAttribute("data-stop-order", "3")
+  await expect(intermediateStopMarker).toHaveAttribute("data-visit-count", "1")
+  expect(await intermediateStopMarker.getAttribute("data-stop-order")).toBeNull()
   // Skipping the second stop replans it later; its pin follows the updated itinerary sequence.
   await expect(secondPlaceMarker).toHaveAttribute("data-stop-order", "3")
   await expect(secondPlaceMarker).toHaveAttribute("data-stop-day-id", "day:portland-4")

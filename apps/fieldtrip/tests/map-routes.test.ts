@@ -55,6 +55,26 @@ describe("segment-level map geometry", () => {
     ])
   })
 
+  it("does not count intermediate boarding or transfer places as itinerary visits", () => {
+    const origin = { id: "activity-a", placeId: "place-a", status: "planned" } as Activity
+    const destination = { id: "activity-b", placeId: "place-b", status: "planned" } as Activity
+    const journey = {
+      ...leg,
+      fromActivityId: origin.id,
+      toActivityId: destination.id,
+      segments: [
+        { ...first, id: "walk-to-stop", fromPlaceId: "place-a", toPlaceId: "boarding-stop" },
+        { ...transfer, id: "wait-at-stop", fromPlaceId: "boarding-stop", toPlaceId: "boarding-stop" },
+        { ...first, id: "ride-from-stop", fromPlaceId: "boarding-stop", toPlaceId: "place-b" },
+      ],
+    }
+    const mapped = mapStopOrderByPlaceId([{ ...day, activities: [origin, destination], legs: [journey] }])
+
+    expect(mapped.get("place-a")).toMatchObject({ order: 1 })
+    expect(mapped.get("place-b")).toMatchObject({ order: 2 })
+    expect(mapped.has("boarding-stop")).toBe(false)
+  })
+
   it("does not present an unrecorded connection as a transfer", () => {
     const unknownConnector: Segment = { ...missing, id: "unknown-connector", mode: "unknown", kind: "transfer" }
     expect(routeJourneyLabel([unknownConnector], "en")).toBe("Journey not recorded")

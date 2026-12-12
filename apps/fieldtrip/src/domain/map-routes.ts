@@ -233,10 +233,10 @@ export function mapStopOrderByPlaceId(days: DayPlan[]): Map<string, { dayId: str
     for (const leg of day.legs) {
       const originOrder = activityOrderById.get(leg.fromActivityId)
       const destinationOrder = activityOrderById.get(leg.toActivityId)
-      for (const segment of leg.segments) {
-        include(segment.fromPlaceId, day.id, originOrder ?? 0)
-        include(segment.toPlaceId, day.id, destinationOrder ?? 0)
-      }
+      const firstSegment = leg.segments[0]
+      const lastSegment = leg.segments.at(-1)
+      if (firstSegment) include(firstSegment.fromPlaceId, day.id, originOrder ?? 0)
+      if (lastSegment) include(lastSegment.toPlaceId, day.id, destinationOrder ?? 0)
     }
   }
   return order
