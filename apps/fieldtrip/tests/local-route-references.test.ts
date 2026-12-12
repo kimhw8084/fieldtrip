@@ -401,7 +401,7 @@ describe("local route reference imports", () => {
     expect(segment.geometryQuality).toBe("unknown")
   })
 
-  it("draws only a dotted sourced-stop connector when a transit trace misses the known places", () => {
+  it("prefers directed sourced transit stops to surrounding places and draws only a schematic when the trace misses those stops", () => {
     const places: Place[] = [
       { id: "place-a", name: "Origin", localName: null, coordinate: [0, 0], coordinateKind: "facility_proxy", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
       { id: "place-b", name: "Destination", localName: null, coordinate: [0.01, 0.01], coordinateKind: "representative_point", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
@@ -409,6 +409,7 @@ describe("local route reference imports", () => {
     const referenceWithStopEvidence = {
       ...reference,
       mode: "metro" as const,
+      geometryDirection: "forward" as const,
       geometryModel: "transit" as const,
       endpointSources: {
         from: { kind: "osm_route_relation_stop" as const, osmNodeId: "101", routeRelationId: "relation:synthetic" },
@@ -432,27 +433,47 @@ describe("local route reference imports", () => {
     const result = applyLocalRouteReferencePackage(scenario, metroBundle, places)
     const segment = result.scenario.days[0].legs[0].segments[0]
 
-    expect(result.added).toBe(0)
+    expect(result.added).toBe(1)
     expect(result.unmatched).toBe(0)
-    expect(result.geometryRejected).toBe(1)
-    expect(result.schematicAdded).toBe(1)
+    expect(result.geometryRejected).toBe(0)
+    expect(result.schematicAdded).toBe(0)
     expect(result.routeDetailsAdded).toBe(1)
     expect(result.guidanceAdded).toBe(1)
     expect(segment.geometry).toEqual([[10, 10], [10.01, 10.01]])
-    expect(segment.geometryQuality).toBe("schematic")
+    expect(segment.geometryQuality).toBe("reference")
     expect(segment.geometrySourceModel).toBe("transit")
-    expect(segment.geometryDistanceKm).toBeNull()
-    expect(segment.geometryDurationMinutes).toBeNull()
-    expect(segment.geometryEndpointSnapMeters).toBeNull()
+    expect(segment.geometryDistanceKm).toBe(1.2)
+    expect(segment.geometryDurationMinutes).toBe(16)
+    expect(segment.geometryEndpointSnapMeters).toEqual({ from: 18, to: 24 })
     expect(segment.routeRelation?.journeyStopRange).toEqual({ fromStopId: "osm-node:101", toStopId: "osm-node:102" })
     expect(segment.boardAt).toBe("Synthetic Origin")
     expect(segment.exitAt).toBe("Synthetic Destination")
 
     const reapplied = applyLocalRouteReferencePackage(result.scenario, metroBundle, places)
     expect(reapplied.schematicAdded).toBe(0)
-    expect(reapplied.geometryRejected).toBe(1)
-    expect(reapplied.alreadyApplied).toBe(1)
+    expect(reapplied.geometryRejected).toBe(0)
+    expect(reapplied.added).toBe(0)
+    expect(reapplied.updated).toBe(0)
     expect(reapplied.scenario.days[0].legs[0].segments[0].geometry).toEqual([[10, 10], [10.01, 10.01]])
+
+    const pathMissingStops = localRouteReferencePackageSchema.parse({
+      ...metroBundle,
+      references: [{
+        ...referenceWithStopEvidence,
+        coordinates: [[20, 20], [20.01, 20.01]],
+      }],
+    })
+    const fallbackScenario = mutableScenario()
+    fallbackScenario.days[0].legs[0].mode = "metro"
+    fallbackScenario.days[0].legs[0].segments[0].mode = "metro"
+    const fallback = applyLocalRouteReferencePackage(fallbackScenario, pathMissingStops, places)
+    const fallbackSegment = fallback.scenario.days[0].legs[0].segments[0]
+    expect(fallback.geometryRejected).toBe(1)
+    expect(fallback.schematicAdded).toBe(1)
+    expect(fallbackSegment.geometryQuality).toBe("schematic")
+    expect(fallbackSegment.geometry).toEqual([[10, 10], [10.01, 10.01]])
+    expect(fallbackSegment.geometryDistanceKm).toBeNull()
+    expect(fallbackSegment.geometryDurationMinutes).toBeNull()
   })
 
   it("leaves a verified route protected and reports a nonmatching route without changing the scenario", () => {

@@ -679,6 +679,18 @@ test("local route references are applied to a working plan without changing the 
     segment.toPlaceId = "pdx-b"
     segment.geometry = null
     segment.geometryQuality = "unknown"
+    const metroLeg = structuredClone(leg)
+    metroLeg.id = "synthetic-metro-leg"
+    metroLeg.mode = "metro"
+    metroLeg.label = "Synthetic metro stop connection"
+    metroLeg.legacySource = { sourceRouteId: "synthetic-metro-route-1", sourceRouteIndex: 1 }
+    const metroSegment = (metroLeg.segments as Array<Record<string, unknown>>)[0]
+    metroSegment.id = "synthetic-metro-segment"
+    metroSegment.mode = "metro"
+    metroSegment.kind = "ride"
+    metroSegment.geometry = null
+    metroSegment.geometryQuality = "unknown"
+    ;((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>).push(metroLeg)
     const preservedWorking = structuredClone(baseline) as Record<string, unknown>
     preservedWorking.id = "existing-working-plan"
     preservedWorking.name = "Working plan"
@@ -709,7 +721,7 @@ test("local route references are applied to a working plan without changing the 
       pbfSha256: "a".repeat(64),
       routingGraphManifestSha256: "b".repeat(64),
       routingEngine: "Synthetic routing fixture",
-      profile: "pedestrian",
+      profile: "mixed",
       method: "Synthetic test data only.",
       limits: "Not travel guidance.",
     },
@@ -730,6 +742,36 @@ test("local route references are applied to a working plan without changing the 
         from: { kind: "package_sourced_point", coordinateStatus: "sourced_representative_point" },
         to: { kind: "package_sourced_point", coordinateStatus: "sourced_representative_point" },
       },
+    }, {
+      date: "2027-03-11",
+      sourceRouteIndex: 1,
+      sourceRouteId: "synthetic-metro-route-1",
+      fromPlaceId: "pdx-a",
+      toPlaceId: "pdx-b",
+      mode: "metro",
+      geometryQuality: "reference",
+      geometryDirection: "forward",
+      geometryModel: "transit",
+      coordinates: [[10, 10], [10.01, 10.01]],
+      endpointSnapMeters: { from: 0, to: 0 },
+      endpointSources: {
+        from: { kind: "osm_route_relation_stop", osmNodeId: "1001", routeRelationId: "relation:synthetic-metro" },
+        to: { kind: "osm_route_relation_stop", osmNodeId: "1002", routeRelationId: "relation:synthetic-metro" },
+      },
+      routeRelation: {
+        id: "relation:synthetic-metro",
+        name: "Synthetic Metro",
+        ref: "M1",
+        operator: "Synthetic Transit",
+        routeType: "subway",
+        directionInItinerary: "forward",
+        orderedStops: ["Sourced Origin Station", "Sourced Exit Station"],
+        transitStops: [
+          { id: "osm-node:1001", sequence: 1, name: "Sourced Origin Station", localName: null, coordinate: [10, 10], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/1001", sourceName: "OSM station node", sourceRevision: "test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+          { id: "osm-node:1002", sequence: 2, name: "Sourced Exit Station", localName: null, coordinate: [10.01, 10.01], coordinateQuality: "reference", sourceUrl: "https://www.openstreetmap.org/node/1002", sourceName: "OSM station node", sourceRevision: "test-only", attribution: "© OpenStreetMap contributors", license: "ODbL 1.0" },
+        ],
+        sourceUrl: "https://www.openstreetmap.org/relation/1000",
+      },
     }],
   }
   await page.getByLabel("Import local route references").setInputFiles({
@@ -737,7 +779,7 @@ test("local route references are applied to a working plan without changing the 
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(routePackage)),
   })
-  await expect(page.locator(".local-route-reference-import [role=status]")).toContainText("Local OSM references · 1 added")
+  await expect(page.locator(".local-route-reference-import [role=status]")).toContainText("Local OSM references · 2 added")
 
   const saved = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
@@ -762,15 +804,31 @@ test("local route references are applied to a working plan without changing the 
     const baselineSegment = (baselineLeg.segments as Array<Record<string, unknown>>)[0]
     const workingSegment = (workingLeg.segments as Array<Record<string, unknown>>)[0]
     const preservedSegment = (preservedLeg.segments as Array<Record<string, unknown>>)[0]
+    const getMetroSegment = (scenario: Record<string, unknown>) => {
+      const day = (scenario.days as Array<Record<string, unknown>>)[0]
+      const metroLeg = (day.legs as Array<Record<string, unknown>>).find((item) => item.id === "synthetic-metro-leg")!
+      return (metroLeg.segments as Array<Record<string, unknown>>)[0]
+    }
+    const baselineMetroSegment = getMetroSegment(baseline)
+    const workingMetroSegment = getMetroSegment(working)
+    const preservedMetroSegment = getMetroSegment(preservedWorking)
     return {
       baseline: { immutable: baseline.immutable, quality: baselineSegment.geometryQuality, geometry: baselineSegment.geometry },
       working: { name: working.name, immutable: working.immutable, quality: workingSegment.geometryQuality, geometry: workingSegment.geometry, source: workingSegment.geometrySourceUrl, duration: workingSegment.durationMinutes },
       preserved: { name: preservedWorking.name, quality: preservedSegment.geometryQuality, geometry: preservedSegment.geometry },
+      metro: {
+        baseline: { quality: baselineMetroSegment.geometryQuality, geometry: baselineMetroSegment.geometry },
+        working: { quality: workingMetroSegment.geometryQuality, geometry: workingMetroSegment.geometry, source: workingMetroSegment.geometrySourceUrl, direction: workingMetroSegment.geometryDirection, distance: workingMetroSegment.geometryDistanceKm, duration: workingMetroSegment.geometryDurationMinutes },
+        preserved: { quality: preservedMetroSegment.geometryQuality, geometry: preservedMetroSegment.geometry },
+      },
     }
   })
   expect(saved.baseline).toEqual({ immutable: true, quality: "unknown", geometry: null })
   expect(saved.working).toMatchObject({ name: "Working plan", immutable: false, quality: "reference", geometry: [[-122.681, 45.52], [-122.685, 45.524]], source: "https://example.com/synthetic-map", duration: 12 })
   expect(saved.preserved).toEqual({ name: "Working plan", quality: "unknown", geometry: null })
+  expect(saved.metro.baseline).toEqual({ quality: "unknown", geometry: null })
+  expect(saved.metro.working).toEqual({ quality: "reference", geometry: [[10, 10], [10.01, 10.01]], source: "https://www.openstreetmap.org/relation/1000", direction: "forward", distance: null, duration: null })
+  expect(saved.metro.preserved).toEqual({ quality: "unknown", geometry: null })
 })
 
 test.describe("travel intelligence interactions", () => {

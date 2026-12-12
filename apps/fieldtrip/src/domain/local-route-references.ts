@@ -374,6 +374,21 @@ function referenceMatchesKnownPlaceEndpoints(
 ) {
   const coordinates = reference.coordinates
   if (!coordinates?.length) return true
+  const explicitStopRange = reference.geometryModel === "transit" &&
+      reference.geometryDirection !== "unknown"
+    ? exactTransitJourneyStopRange(reference)
+    : null
+  if (explicitStopRange && reference.routeRelation?.transitStops) {
+    const stops = reference.routeRelation.transitStops
+    const from = stops.find((stop) => stop.id === explicitStopRange.fromStopId)
+    const to = stops.find((stop) => stop.id === explicitStopRange.toStopId)
+    if (from?.coordinate && to?.coordinate) {
+      const first = coordinates[0]
+      const last = coordinates.at(-1)!
+      return coordinateGapMeters(first, from.coordinate) <= 120 &&
+        coordinateGapMeters(last, to.coordinate) <= 120
+    }
+  }
   const from = places.find((place) => place.id === reference.fromPlaceId)?.coordinate ?? null
   const to = places.find((place) => place.id === reference.toPlaceId)?.coordinate ?? null
   if (!from && !to) return true

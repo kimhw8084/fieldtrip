@@ -1196,7 +1196,7 @@ export default function App() {
       const outcomes = [
         preview.alreadyApplied ? `${preview.alreadyApplied} already applied` : "",
         preview.protected ? `${preview.protected} existing routes protected` : "",
-        preview.geometryRejected ? `${preview.geometryRejected} route shape${preview.geometryRejected === 1 ? "" : "s"} withheld because the trace does not reach a known place endpoint` : "",
+          preview.geometryRejected ? `${preview.geometryRejected} route shape${preview.geometryRejected === 1 ? "" : "s"} withheld because the trace does not reach the sourced journey endpoints` : "",
         preview.unmatched ? `${preview.unmatched} unmatched` : "",
       ].filter(Boolean)
       return outcomes.length ? `No changes. ${outcomes.join(" · ")}.` : "No matching route references were found; the trip was not changed."
@@ -1212,7 +1212,7 @@ export default function App() {
       applied.schematicAdded ? `${applied.schematicAdded} dotted schematic connector${applied.schematicAdded === 1 ? "" : "s"} added; actual transit path unknown` : "",
       applied.guidanceAdded ? `${applied.guidanceAdded} operator guidance record${applied.guidanceAdded === 1 ? "" : "s"} added` : "",
       applied.routeDetailsAdded ? `${applied.routeDetailsAdded} sourced route detail${applied.routeDetailsAdded === 1 ? "" : "s"} added` : "",
-      applied.geometryRejected ? `${applied.geometryRejected} route shape${applied.geometryRejected === 1 ? "" : "s"} withheld because known place endpoints do not match` : "",
+      applied.geometryRejected ? `${applied.geometryRejected} route shape${applied.geometryRejected === 1 ? "" : "s"} withheld because the trace does not reach the sourced journey endpoints` : "",
     ].filter(Boolean)
     announce(`${announcement.join("; ")} in a working scenario. Baseline and timetable facts are unchanged.`)
     const outcomes = [
@@ -1221,7 +1221,7 @@ export default function App() {
       applied.schematicAdded ? `${applied.schematicAdded} dotted schematic connector${applied.schematicAdded === 1 ? "" : "s"} added · actual transit path unknown` : "",
       applied.guidanceAdded ? `${applied.guidanceAdded} operator guidance record${applied.guidanceAdded === 1 ? "" : "s"} added` : "",
       applied.routeDetailsAdded ? `${applied.routeDetailsAdded} sourced route detail${applied.routeDetailsAdded === 1 ? "" : "s"} added` : "",
-      applied.geometryRejected ? `${applied.geometryRejected} route shape${applied.geometryRejected === 1 ? "" : "s"} withheld because known place endpoints do not match` : "",
+      applied.geometryRejected ? `${applied.geometryRejected} route shape${applied.geometryRejected === 1 ? "" : "s"} withheld because the trace does not reach the sourced journey endpoints` : "",
       applied.alreadyApplied ? `${applied.alreadyApplied} already applied` : "",
       applied.protected ? `${applied.protected} existing routes protected` : "",
       applied.unmatched ? `${applied.unmatched} unmatched` : "",
