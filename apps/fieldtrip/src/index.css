@@ -669,6 +669,7 @@ a { color: inherit; }
 .place-resolution-candidate > div { display: grid; gap: 3px; min-width: 0; }
 .place-resolution-candidate strong { overflow-wrap: anywhere; font-size: var(--ft-type-caption); font-weight: 580; }
 .place-resolution-candidate small, .place-resolution-candidate a { color: var(--soft-text); font-size: var(--ft-type-micro); overflow-wrap: anywhere; }
+.place-resolution-candidate .place-source-note { color: var(--text); line-height: 1.45; }
 .place-resolution-candidate a { width: fit-content; }
 .place-resolution-candidate button { min-height: 38px; }
 .walking-route-batch > button { width: fit-content; }

@@ -14,6 +14,7 @@ export interface PlaceResolutionCandidate {
   category: string | null
   type: string | null
   sourceUrl: string | null
+  sourceNote?: string
   sourceName?: string | null
   matchedNames?: string[]
   referenceFile?: string
@@ -189,6 +190,14 @@ function safeReferenceUrl(properties: Record<string, unknown>): string | null {
   return null
 }
 
+function referenceNote(properties: Record<string, unknown>): string | undefined {
+  for (const key of ["source_note", "coordinate_note", "quality_note", "provenance_note"]) {
+    const value = properties[key]
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 1000)
+  }
+  return undefined
+}
+
 function geoJsonPointFeatures(payload: unknown): Record<string, unknown>[] {
   const collection = record(payload)
   if (!collection || (collection.type !== "FeatureCollection" && !Array.isArray(collection.features))) return []
@@ -231,6 +240,7 @@ export function buildPlaceResolutionReferenceIndex(
         category: typeof properties.category === "string" ? properties.category.slice(0, 120) : typeof properties.kind === "string" ? properties.kind.slice(0, 120) : null,
         type: typeof properties.type === "string" ? properties.type.slice(0, 120) : null,
         sourceUrl: safeReferenceUrl(properties) ?? (osmReference ? `https://www.openstreetmap.org/${osmReference.type}/${osmReference.id}` : null),
+        ...(referenceNote(properties) ? { sourceNote: referenceNote(properties) } : {}),
         sourceName: file.file,
         matchedNames: names,
         referenceFile: file.file,
@@ -389,6 +399,7 @@ export function automaticReferencePlaceResolutionCandidate(
 
 export function isValidPlaceResolutionCandidate(candidate: PlaceResolutionCandidate): boolean {
   if (candidate.address !== undefined && (typeof candidate.address !== "string" || !candidate.address.trim() || candidate.address.length > 800)) return false
+  if (candidate.sourceNote !== undefined && (typeof candidate.sourceNote !== "string" || !candidate.sourceNote.trim() || candidate.sourceNote.length > 1000)) return false
   if (!validCoordinate(candidate.coordinate) || (candidate.sourceUrl !== null && safeHttpsUrl(candidate.sourceUrl) !== candidate.sourceUrl)) return false
   if (candidate.sourceKind === "openstreetmap") {
     return (candidate.osmType === "node" || candidate.osmType === "way" || candidate.osmType === "relation")
@@ -426,7 +437,7 @@ export function readPlaceResolutionCache(storage: Pick<Storage, "getItem">, endp
       if (!entry || !(entry.osmType === "node" || entry.osmType === "way" || entry.osmType === "relation") || typeof entry.osmId !== "number" || !Number.isSafeInteger(entry.osmId) || !Array.isArray(entry.coordinate) || typeof entry.displayName !== "string" || typeof entry.sourceUrl !== "string") throw new Error()
       const coordinate = entry.coordinate as unknown[]
       if (coordinate.length !== 2 || typeof coordinate[0] !== "number" || typeof coordinate[1] !== "number" || !validCoordinate([coordinate[0], coordinate[1]])) throw new Error()
-      const parsedCandidate: PlaceResolutionCandidate = { sourceKind: "openstreetmap", osmType: entry.osmType as PlaceResolutionCandidate["osmType"], osmId: entry.osmId, coordinate: [coordinate[0], coordinate[1]] as PlaceCoordinate, displayName: entry.displayName, ...(typeof entry.address === "string" ? { address: entry.address } : {}), category: typeof entry.category === "string" ? entry.category : null, type: typeof entry.type === "string" ? entry.type : null, sourceUrl: entry.sourceUrl }
+      const parsedCandidate: PlaceResolutionCandidate = { sourceKind: "openstreetmap", osmType: entry.osmType as PlaceResolutionCandidate["osmType"], osmId: entry.osmId, coordinate: [coordinate[0], coordinate[1]] as PlaceCoordinate, displayName: entry.displayName, ...(typeof entry.address === "string" ? { address: entry.address } : {}), ...(typeof entry.sourceNote === "string" ? { sourceNote: entry.sourceNote } : {}), category: typeof entry.category === "string" ? entry.category : null, type: typeof entry.type === "string" ? entry.type : null, sourceUrl: entry.sourceUrl }
       if (!isValidPlaceResolutionCandidate(parsedCandidate)) throw new Error()
       return parsedCandidate
     })
@@ -469,7 +480,7 @@ export function applyPlaceCoordinateCandidate(place: Place, candidate: PlaceReso
       observedAt,
       validUntil: null,
       status: "unverified",
-      note: `Selected place match: ${candidate.displayName}. ${candidate.sourceKind === "local_reference" ? `Imported from ${candidate.referenceFile} (SHA-256 ${candidate.referenceSha256}). ` : ""}Representative point only; this does not confirm a venue entrance, route, schedule, or current access.`,
+      note: `Selected place match: ${candidate.displayName}. ${candidate.sourceKind === "local_reference" ? `Imported from ${candidate.referenceFile} (SHA-256 ${candidate.referenceSha256}). ` : ""}${candidate.sourceNote ? `Source note (unverified): ${candidate.sourceNote} ` : ""}Representative point only; this does not confirm a venue entrance, route, schedule, or current access.`,
     }, ...(addressEvidence ? [addressEvidence] : [])],
   }
 }

@@ -1030,7 +1030,7 @@ test("attached GeoJSON point sources resolve exact places without an external pr
       features: [{
         type: "Feature", id: "museum-point",
         geometry: { type: "Point", coordinates: [-122.667, 45.515] },
-        properties: { name: "Example Children's Museum", source: "https://official.example/museum", map: "https://www.google.com/maps/search/?api=1" },
+        properties: { name: "Example Children's Museum", source: "https://official.example/museum", source_note: "Official venue point; entrance not confirmed.", map: "https://www.google.com/maps/search/?api=1" },
       }],
     })),
   })
@@ -1060,6 +1060,7 @@ test("attached GeoJSON point sources resolve exact places without an external pr
       evidenceStatus: evidence.status,
       evidenceSource: evidence.sourceUrl,
       evidenceNotesLocalHash: String(evidence.note).includes("point-references.geojson") && String(evidence.note).includes("SHA-256"),
+      evidenceRetainsSourceNote: String(evidence.note).includes("Source note (unverified): Official venue point; entrance not confirmed."),
       sourceBundleCount: (trip.sourceBundles as unknown[]).length,
       baselineImmutable: baseline.immutable,
     }
@@ -1070,10 +1071,84 @@ test("attached GeoJSON point sources resolve exact places without an external pr
     evidenceStatus: "unverified",
     evidenceSource: "https://official.example/museum",
     evidenceNotesLocalHash: true,
+    evidenceRetainsSourceNote: true,
     sourceBundleCount: 1,
     baselineImmutable: true,
   })
   if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("local-geojson-place-resolution.png"), fullPage: true })
+})
+
+test("keeps source uncertainty visible during manual place-candidate review", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  const languageButton = page.locator(".language-button")
+  if ((await languageButton.innerText()).trim() === "EN") await activate(page, languageButton)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const place = (trip.places as Array<Record<string, unknown>>).find((item) => item.id === "pdx-c")!
+    place.coordinate = null
+    place.coordinateKind = null
+    await new Promise<void>((resolveWrite, rejectDb) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put({ ...store, id: "root" })
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectDb(transaction.error)
+      transaction.onabort = () => rejectDb(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await activate(page, page.getByRole("button", { name: /Trip tools and library|More/ }).last())
+  await activate(page, page.getByRole("button", { name: "Add source file" }))
+  await page.locator('input[aria-label="Add a source file"]').setInputFiles({
+    name: "ambiguous-point-references.geojson",
+    mimeType: "application/geo+json",
+    buffer: Buffer.from(JSON.stringify({
+      type: "FeatureCollection",
+      features: [
+        { type: "Feature", id: "venue-point", geometry: { type: "Point", coordinates: [-122.667, 45.515] }, properties: { name: "Example Children's Museum", source_note: "Reference point only; visitor entrance not confirmed." } },
+        { type: "Feature", id: "nearby-point", geometry: { type: "Point", coordinates: [-122.666, 45.516] }, properties: { name: "Example Children's Museum", source_note: "Nearby candidate; not independently verified." } },
+      ],
+    })),
+  })
+  await expect(page.locator(".toast-message")).toContainText("Attached 1 source files")
+  await activate(page, page.getByRole("button", { name: /Find 1 unresolved place/ }))
+  await expect(page.locator(".toast-message")).toHaveCount(0)
+  const candidateReview = page.locator(".place-resolution-group")
+  await expect(candidateReview).toContainText("Needs review")
+  await expect(candidateReview.locator(".place-resolution-candidate")).toHaveCount(2)
+  await expect(candidateReview.locator(".place-source-note").first()).toContainText("Source note · unverified: Reference point only; visitor entrance not confirmed.")
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("source-note-candidate-review-mobile.png"), fullPage: true })
+  await activate(page, candidateReview.locator(".place-resolution-candidate button").first())
+  const selected = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const place = (trip.places as Array<Record<string, unknown>>).find((item) => item.id === "pdx-c")!
+    const evidence = (place.evidence as Array<Record<string, unknown>>).find((item) => item.field === "coordinate")!
+    return { coordinate: place.coordinate, evidenceStatus: evidence.status, notePreserved: String(evidence.note).includes("Source note (unverified): Reference point only; visitor entrance not confirmed.") }
+  })
+  expect(selected).toEqual({ coordinate: [-122.667, 45.515], evidenceStatus: "unverified", notePreserved: true })
 })
 
 test("service-worker upgrade removes the previous shell cache before claiming the new shell", async ({ page }) => {
