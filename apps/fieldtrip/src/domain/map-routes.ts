@@ -367,6 +367,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
   const features: Feature<LineString, MapRouteProperties>[] = []
   for (const day of days) {
     const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
+    const visibleDayIndex = days.findIndex((item) => item.id === day.id)
     const dayColor = routePalette[paletteIndex % routePalette.length]
     for (const [legIndex, leg] of day.legs.entries()) {
       const drawable = usableSegments(leg.segments)
@@ -388,7 +389,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             directional: geometryHasForwardDirection(segment),
             color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
             weight: leg.id === selectedLegId ? 6 : 3.5,
-            offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4 + (scenarioRole === "baseline" ? 4 : 0),
+            offset: (visibleDayIndex - (days.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
         })
@@ -415,7 +416,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             directional: geometryHasForwardDirection(segment),
             color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
             weight: activity.id === selectedActivityId ? 6 : 3.5,
-            offset: (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (activityIndex - (segmentActivities.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
+            offset: (visibleDayIndex - (days.length - 1) / 2) * 2.5 + (activityIndex - (segmentActivities.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
         })

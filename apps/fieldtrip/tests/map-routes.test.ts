@@ -190,9 +190,12 @@ describe("segment-level map geometry", () => {
 
   it("keeps a date's route identity color when other days are filtered out", () => {
     const otherDay = { ...day, id: "day-b", date: "2027-01-02", legs: [{ ...leg, id: "leg-b" }] }
-    const all = buildMapRouteFeatures([day, otherDay], null, null)
-    const filtered = buildMapRouteFeatures([otherDay], null, null, [day, otherDay])
-    expect(filtered.features[0].properties?.color).toBe(all.features.at(-1)?.properties?.color)
+    const thirdDay = { ...day, id: "day-c", date: "2027-01-03", legs: [{ ...leg, id: "leg-c" }] }
+    const all = buildMapRouteFeatures([day, otherDay, thirdDay], null, null)
+    const filtered = buildMapRouteFeatures([thirdDay], null, null, [day, otherDay, thirdDay])
+    const allThirdDay = all.features.find((feature) => feature.properties?.dayId === thirdDay.id)
+    expect(filtered.features[0].properties?.color).toBe(allThirdDay?.properties?.color)
+    expect(filtered.features[0].properties?.offset).toBe(0)
   })
 
   it("can color each route by its travel mode without changing day identity colors", () => {

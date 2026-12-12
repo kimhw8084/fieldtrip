@@ -259,7 +259,8 @@ function routeLabelGeoJson(days: DayPlan[], map: MapLibreMap | undefined, select
         const labelTitle = leg.segments.length > 1 ? `${segmentIndex + 1}/${leg.segments.length} · ${segment.mode}` : leg.label
         const label = `${labelTitle}${part && leg.segments.length === 1 ? part : ""}${endpoints ? ` · ${endpoints}` : ""}\n${timingLabel}\n${routeSegmentGeometryLabel(segment, locale)}${boarding ? `\n${boarding}` : ""}`
         let anchor: [number, number] | null = coordinates[coordinateIndex]
-        const lineOffset = (paletteIndex - (paletteDays.length - 1) / 2) * 2.5 + (day.legs.indexOf(leg) - (day.legs.length - 1) / 2) * 1.4
+        const visibleDayIndex = days.findIndex((item) => item.id === day.id)
+        const lineOffset = (visibleDayIndex - (days.length - 1) / 2) * 2.5 + (day.legs.indexOf(leg) - (day.legs.length - 1) / 2) * 1.4
         if (map && coordinates.length > 1 && lineOffset !== 0) {
           const before = map.project(coordinates[Math.max(0, coordinateIndex - 1)])
           const after = map.project(coordinates[Math.min(coordinates.length - 1, coordinateIndex + 1)])
@@ -579,6 +580,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const [showAllRoutes, setShowAllRoutes] = useState(false)
   const routeTrayRef = useRef<HTMLDivElement>(null)
   const sourceDays = useMemo(() => allDays?.length ? allDays : [day], [allDays, day])
+  const paletteDays = useMemo(() => allDays?.length ? allDays : contextDays?.length ? contextDays : [day], [allDays, contextDays, day])
   const contextKey = (contextDays ?? [day]).map((item) => item.id).join("|")
   const sourceDayKey = sourceDays.map((item) => item.id).join("|")
   const visibleMapDayIds = dayFilterState.sourceKey === sourceDayKey ? dayFilterState.ids : null
@@ -597,7 +599,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     return [...new Set(segments.map((segment) => segment.mode))].sort()
   }, [sourceDays, comparisonVisibleDays])
   const shownDaysRef = useRef(shownDays)
-  const sourceDaysRef = useRef(sourceDays)
+  const paletteDaysRef = useRef(paletteDays)
   const activePlaces = useMemo(() => {
     const mappedDays = [...shownDays, ...comparisonVisibleDays]
     const ids = new Set(mappedDays.flatMap((shownDay) => [
@@ -620,14 +622,14 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const baselineGeojson = useMemo(() => comparisonVisibleDays.length ? buildMapRouteFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline") : null, [comparisonDays, comparisonVisibleDays])
   const visibleBaselineGeometryCount = baselineGeojson?.features.filter((feature) => visibleModes === null || (typeof feature.properties?.mode === "string" && visibleModes.includes(feature.properties.mode))).length ?? 0
   const geojson = useMemo(() => {
-    const active = buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays, "active", routeColorBy)
+    const active = buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId, paletteDays, "active", routeColorBy)
     return baselineGeojson ? { ...active, features: [...baselineGeojson.features, ...active.features] } : active
-  }, [shownDays, selectedLegId, selectedActivityId, sourceDays, baselineGeojson, routeColorBy])
+  }, [shownDays, selectedLegId, selectedActivityId, paletteDays, baselineGeojson, routeColorBy])
   const transitStopGeojson = useMemo(() => {
-    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, sourceDays, "active", routeColorBy, locale)
+    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, paletteDays, "active", routeColorBy, locale)
     const baseline = comparisonVisibleDays.length ? buildMapTransitStopFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline", routeColorBy, locale) : null
     return baseline ? { ...active, features: [...baseline.features, ...active.features] } : active
-  }, [shownDays, selectedLegId, selectedActivityId, sourceDays, comparisonVisibleDays, comparisonDays, routeColorBy, locale])
+  }, [shownDays, selectedLegId, selectedActivityId, paletteDays, comparisonVisibleDays, comparisonDays, routeColorBy, locale])
   const geojsonRef = useRef(geojson)
   const transitStopGeojsonRef = useRef(transitStopGeojson)
   const routeEntries = useMemo(() => shownDays.flatMap((shownDay) => {
@@ -653,11 +655,11 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const routeCount = routeEntries.length
   const routeCoverage = routeGeometryCoverage(shownDays, visibleModes === null ? null : new Set(visibleModes))
   const routeGeometrySummary = locale === "ko"
-    ? `구간 ${routeCoverage.mapped}/${routeCoverage.total} · 확인 ${routeCoverage.verified} · 참고 ${routeCoverage.reference} · 도식 ${routeCoverage.schematic} · 미확인 ${routeCoverage.unknown}`
-    : `${routeCoverage.mapped}/${routeCoverage.total} segments · ${routeCoverage.verified} verified · ${routeCoverage.reference} reference · ${routeCoverage.schematic} schematic · ${routeCoverage.unknown} unknown`
+    ? `경로 구간 ${routeCoverage.mapped}/${routeCoverage.total} · 확인 ${routeCoverage.verified} · 참고 ${routeCoverage.reference} · 도식 ${routeCoverage.schematic} · 미확인 ${routeCoverage.unknown}`
+    : `${routeCoverage.mapped}/${routeCoverage.total} path segments · ${routeCoverage.verified} verified · ${routeCoverage.reference} reference · ${routeCoverage.schematic} schematic · ${routeCoverage.unknown} unknown`
   const compactRouteGeometrySummary = locale === "ko"
-    ? `${routeCoverage.mapped}/${routeCoverage.total} 표시`
-    : `${routeCoverage.mapped}/${routeCoverage.total} mapped`
+    ? `${routeCoverage.mapped}/${routeCoverage.total} 경로`
+    : `${routeCoverage.mapped}/${routeCoverage.total} paths mapped`
   const hasPlanEntries = shownDays.some((shownDay) => shownDay.activities.length > 0 || shownDay.legs.length > 0)
   const hasSourcedMapFeatures = activePlaces.length > 0 || geojson.features.length > 0 || transitStopGeojson.features.length > 0
   const missingBasemap = !offlineMapPack && !onlineBasemap
@@ -677,7 +679,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
             : (locale === "ko" ? "배경 지도 없음" : "No basemap")
 
   useEffect(() => { shownDaysRef.current = shownDays }, [shownDays])
-  useEffect(() => { sourceDaysRef.current = sourceDays }, [sourceDays])
+  useEffect(() => { paletteDaysRef.current = paletteDays }, [paletteDays])
   useEffect(() => { selectedLegIdRef.current = selectedLegId }, [selectedLegId])
   useEffect(() => { selectedActivityIdRef.current = selectedActivityId }, [selectedActivityId])
   useEffect(() => { localeRef.current = locale }, [locale])
@@ -791,7 +793,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     map.addControl(new NavigationControl({ showCompass: false }), "top-right")
     map.addControl(new AttributionControl({ compact: true }), "bottom-right")
     const updateRouteLabel = () => {
-      syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current, localeRef.current, visibleModesRef.current, sourceDaysRef.current, routeColorByRef.current)
+      syncRouteLabelMarker(map, routeLabelMarkerRef, shownDaysRef.current, selectedLegIdRef.current, selectedActivityIdRef.current, activePlacesRef.current, localeRef.current, visibleModesRef.current, paletteDaysRef.current, routeColorByRef.current)
     }
     const updateOfflineBaseFeatureCount = () => {
       if (!offlineMapPack || offlineMapPack.tileType !== "vector") return
@@ -990,14 +992,14 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
     cursor.dataset.playbackDayId = activePlaybackDay.id
     cursor.dataset.playbackSegmentId = activePlayback?.segment.id ?? ""
     cursor.dataset.playbackMode = activePlayback?.segment.mode ?? "unknown"
-    const playbackPaletteIndex = Math.max(0, sourceDays.findIndex((sourceDay) => sourceDay.id === activePlaybackDay.id))
+    const playbackPaletteIndex = Math.max(0, paletteDays.findIndex((sourceDay) => sourceDay.id === activePlaybackDay.id))
     cursor.style.setProperty("--playback-color", routeColorBy === "mode"
       ? mapModeColor(activePlayback?.segment.mode ?? "unknown")
       : routePalette[playbackPaletteIndex % routePalette.length])
     cursor.dataset.coordinate = `${position[0].toFixed(6)},${position[1].toFixed(6)}`
     cursor.setAttribute("aria-label", `${locale === "ko" ? "계획 경로 위치" : "Planned route position"} · ${activePlayback ? modeLabel(activePlayback.segment.mode, locale) : ""} · ${String(Math.floor(playbackTime / 60)).padStart(2, "0")}:${String(playbackTime % 60).padStart(2, "0")} · ${locale === "ko" ? "실시간 위치 아님" : "not live location"}`)
     cursor.title = cursor.getAttribute("aria-label") ?? "Planned route position"
-  }, [day, playbackDay, playbackTime, visibleModes, locale, mapViewport.center, routeColorBy, sourceDays, status])
+  }, [day, playbackDay, playbackTime, visibleModes, locale, mapViewport.center, routeColorBy, paletteDays, status])
 
   useEffect(() => () => {
     playbackMarkerRef.current?.remove()
@@ -1008,8 +1010,8 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    if (mapLoadReadyRef.current || map.isStyleLoaded()) syncRouteLabelMarker(map, routeLabelMarkerRef, shownDays, selectedLegId, selectedActivityId, activePlaces, locale, visibleModes, sourceDays, routeColorBy)
-  }, [selectedLegId, selectedActivityId, shownDays, activePlaces, locale, visibleModes, sourceDays, routeColorBy])
+    if (mapLoadReadyRef.current || map.isStyleLoaded()) syncRouteLabelMarker(map, routeLabelMarkerRef, shownDays, selectedLegId, selectedActivityId, activePlaces, locale, visibleModes, paletteDays, routeColorBy)
+  }, [selectedLegId, selectedActivityId, shownDays, activePlaces, locale, visibleModes, paletteDays, routeColorBy])
 
   useEffect(() => {
     const map = mapRef.current
@@ -1139,13 +1141,14 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       const offsetDescription = locale === "ko"
         ? "겹치는 점을 분리하려고 핀을 이동했습니다. 작은 점이 저장된 좌표입니다."
         : "Pin offset to separate overlapping points; the small dot marks the stored coordinate."
-      const stopDayLabel = stopPosition ? shownDays.find((shownDay) => shownDay.id === stopPosition.dayId)?.label : null
+      const stopDayLabel = stopPosition ? paletteDays.find((shownDay) => shownDay.id === stopPosition.dayId)?.label : null
       const visibleStopOrder = stopPosition ? String(stopPosition.order).padStart(2, "0") : null
       const visits = stopPosition?.visits ?? []
       const visitCount = visits.length
       const visitSummary = visits.map((visit) => {
-        const index = sourceDays.findIndex((sourceDay) => sourceDay.id === visit.dayId)
-        return locale === "ko" ? `일 ${index + 1} · ${String(visit.order).padStart(2, "0")}번` : `Day ${index + 1} · stop ${String(visit.order).padStart(2, "0")}`
+        const index = paletteDays.findIndex((sourceDay) => sourceDay.id === visit.dayId)
+        const dayNumber = index >= 0 ? index + 1 : 1
+        return locale === "ko" ? `일 ${dayNumber} · ${String(visit.order).padStart(2, "0")}번` : `Day ${dayNumber} · stop ${String(visit.order).padStart(2, "0")}`
       }).join(", ")
       const visitOrderLabel = !stopPosition
         ? (locale === "ko" ? "방문 순서 미확인" : "Visit order unknown")
@@ -1172,8 +1175,8 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       if (visibleStopOrder) point.textContent = visibleStopOrder
       const placeDayIndex = shownDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
       const stableDayIndex = stopPosition
-        ? sourceDays.findIndex((shownDay) => shownDay.id === stopPosition.dayId)
-        : sourceDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
+        ? paletteDays.findIndex((shownDay) => shownDay.id === stopPosition.dayId)
+        : paletteDays.findIndex((shownDay) => shownDay.activities.some((activity) => activity.placeId === place.id))
       point.style.setProperty("--day-accent", routePalette[Math.max(0, stableDayIndex >= 0 ? stableDayIndex : placeDayIndex) % routePalette.length])
       point.setAttribute("aria-hidden", "true")
       element.append(point)
@@ -1196,7 +1199,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       })
       return new Marker({ element, anchor: "center", offset: new MapPoint(offsetX, offsetY) }).setLngLat(place.coordinate!).addTo(map)
     })
-  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, selectedActivityId, shownDays, sourceDays, stopOrderByPlaceId])
+  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, paletteDays, selectedActivityId, shownDays, stopOrderByPlaceId])
 
   useEffect(() => {
     journeyEndpointMarkerRefs.current.forEach((marker) => marker.remove())
@@ -1393,7 +1396,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
                 ? `${locale === "ko" ? "정류장" : "Stops"} ${stopSequence.slice(0, 2).map((stop) => transitStopDisplayName(stop, locale)).join(" → ")}${stopSequence.length > 2 ? ` · +${stopSequence.length - 2}` : ""}`
                 : ""
               return <span className="route-tray-step" key={segment.id} aria-label={`${modeLabel(segment.mode, locale)} · ${segmentKindLabel(segment.kind, locale)} · ${endpointLabel} · ${timing} · ${duration} · ${routeSegmentGeometryLabel(segment, locale)}${boarding ? ` · ${boarding}` : ""}${exit ? ` · ${exit}` : ""}${stopSummary ? ` · ${stopSummary}` : ""}`}>
-                <span className="route-tray-step-heading"><i style={{ backgroundColor: routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, sourceDays.findIndex((sourceDay) => sourceDay.id === entry.day.id)) % routePalette.length] }} aria-hidden="true" /><b>{String(segmentIndex + 1).padStart(2, "0")} {modeLabel(segment.mode, locale)} · {segmentKindLabel(segment.kind, locale)}</b><small>{routeSegmentGeometryLabel(segment, locale)}</small></span>
+                <span className="route-tray-step-heading"><i style={{ backgroundColor: routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, paletteDays.findIndex((sourceDay) => sourceDay.id === entry.day.id)) % routePalette.length] }} aria-hidden="true" /><b>{String(segmentIndex + 1).padStart(2, "0")} {modeLabel(segment.mode, locale)} · {segmentKindLabel(segment.kind, locale)}</b><small>{routeSegmentGeometryLabel(segment, locale)}</small></span>
                 <span className="route-tray-step-endpoints">{endpointLabel}</span>
                 <span className="route-tray-step-timing">{timing} · {duration}</span>
                 {(boarding || exit || stopSummary) && <span className="route-tray-step-stops">{[boarding, exit, stopSummary].filter(Boolean).join(" · ")}</span>}
