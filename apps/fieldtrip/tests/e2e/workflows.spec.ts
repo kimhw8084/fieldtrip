@@ -5,12 +5,87 @@ import { readFileSync, statSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { resolve } from "node:path"
 import { strToU8, zipSync } from "fflate"
+import { findMlitRailRouteCandidates, type MlitRailNetwork, type MlitRailStation } from "../../src/domain/mlit-rail"
 import { seedLegacyRegressionTrip } from "./legacy-regression-fixture"
 import { seedPortlandFamilyTrip } from "./portland-family-fixture"
 
 const localMapPackPath = process.env.FIELDTRIP_LOCAL_MAP_PACK
 const localMapPackAttribution = process.env.FIELDTRIP_LOCAL_MAP_ATTRIBUTION ?? "© OpenStreetMap contributors; ESA WorldCover (CC BY 4.0); Protomaps Basemap"
 const basemapRequestCounts = new WeakMap<Page, () => number>()
+
+function uniqueMetroStationPair() {
+  const network = JSON.parse(readFileSync(new URL("../../public/data/mlit-hokkaido-rail.json", import.meta.url), "utf8")) as MlitRailNetwork
+  const lines = new Map<string, MlitRailStation[]>()
+  for (const station of network.stations.filter((item) => item.category === "16" && item.coordinates.length)) {
+    const key = `${station.operator}\u001f${station.line}`
+    const current = lines.get(key) ?? []
+    if (!current.some((item) => item.name === station.name)) current.push(station)
+    lines.set(key, current)
+  }
+  for (const stations of lines.values()) {
+    for (let originIndex = 0; originIndex < stations.length; originIndex += 1) {
+      for (let destinationIndex = originIndex + 1; destinationIndex < Math.min(stations.length, originIndex + 4); destinationIndex += 1) {
+        const origin = stations[originIndex]
+        const destination = stations[destinationIndex]
+        const match = findMlitRailRouteCandidates(network, origin.name, destination.name, "metro")
+        if (match.status === "matched" && match.candidates.length === 1) return {
+          origin: { name: origin.name, coordinate: origin.coordinates[0] },
+          destination: { name: destination.name, coordinate: destination.coordinates[0] },
+        }
+      }
+    }
+  }
+  throw new Error("The official Hokkaido network has no unique metro corridor fixture.")
+}
+
+async function setSyntheticMetroLeg(page: Page, stations: ReturnType<typeof uniqueMetroStationPair>, addAlternateScenario = false) {
+  await page.evaluate(async ({ pair, addAlternate }) => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const places = trip.places as Array<Record<string, unknown>>
+    Object.assign(places.find((place) => place.id === "pdx-a")!, { name: pair.origin.name, localName: pair.origin.name, coordinate: pair.origin.coordinate })
+    Object.assign(places.find((place) => place.id === "pdx-b")!, { name: pair.destination.name, localName: pair.destination.name, coordinate: pair.destination.coordinate })
+    const firstDay = (baseline.days as Array<Record<string, unknown>>)[0]
+    const leg = (firstDay.legs as Array<Record<string, unknown>>)[0]
+    const segment = (leg.segments as Array<Record<string, unknown>>)[0]
+    leg.mode = "metro"
+    leg.geometryQuality = "unknown"
+    Object.assign(segment, {
+      kind: "ride", mode: "metro", fromPlaceId: "pdx-a", toPlaceId: "pdx-b",
+      departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null,
+      geometry: null, geometryQuality: "unknown", geometryDirection: "unknown", geometrySourceUrl: null,
+      geometrySourceName: null, geometrySourceModel: null, geometrySourceRevision: null, geometryDistanceKm: null,
+      geometryDurationMinutes: null, geometryEndpointSnapMeters: null,
+      boardAt: pair.origin.name, exitAt: pair.destination.name,
+      note: "Synthetic route matching fixture; not travel guidance.",
+    })
+    if (addAlternate) {
+      const alternate = structuredClone(baseline)
+      Object.assign(alternate, { id: "scenario:stale-route-request", name: "Stale request fixture", immutable: false })
+      scenarios.push(alternate)
+    }
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put(store)
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  }, { pair: stations, addAlternate: addAlternateScenario })
+  await page.reload({ waitUntil: "domcontentloaded" })
+}
 
 function basemapRequestCount(page: Page) {
   return basemapRequestCounts.get(page)?.() ?? 0
@@ -883,6 +958,111 @@ test("supported synthetic trip ZIP imports and branches its conditional alternat
 
 test.describe("Valhalla route reference provider flow", () => {
 test.use({ serviceWorkers: "block" })
+
+test("unique official metro corridors attach with one deliberate action and preserve unknowns", async ({ page }, testInfo) => {
+  const pair = uniqueMetroStationPair()
+  await setSyntheticMetroLeg(page, pair)
+  const toggle = page.locator(".mlit-day-review-toggle")
+  await toggle.scrollIntoViewIfNeeded()
+  await activate(page, toggle)
+  const matches = page.locator(".mlit-day-review-row")
+  await expect(matches).toHaveCount(1)
+  await expect(matches.first()).toContainText("Reference added")
+  await expect(page.locator(".mlit-day-review-batch button")).toContainText("1 corridor added")
+  const railA11y = await new AxeBuilder({ page }).include(".mlit-day-review").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
+  expect(railA11y.violations.map((violation) => ({ id: violation.id, impact: violation.impact, targets: violation.nodes.map((node) => node.target) }))).toEqual([])
+  if (testInfo.project.name === "chromium") await page.screenshot({ path: "evidence/screenshots/mlit-unique-corridor-desktop.png", fullPage: false })
+  if (testInfo.project.name === "mobile-webkit") await page.screenshot({ path: "evidence/screenshots/mlit-unique-corridor-mobile.png", fullPage: false })
+
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const working = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const baselineSegment = ((((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0].segments as Array<Record<string, unknown>>)[0])
+    const workingSegment = ((((working.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0].segments as Array<Record<string, unknown>>)[0])
+    const edits = working.edits as Array<Record<string, unknown>>
+    const latestEdit = edits.at(-1)!
+    return {
+      baselineImmutable: baseline.immutable === true && baseline.id !== working.id,
+      baselineUnchanged: baselineSegment.geometryQuality === "unknown" && baselineSegment.geometry === null,
+      geometryQuality: workingSegment.geometryQuality,
+      geometryDirection: workingSegment.geometryDirection,
+      geometrySource: workingSegment.geometrySourceName,
+      geometrySourceUrl: workingSegment.geometrySourceUrl,
+      geometryRevision: workingSegment.geometrySourceRevision,
+      boardAndExitPreserved: workingSegment.boardAt !== null && workingSegment.exitAt !== null,
+      scheduleAndModeledTimeUnknown: workingSegment.departure === null && workingSegment.arrival === null && workingSegment.durationMinutes === null && workingSegment.geometryDurationMinutes === null,
+      geometryPoints: Array.isArray(workingSegment.geometry) ? workingSegment.geometry.length : 0,
+      editDirection: (latestEdit.after as Record<string, unknown>).geometryDirection,
+    }
+  })
+  expect(stored).toMatchObject({
+    baselineImmutable: true,
+    baselineUnchanged: true,
+    geometryQuality: "reference",
+    geometryDirection: "forward",
+    geometrySource: expect.stringContaining("MLIT N02-25"),
+    geometrySourceUrl: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html",
+    geometryRevision: expect.any(String),
+    boardAndExitPreserved: true,
+    scheduleAndModeledTimeUnknown: true,
+    editDirection: "forward",
+  })
+  expect(stored.geometryPoints).toBeGreaterThan(2)
+})
+
+test("an opened rail match is discarded when the active scenario changes", async ({ page }) => {
+  await setSyntheticMetroLeg(page, uniqueMetroStationPair(), true)
+  let releaseDataset!: () => void
+  let reportRequest!: () => void
+  const datasetReleased = new Promise<void>((resolve) => { releaseDataset = resolve })
+  const datasetRequested = new Promise<void>((resolve) => { reportRequest = resolve })
+  await page.route("**/data/mlit-hokkaido-rail.json", async (route) => {
+    reportRequest()
+    await datasetReleased
+    await route.continue()
+  })
+  const toggle = page.locator(".mlit-day-review-toggle")
+  await toggle.scrollIntoViewIfNeeded()
+  await activate(page, toggle)
+  await datasetRequested
+  await page.locator(".scenario-select").selectOption("scenario:stale-route-request")
+  await expect(page.locator(".scenario-select option:checked")).toHaveText("Stale request fixture")
+  releaseDataset()
+  await expect(toggle).toContainText("1 rail or subway connection")
+  await expect(toggle).not.toContainText("Matching on this device")
+  await expect(page.locator(".mlit-day-review-row")).toHaveCount(0)
+  const snapshot = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const segment = ((((scenario.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0].segments as Array<Record<string, unknown>>)[0])
+    return { scenarioId: scenario.id, geometry: segment.geometry, geometryQuality: segment.geometryQuality }
+  })
+  expect(snapshot).toEqual({ scenarioId: "scenario:stale-route-request", geometry: null, geometryQuality: "unknown" })
+})
 
 test("route references are explicit, sourced, and separate from schedule facts", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })

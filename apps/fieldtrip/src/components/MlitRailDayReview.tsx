@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react"
+import { useLayoutEffect, useId, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { findMlitRailDayRouteCandidates, loadMlitHokkaidoRailNetwork, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, resolveMlitRailRouteEndpointPlaces, type MlitRailDayRouteCandidate, type MlitRailNetwork, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import type { Locale } from "@/domain/labels"
@@ -7,6 +7,8 @@ import type { DayPlan, Place } from "@/domain/model"
 type TripMatch = MlitRailDayRouteCandidate & { dayId: string; dayIndex: number; date: string }
 
 type Props = {
+  tripId: string
+  scenarioId: string
   days: DayPlan[]
   places: Place[]
   locale: Locale
@@ -55,7 +57,21 @@ function findTripRailCandidates(network: MlitRailNetwork, days: DayPlan[], place
   return matches
 }
 
-export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatch }: Props) {
+function hasReference(days: DayPlan[], match: TripMatch) {
+  const day = days.find((item) => item.id === match.dayId)
+  const target = match.target
+  if (target.kind === "leg") return day?.legs.find((leg) => leg.id === target.legId)?.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1)) ?? false
+  if (target.kind === "leg-segment") return Boolean(day?.legs.find((leg) => leg.id === target.legId)?.segments.find((segment) => segment.id === target.segmentId)?.geometry?.length)
+  return Boolean(day?.activities.find((activity) => activity.id === target.activityId)?.segments?.find((segment) => segment.id === target.segmentId)?.geometry?.length)
+}
+
+function uniqueUnappliedMatches(matches: TripMatch[], days: DayPlan[], applied: string[]) {
+  const counts = new Map<string, number>()
+  for (const match of matches) counts.set(matchKey(match), (counts.get(matchKey(match)) ?? 0) + 1)
+  return matches.filter((match) => counts.get(matchKey(match)) === 1 && !hasReference(days, match) && !applied.includes(matchKey(match)))
+}
+
+export function MlitRailDayReview({ tripId, scenarioId, days, places, locale, immutable, onApplyBatch }: Props) {
   const contentId = useId()
   const railCount = eligibleRailCount(days)
   const [expanded, setExpanded] = useState(false)
@@ -64,6 +80,15 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
   const [error, setError] = useState("")
   const [applied, setApplied] = useState<string[]>([])
   const [lastBatch, setLastBatch] = useState<number | null>(null)
+  const requestVersion = useRef(0)
+  const activeRequest = useRef<number | null>(null)
+  const inputKey = `${tripId}\u001f${scenarioId}\u001f${tripMatchInputKey(days, places)}`
+  const inputKeyRef = useRef(inputKey)
+  useLayoutEffect(() => {
+    if (inputKeyRef.current === inputKey) return
+    inputKeyRef.current = inputKey
+    requestVersion.current += 1
+  }, [inputKey])
   const matches = useMemo(() => network ? findTripRailCandidates(network, days, places) : null, [days, network, places])
   const candidateCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -71,34 +96,45 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
     return counts
   }, [matches])
 
+  const unappliedUniqueMatches = useMemo(() => uniqueUnappliedMatches(matches ?? [], days, applied), [applied, days, matches])
+
   if (!railCount) return null
 
   const open = async () => {
     if (expanded) {
+      requestVersion.current += 1
+      activeRequest.current = null
+      setLoading(false)
       setExpanded(false)
       return
     }
+    const request = ++requestVersion.current
+    activeRequest.current = request
+    const requestedInputKey = inputKey
     setExpanded(true)
-    if (network || loading) return
     setLoading(true)
     setError("")
     try {
-      setNetwork(await loadMlitHokkaidoRailNetwork())
+      const resolvedNetwork = network ?? await loadMlitHokkaidoRailNetwork()
+      if (request !== requestVersion.current || requestedInputKey !== inputKeyRef.current) return
+      if (!network) setNetwork(resolvedNetwork)
+      const tripMatches = findTripRailCandidates(resolvedNetwork, days, places)
+      const uniqueMatches = uniqueUnappliedMatches(tripMatches, days, applied)
+      if (!uniqueMatches.length) return
+      const result = onApplyBatch(uniqueMatches.map(({ dayId, legId, target, candidate }) => ({ dayId, legId, target, candidate })))
+      setApplied((current) => [...new Set([...current, ...result.appliedKeys])])
+      setLastBatch(result.appliedKeys.length)
+      if (result.failed) setError(locale === "ko" ? `고유 선로 참조 ${result.appliedKeys.length}개를 추가했고 ${result.failed}개는 시나리오에 반영하지 못했습니다.` : `Added ${result.appliedKeys.length} unique corridor references; ${result.failed} could not be applied to the current scenario.`)
+      else if (!result.appliedKeys.length) setError(locale === "ko" ? "고유 선로 참조를 현재 시나리오에 반영하지 못했습니다." : "Unique corridor matches could not be applied to the current plan.")
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : locale === "ko" ? "철도 자료를 불러오지 못했습니다." : "Rail references could not be loaded.")
+      if (request === requestVersion.current && requestedInputKey === inputKeyRef.current) setError(caught instanceof Error ? caught.message : locale === "ko" ? "철도 자료를 불러오지 못했습니다." : "Rail references could not be loaded.")
     } finally {
-      setLoading(false)
+      if (activeRequest.current === request) {
+        activeRequest.current = null
+        setLoading(false)
+      }
     }
   }
-
-  const hasReference = (match: TripMatch) => {
-    const day = days.find((item) => item.id === match.dayId)
-    const target = match.target
-    if (target.kind === "leg") return day?.legs.find((leg) => leg.id === target.legId)?.segments.some((segment) => Boolean(segment.geometry && segment.geometry.length > 1)) ?? false
-    if (target.kind === "leg-segment") return Boolean(day?.legs.find((leg) => leg.id === target.legId)?.segments.find((segment) => segment.id === target.segmentId)?.geometry?.length)
-    return Boolean(day?.activities.find((activity) => activity.id === target.activityId)?.segments?.find((segment) => segment.id === target.segmentId)?.geometry?.length)
-  }
-  const unappliedUniqueMatches = (matches ?? []).filter((match) => candidateCounts.get(matchKey(match)) === 1 && !hasReference(match) && !applied.includes(matchKey(match)))
 
   const applyBatch = () => {
     setError("")
@@ -116,12 +152,12 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
 
   return <section className="mlit-day-review" data-testid="mlit-day-review">
     <Button type="button" variant="ghost" className="mlit-day-review-toggle" aria-expanded={expanded} aria-controls={contentId} onClick={() => void open()}>
-      <span className="mlit-day-review-label">{locale === "ko" ? "공식 철도 선로 대조 · 전체 일정" : "Check official rail corridors · all days"}</span>
+      <span className="mlit-day-review-label">{locale === "ko" ? "고유 공식 철도 경로 찾기 · 전체 일정" : "Find unique official rail corridors · all days"}</span>
       <span className="mlit-day-review-count">{loading ? (locale === "ko" ? "이 기기에서 대조 중…" : "Matching on this device…") : matchCountCopy}</span>
     </Button>
     <span className="visually-hidden" role="status" aria-live="polite">{matchCountCopy}</span>
     <div id={contentId} className="mlit-day-review-content" hidden={!expanded}>
-      <p className="mlit-day-review-note">{locale === "ko" ? "역·노선을 기기 안에서 전체 일정과 정확히 대조합니다. 고유 일치만 한 번에 추가하며, 선로 기준입니다. 운행·시각·접근 정보는 확인되지 않습니다." : "Exact station and line matches are checked across the whole trip on this device. Add only unique matches in one action. These are corridor references; service, times and access remain unknown."}</p>
+      <p className="mlit-day-review-note">{locale === "ko" ? "고유한 역·노선 일치는 작업 일정에 자동 추가됩니다. 후보가 여러 개인 경로는 검토용으로 남깁니다. 선로 참조이며 운행·시각·접근 정보는 확인되지 않습니다." : "Unique station-and-line matches are added to the working plan automatically. Routes with multiple candidates stay for review. These are corridor references; service, times and access remain unknown."}</p>
       {loading && <p role="status">{locale === "ko" ? "공식 자료 확인 중…" : "Loading the local official dataset…"}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {matches?.length === 0 && <p className="mlit-day-review-empty" role="status">{locale === "ko" ? "정확히 일치하는 공식 선로가 없습니다. 경로를 추정하지 않았습니다." : "No exact official corridor match was found. No route was inferred."}</p>}
@@ -139,7 +175,7 @@ export function MlitRailDayReview({ days, places, locale, immutable, onApplyBatc
         <ul className="mlit-day-review-list">
           {matches.map((match) => {
             const key = matchKey(match)
-            const referenceExists = hasReference(match)
+            const referenceExists = hasReference(days, match)
             const isAmbiguous = candidateCounts.get(key) !== 1
             const isApplied = referenceExists || applied.includes(key)
             const stateLabel = isApplied

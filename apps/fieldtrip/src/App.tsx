@@ -1780,7 +1780,7 @@ export default function App() {
       working.edits.push({
         id: id(), action: "evidence", activityId: activity?.id ?? routeLeg?.toActivityId ?? "unknown-activity",
         before: { geometryQuality: previousGeometryQuality, geometryDirection: existing?.geometryDirection ?? null, sourceUrl: existing?.sourceUrl ?? null },
-        after: { geometryQuality: "reference", geometryDirection: "unknown", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
+        after: { geometryQuality: "reference", geometryDirection: "forward", sourceUrl: candidate.sourceUrl, routeName: candidate.routeName, distanceKm: candidate.distanceKm, releaseThrough: candidate.releaseThrough, duration: "unknown", liveStatus: "unknown" },
         at: checkedAt, reason: "Added a locally matched official rail infrastructure corridor reference.",
       })
       appliedKeys.push(`${dayId}:${targetId}`)
@@ -2640,7 +2640,7 @@ export default function App() {
               <Button size="sm" variant="outline" aria-label={t("reviewChanges")} onClick={() => setDiffOpen((value) => !value)}><span className="diff-dot" /> {activeTrip.locale === "ko" ? "변경" : "Changes"}</Button>
             </div>
             </>}
-            <MlitRailDayReview days={days} places={activeTrip.places} locale={activeTrip.locale} immutable={scenario.immutable} onApplyBatch={saveMlitRailTripBatch} />
+            <MlitRailDayReview tripId={activeTrip.id} scenarioId={scenario.id} days={days} places={activeTrip.places} locale={activeTrip.locale} immutable={scenario.immutable} onApplyBatch={saveMlitRailTripBatch} />
             {diffOpen && <section className="diff-panel" aria-label={t("reviewChanges")}>
               <div className="section-head"><h3>{t("reviewChanges")}</h3><button className="text-button" onClick={() => setDiffOpen(false)}>{t("close")}</button></div>
               <p>{scenario.immutable ? t("baseline") : `${scenario.name} · ${[
