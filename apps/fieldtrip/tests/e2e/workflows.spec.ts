@@ -215,11 +215,13 @@ function routeReferenceFixtureZip() {
   })
 }
 
-function gtfsFixtureZip(includeShape = true) {
+function gtfsFixtureZip(includeShape = true, routeType = 2) {
+  const routeShortName = routeType === 3 ? "BUS" : "JR"
+  const routeLongName = routeType === 3 ? "Fixture bus line" : "Fixture rail line"
   const tables: Record<string, string> = {
     "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\na1,Transit fixture,https://transit.example,Asia/Tokyo\n",
     "stops.txt": ["stop_id,stop_name,stop_lat,stop_lon,platform_code", "origin,Fixture origin,0.001,0.001,1", "middle,Fixture mid-stop,0.004,0.004,2", "destination,Fixture destination,0.009,0.008,3"].join("\n"),
-    "routes.txt": "route_id,route_short_name,route_long_name,route_type\nr1,JR,Fixture rail line,2\n",
+    "routes.txt": `route_id,route_short_name,route_long_name,route_type\nr1,${routeShortName},${routeLongName},${routeType}\n`,
     "trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nr1,weekday,t1,Fixture destination,0,s1\n",
     "stop_times.txt": ["trip_id,arrival_time,departure_time,stop_id,stop_sequence", "t1,10:05:00,10:05:00,origin,1", "t1,10:15:00,10:16:00,middle,2", "t1,10:35:00,10:35:00,destination,3"].join("\n"),
     "shapes.txt": ["shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", "s1,0.001,0.001,1", "s1,0.004,0.004,2", "s1,0.008,0.009,3"].join("\n"),
@@ -1197,7 +1199,7 @@ test("shape-less local GTFS shows ordered stop points with a schematic connectio
   })
 })
 
-test("GTFS timetable references attach to one-segment route legs without drawing a route", async ({ page }, testInfo) => {
+test("GTFS timetable references attach to one-segment route legs with only a schematic stop connector", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
   await seedPortlandFamilyTrip(page)
@@ -1285,19 +1287,131 @@ test("GTFS timetable references attach to one-segment route legs without drawing
     return {
       baseline: { geometryQuality: original.geometryQuality, departure: original.departure, geometry: original.geometry },
       current: { geometryQuality: current.geometryQuality, departure: current.departure, arrival: current.arrival, distanceKm: current.distanceKm, geometry: current.geometry },
-      scheduleEvidence: evidence.some((item) => item.field === "transport_schedule" && item.status === "verified"),
+      scheduleEvidence: evidence.some((item) => typeof item.field === "string" && item.field.startsWith("transport.schedule.") && item.status === "verified"),
       geometryEvidenceCount: evidence.filter((item) => item.field === "transport_geometry").length,
       immutableBaseline: baseline.immutable === true && baseline.id !== working.id,
     }
   })
   expect(stored).toMatchObject({
     baseline: { geometryQuality: "unknown", departure: null, geometry: null },
-    current: { geometryQuality: "unknown", departure: "10:05", arrival: "10:35", distanceKm: null, geometry: null },
+    current: { geometryQuality: "schematic", departure: "10:05", arrival: "10:35", distanceKm: null, geometry: expect.any(Array) },
     scheduleEvidence: true,
     geometryEvidenceCount: 0,
     immutableBaseline: true,
   })
 })
+})
+
+test("GTFS route reference saves to the selected transit segment inside a multimodal leg", async ({ page }) => {
+  await page.goto("/")
+  await seedPortlandFamilyTrip(page)
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const baseline = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.baseScenarioId)!
+    const day = (baseline.days as Array<Record<string, unknown>>)[0]
+    day.date = "2030-03-14"
+    const places = trip.places as Array<Record<string, unknown>>
+    Object.assign(places.find((place) => place.id === "pdx-b")!, { coordinate: [0.001, 0.001] })
+    Object.assign(places.find((place) => place.id === "pdx-c")!, { coordinate: [0.009, 0.008] })
+    const leg = (day.legs as Array<Record<string, unknown>>)[0]
+    leg.mode = "walk"
+    leg.geometryQuality = "unknown"
+    const template = structuredClone((leg.segments as Array<Record<string, unknown>>)[0])
+    const segment = (values: Record<string, unknown>) => ({
+      ...template,
+      departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null,
+      geometry: null, geometryQuality: "unknown", geometryDirection: "unknown", geometrySourceUrl: null,
+      geometrySourceName: null, geometrySourceRevision: null, geometrySourceModel: null, geometryDistanceKm: null,
+      geometryDurationMinutes: null, geometryEndpointSnapMeters: null, boardAt: null, exitAt: null,
+      operatorPolicy: null, sourceUrl: null, sourceName: null, transitStops: [], routeRelation: null,
+      note: "Synthetic multimodal test segment; not travel guidance.",
+      ...values,
+    })
+    leg.segments = [
+      segment({ id: "fixture-import-walk", kind: "walk", mode: "walk", fromPlaceId: "pdx-a", toPlaceId: "pdx-b" }),
+      segment({ id: "fixture-import-transfer", kind: "wait", mode: "transfer", fromPlaceId: "pdx-b", toPlaceId: "pdx-b", note: "Transfer wait time is unknown." }),
+      segment({ id: "fixture-import-bus", kind: "ride", mode: "bus", fromPlaceId: "pdx-b", toPlaceId: "pdx-c", boardAt: "Fixture origin", exitAt: "Fixture destination" }),
+    ]
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      const transaction = db.transaction("stores", "readwrite")
+      transaction.objectStore("stores").put(store)
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await activate(page, page.getByRole("button", { name: "Trip map" }))
+  const route = page.locator('.map-route-tray .route-tray-row[data-leg-id="pdx-walk-1-a-b"]')
+  await activate(page, route)
+  const inspector = page.getByRole("complementary", { name: "Selected" })
+  const segments = inspector.getByTestId("route-segment-detail")
+  await expect(segments).toHaveCount(3)
+  await expect(segments.nth(0)).toContainText("Walk")
+  await expect(segments.nth(1)).toContainText("Transfer · Wait")
+  await expect(segments.nth(2)).toContainText("Bus · Ride")
+  const busImporter = segments.nth(2).locator(".gtfs-route-importer")
+  await activate(page, busImporter.locator("summary"))
+  await busImporter.getByLabel("GTFS ZIP").setInputFiles({ name: "local-bus-feed.zip", mimeType: "application/zip", buffer: Buffer.from(gtfsFixtureZip(false, 3)) })
+  await toggleCheckbox(page, busImporter.getByLabel("I have permission to retain this feed and use its timetable and any supplied route shapes."), true)
+  await activate(page, busImporter.getByRole("button", { name: "Find services" }))
+  const saveBusService = busImporter.getByRole("button", { name: "Save schedule reference: BUS from Fixture origin to Fixture destination" })
+  await expect(saveBusService).toBeVisible()
+  await activate(page, saveBusService)
+  await expect(page.locator(".toast-message")).toContainText("Transit stops and a schematic connector saved. The actual route path is unknown; this schedule is static.")
+
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectDb) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectDb(request.error)
+    })
+    db.close()
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenarios = trip.scenarios as Array<Record<string, unknown>>
+    const baseline = scenarios.find((item) => item.id === trip.baseScenarioId)!
+    const working = scenarios.find((item) => item.id === trip.activeScenarioId)!
+    const baselineLeg = ((baseline.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
+    const workingLeg = ((working.days as Array<Record<string, unknown>>)[0].legs as Array<Record<string, unknown>>)[0]
+    const evidence = trip.evidence as Array<Record<string, unknown>>
+    const segments = workingLeg.segments as Array<Record<string, unknown>>
+    return {
+      baselineImmutable: baseline.immutable === true && baseline.id !== working.id,
+      baselineSegmentCount: (baselineLeg.segments as unknown[]).length,
+      segmentCount: segments.length,
+      walk: segments.find((item) => item.id === "fixture-import-walk"),
+      transfer: segments.find((item) => item.id === "fixture-import-transfer"),
+      bus: segments.find((item) => item.id === "fixture-import-bus"),
+      scheduleEvidenceCount: evidence.filter((item) => typeof item.field === "string" && item.field.startsWith("transport.schedule.") && item.status === "verified").length,
+      geometryEvidenceCount: evidence.filter((item) => item.field === "transport_geometry").length,
+    }
+  })
+  expect(stored).toMatchObject({
+    baselineImmutable: true,
+    baselineSegmentCount: 3,
+    segmentCount: 3,
+    walk: { geometryQuality: "unknown", geometry: null, departure: null },
+    transfer: { geometryQuality: "unknown", geometry: null, departure: null },
+    bus: { mode: "bus", geometryQuality: "schematic", geometry: expect.any(Array), departure: "10:05", arrival: "10:35", durationMinutes: 30, boardAt: "Fixture origin · 1", exitAt: "Fixture destination · 3" },
+    scheduleEvidenceCount: 5,
+    geometryEvidenceCount: 0,
+  })
 })
 
 test("accepts a regional pack above 200 MiB when browser storage has headroom", async ({ page }, testInfo) => {
@@ -1762,6 +1876,9 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   expect(endpointMarkerWidths.every((width) => width <= 64), 'board/exit markers should stay compact: ' + endpointMarkerWidths.join(', ')).toBe(true)
   const routeSegments = page.getByTestId("route-segment-detail")
   await expect(routeSegments).toHaveCount(3)
+  const busGtfsImporter = routeSegments.nth(2).locator(".gtfs-route-importer")
+  await expect(busGtfsImporter.locator("summary")).toHaveText("Match a local GTFS feed")
+  await expect(routeSegments.nth(0).locator(".gtfs-route-importer")).toHaveCount(0)
   const focusBusSegment = routeSegments.nth(2).getByTestId("focus-segment-on-map")
   await activate(page, focusBusSegment)
   await expect(mapFrame).toHaveAttribute("data-selected-segment-id", "fixture-bus-segment")

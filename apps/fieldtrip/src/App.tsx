@@ -1566,7 +1566,8 @@ export default function App() {
     const day = working.days.find((item) => item.id === dayId)
     const leg = day?.legs.find((item) => item.id === legId)
     const segment = leg?.segments.find((item) => item.id === segmentId)
-    if (!day || !leg || !segment || segment.kind !== "ride" || segment.mode !== leg.mode) return false
+    const gtfsTransitModes: TransportMode[] = ["rail", "metro", "bus", "shuttle", "ropeway", "ferry"]
+    if (!day || !leg || !segment || segment.kind !== "ride" || !gtfsTransitModes.includes(segment.mode) || candidate.routeMode !== segment.mode) return false
 
     const checkedAt = new Date().toISOString()
     const coveredService = candidate.feedCoverage === "covered" && candidate.serviceState === "active"
@@ -3631,10 +3632,6 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, selectedSegmentId, 
     : fallback ?? label(locale, "unknown")
   const routeEndpointSummary = `${displayPlaceName(fromPlace, from?.title)} → ${displayPlaceName(toPlace, to?.title)}`
   const continuity = routeContinuitySummary(leg.segments, locale)
-  const routeSegments = leg.segments.filter((segment) => segment.kind !== "wait" && segment.kind !== "buffer")
-  const gtfsSegment = routeSegments.length === 1 && routeSegments[0].kind === "ride" && routeSegments[0].mode === leg.mode ? routeSegments[0] : null
-  const gtfsFromPlace = fromPlace ?? trip.places.find((place) => place.id === from?.placeId)
-  const gtfsToPlace = toPlace ?? trip.places.find((place) => place.id === to?.placeId)
   const activeDay = trip.scenarios.find((scenario) => scenario.id === trip.activeScenarioId)?.days.find((item) => item.id === dayId)
   const routeTiming = activeDay ? connectionTiming(activeDay, leg) : null
   const modeNames: Record<TransportMode, string> = locale === "ko"
@@ -3655,6 +3652,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, selectedSegmentId, 
       const segmentToPlace = trip.places.find((place) => place.id === segmentToId)
       const stationarySegment = segmentFromId !== null && segmentFromId === segmentToId && ["wait", "transfer", "buffer"].includes(segment.kind)
       const transitRide = segment.kind === "ride" && ["rail", "metro", "bus", "shuttle", "ropeway", "ferry", "flight"].includes(segmentMode)
+      const gtfsTransitRide = segment.kind === "ride" && ["rail", "metro", "bus", "shuttle", "ropeway", "ferry"].includes(segmentMode)
       const pickupDropoff = segment.kind === "ride" && ["drive", "taxi"].includes(segmentMode) && Boolean(segment.boardAt || segment.exitAt)
       const showBoardingExit = transitRide || pickupDropoff
       const segmentHeading = segmentMode === segment.kind ? segmentKinds[segment.kind] : `${modeNames[segmentMode]} · ${segmentKinds[segment.kind]}`
@@ -3770,10 +3768,10 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, selectedSegmentId, 
           <summary>{segment.geometryQuality === "reference" ? locale === "ko" ? "경로 참조 다시 요청" : "Refresh route reference" : locale === "ko" ? "구간 경로 형태 추가" : "Add route geometry to this segment"}</summary>
           <RouteReferenceControls target={{ kind: "segment", leg, segment }} locale={locale} routeProviderEndpoint={routeProviderEndpoint} routeLookup={segmentLookup} busy={routeLookup?.status === "loading"} fromCoordinate={segmentFromPlace?.coordinate ?? null} toCoordinate={segmentToPlace?.coordinate ?? null} onRequestRouteReference={onRequestRouteReference} onOpenRouteSettings={onOpenRouteSettings} />
         </details>}
+        {gtfsTransitRide && <TransitFeedImporter mode={segmentMode} date={visitDate} targetTime={segment.departure ?? (leg.segments.length === 1 ? routeTiming?.departure ?? null : null)} locale={locale} fromCoordinate={segmentFromPlace?.coordinate ?? null} toCoordinate={segmentToPlace?.coordinate ?? null} fromStopName={segment.boardAt} toStopName={segment.exitAt} onApply={(candidate, source) => onSaveGtfsRouteReference(dayId, leg.id, segment.id, candidate, source)} />}
       </section>
     })}
     {continuity && <p className="segment-continuity" data-testid="route-continuity-evidence">{continuity}</p>}
-    {gtfsSegment && <TransitFeedImporter mode={leg.mode} date={visitDate} targetTime={gtfsSegment.departure ?? routeTiming?.departure ?? null} locale={locale} fromCoordinate={gtfsFromPlace?.coordinate ?? null} toCoordinate={gtfsToPlace?.coordinate ?? null} fromStopName={gtfsSegment.boardAt} toStopName={gtfsSegment.exitAt} onApply={(candidate, source) => onSaveGtfsRouteReference(dayId, leg.id, gtfsSegment.id, candidate, source)} />}
     {leg.reconnectRequired && <div className="route-warning"><CircleHelp size={15} /> {t("unknownRoute")}</div>}
     <p className="inspector-private">{trip.timezone} · {t("plannedOnly")}</p>
   </div>
