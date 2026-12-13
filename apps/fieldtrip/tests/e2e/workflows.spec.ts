@@ -1731,6 +1731,24 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   await expect(mapFrame).toHaveAttribute("data-transit-stop-count", "3")
   await expect(mapFrame).toHaveAttribute("data-transit-boarding-count", "1")
   await expect(mapFrame).toHaveAttribute("data-transit-exit-count", "1")
+  if (testInfo.project.name === "mobile-webkit") {
+    const providerNote = page.locator(".map-provider-note")
+    await expect(providerNote).toBeVisible()
+    const intersects = (first: { x: number; y: number; width: number; height: number }, second: { x: number; y: number; width: number; height: number }) => first.x < second.x + second.width && first.x + first.width > second.x && first.y < second.y + second.height && first.y + first.height > second.y
+    for (const width of [390, 375, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      const noteBox = await providerNote.boundingBox()
+      expect(noteBox).not.toBeNull()
+      for (const control of await page.locator(".map-status-pills > *").all()) {
+        if (!await control.isVisible()) continue
+        const controlBox = await control.boundingBox()
+        expect(controlBox).not.toBeNull()
+        expect(intersects(noteBox!, controlBox!)).toBe(false)
+      }
+      if (width === 390) await page.screenshot({ path: "evidence/screenshots/mobile-map-provider-disclosure.png", fullPage: false })
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+  }
   const firstPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-a"]')
   const secondPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-b"]')
   const thirdPlaceMarker = page.locator('.map-place-hit[data-place-id="pdx-c"]')
@@ -2143,6 +2161,19 @@ test("mobile map keeps a selected multimodal journey readable", async ({ page, i
   if (testInfo.project.name === "mobile-webkit") {
     await expect(mapFrame).toHaveAttribute("data-camera-target", "route")
     await expect(mapFrame).toHaveAttribute("data-map-idle", "true")
+    const providerNote = page.locator(".map-provider-note")
+    const focusPoint = page.locator(".map-focus-button")
+    const intersects = (first: { x: number; y: number; width: number; height: number }, second: { x: number; y: number; width: number; height: number }) => first.x < second.x + second.width && first.x + first.width > second.x && first.y < second.y + second.height && first.y + first.height > second.y
+    for (const width of [390, 375, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      const noteBox = await providerNote.boundingBox()
+      const focusBox = await focusPoint.boundingBox()
+      expect(noteBox).not.toBeNull()
+      expect(focusBox).not.toBeNull()
+      expect(intersects(noteBox!, focusBox!)).toBe(false)
+      if (width === 320) await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey-320.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
     await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey.png", fullPage: false, animations: "disabled", timeout: 12_000 })
   }
 })
