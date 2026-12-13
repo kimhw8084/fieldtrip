@@ -1086,6 +1086,9 @@ a { color: inherit; }
 @media (max-width: 350px) {
   .app-shell[data-section="map"][data-sheet="compact"] .map-status-action { width: 40px; padding-inline: 0; }
   .app-shell[data-section="map"][data-sheet="compact"] .map-status-action span { display: none; }
+  .segment-detail .segment-endpoint-flow:not(.segment-endpoint-at) { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 4px; }
+  .segment-endpoint-flow span:first-child, .segment-endpoint-flow span:last-child { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  .segment-endpoint-flow span:last-child { text-align: right; }
   .map-provider-note-compact, .map-provider-note-privacy-full { display: none; }
   .map-provider-note-narrow, .map-provider-note-privacy-narrow { display: inline; }
 }

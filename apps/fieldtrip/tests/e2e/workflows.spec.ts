@@ -2171,7 +2171,13 @@ test("mobile map keeps a selected multimodal journey readable", async ({ page, i
       expect(noteBox).not.toBeNull()
       expect(focusBox).not.toBeNull()
       expect(intersects(noteBox!, focusBox!)).toBe(false)
-      if (width === 320) await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey-320.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+      if (width === 320) {
+        const busEndpoints = page.locator('[data-segment-id="mobile-bus-segment"] .segment-endpoint-flow')
+        await expect(busEndpoints).toHaveText(/Example Transfer Stop\s*→\s*Example Children's Museum/)
+        const endpointWhiteSpace = await busEndpoints.locator("span").evaluateAll((items) => items.filter((item) => !item.hasAttribute("aria-hidden")).map((item) => getComputedStyle(item).whiteSpace))
+        expect(endpointWhiteSpace).toEqual(["normal", "normal"])
+        await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey-320.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+      }
     }
     await page.setViewportSize({ width: 390, height: 844 })
     await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey.png", fullPage: false, animations: "disabled", timeout: 12_000 })
