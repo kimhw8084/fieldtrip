@@ -598,6 +598,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const mapRef = useRef<MapLibreMap | null>(null)
   const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null)
   const markerRefs = useRef<Marker[]>([])
+  const placeMarkerLayoutRef = useRef<() => void>(() => {})
   const routeLabelMarkerRef = useRef<Marker[]>([])
   const journeyEndpointMarkerRefs = useRef<Marker[]>([])
   const transferEventMarkerRefs = useRef<Marker[]>([])
@@ -903,18 +904,27 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       }
       setMapIdle(true)
     })
-    map.on("moveend", () => { updateRouteLabel(); updateViewport() })
+    map.on("moveend", () => { updateRouteLabel(); updateViewport(); placeMarkerLayoutRef.current() })
     map.on("resize", updateRouteLabel)
-    const routeLabelOverlayObserver = new ResizeObserver(() => requestAnimationFrame(updateRouteLabel))
+    const routeLabelOverlayObserver = new ResizeObserver(() => {
+      requestAnimationFrame(updateRouteLabel)
+      requestAnimationFrame(() => placeMarkerLayoutRef.current())
+    })
     for (const element of document.querySelectorAll<HTMLElement>(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, .maplibregl-ctrl, #plan-pane, .inspector")) routeLabelOverlayObserver.observe(element)
     const routeLabelAfterTransition = (event: Event) => {
-      if (event.target instanceof Element && event.target.matches(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, #plan-pane, .inspector, .map-region")) requestAnimationFrame(updateRouteLabel)
+      if (event.target instanceof Element && event.target.matches(".map-provider-note, .map-route-tray, .time-scrubber, .map-status, .map-top-controls, .map-focus-button, #plan-pane, .inspector, .map-region")) {
+        requestAnimationFrame(updateRouteLabel)
+        requestAnimationFrame(() => placeMarkerLayoutRef.current())
+      }
     }
     document.addEventListener("transitionend", routeLabelAfterTransition, true)
     let routeLabelLayoutTimer = 0
     const routeLabelLayoutObserver = new MutationObserver(() => {
       window.clearTimeout(routeLabelLayoutTimer)
-      routeLabelLayoutTimer = window.setTimeout(() => requestAnimationFrame(updateRouteLabel), 420)
+      routeLabelLayoutTimer = window.setTimeout(() => {
+        requestAnimationFrame(updateRouteLabel)
+        requestAnimationFrame(() => placeMarkerLayoutRef.current())
+      }, 420)
     })
     for (const element of document.querySelectorAll<HTMLElement>(".app-shell, #plan-pane, .map-region")) routeLabelLayoutObserver.observe(element, { attributes: true, attributeFilter: ["class", "style", "data-sheet"] })
     map.on("error", (event) => {
@@ -1219,8 +1229,13 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
           : (locale === "ko" ? "대표 지점 · 입구 미확인" : "Representative point · venue entrance unconfirmed")
       element.dataset.visitCount = String(visitCount || 1)
       element.dataset.visitOrders = visitSummary
-      element.setAttribute("aria-label", `${visitOrderLabel}: ${place.name}${repeatDescription} · ${entranceDescription}${isDisplaced ? `. ${offsetDescription}` : ""}`)
-      element.title = `${visitOrderLabel} · ${place.name}${repeatDescription} · ${entranceDescription}${isDisplaced ? ` · ${offsetDescription}` : ""}`
+      const baseAriaLabel = `${visitOrderLabel}: ${place.name}${repeatDescription} · ${entranceDescription}`
+      const baseTitle = `${visitOrderLabel} · ${place.name}${repeatDescription} · ${entranceDescription}`
+      element.dataset.baseAriaLabel = baseAriaLabel
+      element.dataset.baseTitle = baseTitle
+      element.dataset.offsetDescription = offsetDescription
+      element.setAttribute("aria-label", `${baseAriaLabel}${isDisplaced ? `. ${offsetDescription}` : ""}`)
+      element.title = `${baseTitle}${isDisplaced ? ` · ${offsetDescription}` : ""}`
       const leaderX = -offsetX
       const leaderY = -offsetY
       element.style.setProperty("--leader-x", `${leaderX}px`)
@@ -1256,6 +1271,28 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       })
       return new Marker({ element, anchor: "center", offset: new MapPoint(offsetX, offsetY) }).setLngLat(place.coordinate!).addTo(map)
     })
+    const updateMarkerOffsets = () => {
+      const nextOffsets = collisionOffsets(map, activePlaces, window.matchMedia("(max-width: 720px)").matches ? 44 : 56)
+      markerRefs.current.forEach((marker, index) => {
+        const [offsetX, offsetY] = nextOffsets[index] ?? [0, 0]
+        marker.setOffset(new MapPoint(offsetX, offsetY))
+        const element = marker.getElement()
+        const isDisplaced = offsetX !== 0 || offsetY !== 0
+        const baseAriaLabel = element.dataset.baseAriaLabel ?? element.getAttribute("aria-label") ?? ""
+        const baseTitle = element.dataset.baseTitle ?? element.title
+        const offsetDescription = element.dataset.offsetDescription ?? ""
+        element.style.setProperty("--leader-x", `${-offsetX}px`)
+        element.style.setProperty("--leader-y", `${-offsetY}px`)
+        element.style.setProperty("--leader-length", `${Math.hypot(offsetX, offsetY)}px`)
+        element.style.setProperty("--leader-angle", `${Math.atan2(offsetY, offsetX)}rad`)
+        element.setAttribute("aria-label", `${baseAriaLabel}${isDisplaced ? `. ${offsetDescription}` : ""}`)
+        element.title = `${baseTitle}${isDisplaced ? ` · ${offsetDescription}` : ""}`
+      })
+    }
+    placeMarkerLayoutRef.current = updateMarkerOffsets
+    return () => {
+      if (placeMarkerLayoutRef.current === updateMarkerOffsets) placeMarkerLayoutRef.current = () => {}
+    }
   }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, paletteDays, routeDetailsExpanded, selectedActivityId, shownDays, stopOrderByPlaceId])
 
   useEffect(() => {
