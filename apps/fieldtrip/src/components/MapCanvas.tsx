@@ -494,7 +494,7 @@ function collisionOffsets(map: MapLibreMap, places: Place[], clearance = 56): [n
   const targetSeparation = targetSize + 8
   const targetGap = 24
   const obstacles = Array.from(document.querySelectorAll<HTMLElement>(
-    ".map-top-controls > *, .map-provider-note, .map-status, .map-route-tray, .time-scrubber, .maplibregl-ctrl",
+    ".map-top-controls > *, .map-provider-note, .map-status, .map-route-tray, .time-scrubber, .map-focus-button, .maplibregl-ctrl",
   )).flatMap((element) => {
     const style = window.getComputedStyle(element)
     const bounds = element.getBoundingClientRect()
@@ -1219,7 +1219,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       })
       return new Marker({ element, anchor: "center", offset: new MapPoint(offsetX, offsetY) }).setLngLat(place.coordinate!).addTo(map)
     })
-  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, paletteDays, selectedActivityId, shownDays, stopOrderByPlaceId])
+  }, [activePlaces, day.activities, day.id, locale, mapDimensions, mapViewport.center, mapViewport.zoom, onSelectActivity, onSelectLeg, paletteDays, routeDetailsExpanded, selectedActivityId, shownDays, stopOrderByPlaceId])
 
   useEffect(() => {
     journeyEndpointMarkerRefs.current.forEach((marker) => marker.remove())

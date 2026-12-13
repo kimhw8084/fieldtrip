@@ -375,7 +375,8 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(segments.nth(1).locator(".segment-endpoint-evidence")).not.toContainText(/\bnull\b/i)
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("unknown place ID")
   await expect(page.getByTestId("route-continuity-evidence")).toContainText("measured endpoint gap")
-  await guidanceSource.scrollIntoViewIfNeeded()
+  await guidanceSource.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }))
+  await expect(guidanceSource).toBeInViewport()
   if (["chromium", "mobile-webkit"].includes(testInfo.project.name)) {
     await page.screenshot({ path: testInfo.outputPath("route-guidance-source-evidence.png") })
   }

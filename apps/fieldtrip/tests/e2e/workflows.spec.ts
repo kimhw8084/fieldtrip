@@ -986,9 +986,21 @@ test("route references are explicit, sourced, and separate from schedule facts",
   }
   const showJourneyDetails = page.getByTestId("map-route-details-toggle")
   if (await showJourneyDetails.isVisible() && await showJourneyDetails.getAttribute("aria-expanded") !== "true") await activate(page, showJourneyDetails)
+  await expect(showJourneyDetails).toHaveAttribute("aria-expanded", "true")
   const activeRouteRow = page.locator(".route-tray-row.active")
   await expect(activeRouteRow).toBeVisible()
   await expect(activeRouteRow).toContainText(/route reference/i)
+  await expect.poll(async () => page.evaluate(() => {
+    const overlays = Array.from(document.querySelectorAll<HTMLElement>(".map-route-tray, .map-focus-button"))
+      .filter((overlay) => getComputedStyle(overlay).display !== "none" && getComputedStyle(overlay).visibility !== "hidden")
+      .map((overlay) => overlay.getBoundingClientRect())
+    return Array.from(document.querySelectorAll<HTMLButtonElement>(".map-place-hit")).flatMap((marker) => {
+      const bounds = marker.getBoundingClientRect()
+      return overlays.some((overlay) => bounds.left < overlay.right && bounds.right > overlay.left && bounds.top < overlay.bottom && bounds.bottom > overlay.top)
+        ? [marker.dataset.placeId]
+        : []
+    })
+  })).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
   const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()
   expect(accessibility.violations.map((violation) => violation.id), JSON.stringify(accessibility.violations, null, 2)).toEqual([])
