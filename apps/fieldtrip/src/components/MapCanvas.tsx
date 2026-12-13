@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Download, LocateFixed, RefreshCw } from "lucide-react"
+import { ChevronDown, Download, LocateFixed, RefreshCw } from "lucide-react"
 import { addProtocol, AttributionControl, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Point as MapPoint, setWorkerUrl, type FilterSpecification, type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent, type StyleSpecification } from "maplibre-gl"
 import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
 import { PMTiles, Protocol } from "pmtiles"
@@ -75,9 +75,14 @@ function modeLabel(mode: string, locale: Locale) {
 
 function segmentKindLabel(kind: string, locale: Locale) {
   const labels: Record<string, [string, string]> = {
-    walk: ["walk", "도보"], ride: ["ride", "이동"], wait: ["wait", "대기"], transfer: ["transfer", "환승"], buffer: ["buffer", "여유 시간"], unknown: ["segment unknown", "구간 미확인"],
+    walk: ["Walk", "도보"], ride: ["Ride", "이동"], wait: ["Wait", "대기"], transfer: ["Transfer", "환승"], buffer: ["Buffer", "여유 시간"], unknown: ["Segment unknown", "구간 미확인"],
   }
   return labels[kind]?.[locale === "ko" ? 1 : 0] ?? kind
+}
+
+function segmentHeadingLabel(mode: string, kind: string, locale: Locale) {
+  const modeText = modeLabel(mode, locale)
+  return mode === kind ? modeText : `${modeText} · ${segmentKindLabel(kind, locale)}`
 }
 
 function routeLayers(dark: boolean, visibleModes: string[] | null = null): NonNullable<StyleSpecification["layers"]> {
@@ -581,6 +586,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const visibleModesRef = useRef(visibleModes)
   const [routeColorBy, setRouteColorBy] = useState<"day" | "mode">("day")
   const [showAllRoutes, setShowAllRoutes] = useState(false)
+  const [routeDetailsExpanded, setRouteDetailsExpanded] = useState(false)
   const routeTrayRef = useRef<HTMLDivElement>(null)
   const sourceDays = useMemo(() => allDays?.length ? allDays : [day], [allDays, day])
   const paletteDays = useMemo(() => allDays?.length ? allDays : contextDays?.length ? contextDays : [day], [allDays, contextDays, day])
@@ -1322,7 +1328,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
         {showMapRetryAction && <button type="button" className="map-status-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={14} aria-hidden="true" /><span>{label(locale, "retryMap")}</span></button>}
       </div>
       {(routeEntries.length > 0 || day.activities.length > 0 || day.legs.length > 0) && <div ref={routeTrayRef} className="map-route-tray" aria-label={allDays?.length ? (locale === "ko" ? "여행 지도 경로" : "Trip map routes") : (locale === "ko" ? "오늘 경로" : "Day routes")}>
-        <div className="map-tray-title"><span>{allDays?.length ? (locale === "ko" ? `전체 여행 · ${shownDays.length}/${allDays.length}일` : `Trip · ${shownDays.length}/${allDays.length} days`) : day.label}</span><small data-testid="map-route-geometry-status" aria-label={routeGeometrySummary}><span className="map-route-geometry-full">{routeGeometrySummary}</span><span className="map-route-geometry-compact" aria-hidden="true">{compactRouteGeometrySummary}</span></small>{showOfflineMapAction && <button type="button" className="map-tray-offline-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={15} aria-hidden="true" /></button>}{showMapRetryAction && <button type="button" className="map-tray-retry-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={15} aria-hidden="true" /></button>}</div>
+        <div className="map-tray-title"><span>{allDays?.length ? (locale === "ko" ? `전체 여행 · ${shownDays.length}/${allDays.length}일` : `Trip · ${shownDays.length}/${allDays.length} days`) : day.label}</span><small data-testid="map-route-geometry-status" aria-label={routeGeometrySummary}><span className="map-route-geometry-full">{routeGeometrySummary}</span><span className="map-route-geometry-compact" aria-hidden="true">{compactRouteGeometrySummary}</span></small>{showOfflineMapAction && <button type="button" className="map-tray-offline-action" onClick={onOpenOfflineMaps} aria-label={label(locale, "offlineMaps")} title={label(locale, "offlineMaps")}><Download size={15} aria-hidden="true" /></button>}{showMapRetryAction && <button type="button" className="map-tray-retry-action" onClick={() => setRetryVersion((version) => version + 1)} aria-label={label(locale, "retryMap")} title={label(locale, "retryMap")}><RefreshCw size={15} aria-hidden="true" /></button>}<button type="button" className="map-tray-details-toggle" data-testid="map-route-details-toggle" aria-label={routeDetailsExpanded ? (locale === "ko" ? "경로 세부 정보 숨기기" : "Hide journey details") : (locale === "ko" ? "경로 세부 정보 보기" : "Show journey details")} aria-expanded={routeDetailsExpanded} aria-controls="map-route-details" onClick={() => setRouteDetailsExpanded((expanded) => !expanded)}><span>{routeDetailsExpanded ? (locale === "ko" ? "간략히" : "Less") : (locale === "ko" ? "경로 보기" : "Routes")}</span><ChevronDown size={14} aria-hidden="true" /></button></div>
         <div className="map-color-control" role="group" aria-label={locale === "ko" ? "경로 색상 기준" : "Route colors by"}>
           <span>{locale === "ko" ? "색상 기준" : "Color by"}</span>
           <div className="map-color-switch">
@@ -1381,6 +1387,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
             }}>{routeColorBy === "mode" && <i style={{ backgroundColor: mapModeColor(mode) }} aria-hidden="true" />}{modeLabel(mode, locale)}</button>
           })}
         </div>}
+        <div id="map-route-details" className={`map-route-details${routeDetailsExpanded ? " is-expanded" : ""}`}>
         {routeCount ? <>
           {(showAllRoutes ? routeEntries : routeEntries.slice(0, 3)).map((entry, index) => {
             const shortDate = entry.day.date.slice(5).replace("-", "/")
@@ -1409,8 +1416,8 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
               const stopSummary = stopSequence.length
                 ? `${locale === "ko" ? "정류장" : "Stops"} ${stopSequence.slice(0, 2).map((stop) => transitStopDisplayName(stop, locale)).join(" → ")}${stopSequence.length > 2 ? ` · +${stopSequence.length - 2}` : ""}`
                 : ""
-              return <span className="route-tray-step" key={segment.id} aria-label={`${modeLabel(segment.mode, locale)} · ${segmentKindLabel(segment.kind, locale)} · ${endpointLabel} · ${timing} · ${duration} · ${routeSegmentGeometryLabel(segment, locale)}${boarding ? ` · ${boarding}` : ""}${exit ? ` · ${exit}` : ""}${stopSummary ? ` · ${stopSummary}` : ""}`}>
-                <span className="route-tray-step-heading"><i style={{ backgroundColor: routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, paletteDays.findIndex((sourceDay) => sourceDay.id === entry.day.id)) % routePalette.length] }} aria-hidden="true" /><b>{String(segmentIndex + 1).padStart(2, "0")} {modeLabel(segment.mode, locale)} · {segmentKindLabel(segment.kind, locale)}</b><small>{routeSegmentGeometryLabel(segment, locale)}</small></span>
+              return <span className="route-tray-step" key={segment.id} aria-label={`${segmentHeadingLabel(segment.mode, segment.kind, locale)} · ${endpointLabel} · ${timing} · ${duration} · ${routeSegmentGeometryLabel(segment, locale)}${boarding ? ` · ${boarding}` : ""}${exit ? ` · ${exit}` : ""}${stopSummary ? ` · ${stopSummary}` : ""}`}>
+                <span className="route-tray-step-heading"><i style={{ backgroundColor: routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, paletteDays.findIndex((sourceDay) => sourceDay.id === entry.day.id)) % routePalette.length] }} aria-hidden="true" /><b>{String(segmentIndex + 1).padStart(2, "0")} {segmentHeadingLabel(segment.mode, segment.kind, locale)}</b><small>{routeSegmentGeometryLabel(segment, locale)}</small></span>
                 <span className="route-tray-step-endpoints">{endpointLabel}</span>
                 <span className="route-tray-step-timing">{timing} · {duration}</span>
                 {(boarding || exit || stopSummary) && <span className="route-tray-step-stops">{[boarding, exit, stopSummary].filter(Boolean).join(" · ")}</span>}
@@ -1418,11 +1425,12 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
             })
             const common = <><span className="route-tray-mark" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><span className="route-tray-copy"><small className="route-tray-day">{allDays?.length ? `${shortDate} · ` : ""}{entry.time ?? "—"}</small><strong>{entry.title}</strong>{segmentRows.length ? <span className="route-tray-steps">{segmentRows}</span> : <small>{entry.summary}</small>}</span></>
             return entry.kind === "leg"
-              ? <button type="button" className={`route-tray-row${entry.id === selectedLegId ? " active" : ""}`} data-leg-id={entry.id} data-day-id={entry.day.id} data-modes={entry.modes.join(",")} data-segment-count={entry.segmentCount} key={`${entry.day.id}:${entry.id}`} title={`${entry.day.label} · ${entry.title}`} onClick={() => onSelectLeg(entry.id, entry.day.id)}>{common}</button>
+              ? <button type="button" className={`route-tray-row${entry.id === selectedLegId ? " active" : ""}`} data-leg-id={entry.id} data-day-id={entry.day.id} data-modes={entry.modes.join(",")} data-segment-count={entry.segmentCount} key={`${entry.day.id}:${entry.id}`} title={`${entry.day.label} · ${entry.title}`} onClick={() => { setRouteDetailsExpanded(true); onSelectLeg(entry.id, entry.day.id) }}>{common}</button>
               : <button type="button" className={`route-tray-row${entry.id === selectedActivityId ? " active" : ""}`} data-activity-id={entry.id} data-day-id={entry.day.id} data-modes={entry.modes.join(",")} data-segment-count={entry.segmentCount} key={`${entry.day.id}:${entry.id}`} title={`${entry.day.label} · ${entry.title}`} onClick={() => onSelectActivity(entry.id, entry.day.id)}>{common}</button>
           })}
         </> : <div className="map-tray-empty">{locale === "ko" ? "선택한 날짜에 경로가 없습니다." : "No routes in the selected dates."}</div>}
           {routeCount > 3 && <button type="button" className="map-tray-more" aria-expanded={showAllRoutes} onClick={() => setShowAllRoutes((shown) => !shown)}>{showAllRoutes ? (locale === "ko" ? "경로 접기" : "Show fewer routes") : locale === "ko" ? `경로 ${routeCount - 3}개 더 보기` : `Show all ${routeCount} routes`}</button>}
+        </div>
       </div>}
     </section>
   )
