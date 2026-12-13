@@ -328,6 +328,7 @@ export interface AppliedLocalRouteReferences {
   unmatched: number
   protected: number
   guidanceAdded: number
+  guidanceUpdated: number
   routeDetailsAdded: number
   geometryRejected: number
   schematicAdded: number
@@ -429,6 +430,7 @@ export function applyLocalRouteReferencePackage(
     unmatched: 0,
     protected: 0,
     guidanceAdded: 0,
+    guidanceUpdated: 0,
     routeDetailsAdded: 0,
     geometryRejected: 0,
     schematicAdded: 0,
@@ -607,7 +609,15 @@ export function applyLocalRouteReferencePackage(
     if (relationChanged || wayChanged) result.routeDetailsAdded++
     if (guidanceAlreadyApplied && !geometryAlreadyApplied && !schematicAlreadyApplied)
       result.alreadyApplied++
-    if (guidanceChanged) result.guidanceAdded++
+    if (guidanceChanged) {
+      const hadGuidanceSource = Boolean(
+        segment.routeGuidanceSourceUrl ||
+          segment.routeGuidanceSourceName ||
+          segment.routeGuidanceObservedAt,
+      )
+      if (hadGuidanceSource) result.guidanceUpdated++
+      else result.guidanceAdded++
+    }
     if (!geometryChanged && !schematicChanged && !guidanceChanged && !relationChanged && !wayChanged && !restoresSingleSegmentConnection)
       continue
 

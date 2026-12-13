@@ -1230,7 +1230,7 @@ export default function App() {
     const activeScenario = activeTrip.scenarios.find((item) => item.id === activeTrip.activeScenarioId)
     if (!activeScenario) throw new Error("The active scenario could not be found.")
     const preview = applyLocalRouteReferencePackage({ ...structuredClone(activeScenario), immutable: false }, bundle, activeTrip.places)
-    if (preview.added + preview.updated + preview.schematicAdded + preview.guidanceAdded + preview.routeDetailsAdded === 0) {
+    if (preview.added + preview.updated + preview.schematicAdded + preview.guidanceAdded + preview.guidanceUpdated + preview.routeDetailsAdded === 0) {
       const outcomes = [
         preview.alreadyApplied ? `${preview.alreadyApplied} already applied` : "",
         preview.protected ? `${preview.protected} existing routes protected` : "",
@@ -1249,6 +1249,7 @@ export default function App() {
       `${applied.added + applied.updated} local route reference shape${applied.added + applied.updated === 1 ? "" : "s"} added or refreshed`,
       applied.schematicAdded ? `${applied.schematicAdded} dotted schematic connector${applied.schematicAdded === 1 ? "" : "s"} added; actual transit path unknown` : "",
       applied.guidanceAdded ? `${applied.guidanceAdded} operator guidance record${applied.guidanceAdded === 1 ? "" : "s"} added` : "",
+      applied.guidanceUpdated ? `${applied.guidanceUpdated} operator guidance record${applied.guidanceUpdated === 1 ? "" : "s"} refreshed` : "",
       applied.routeDetailsAdded ? `${applied.routeDetailsAdded} sourced route detail${applied.routeDetailsAdded === 1 ? "" : "s"} added` : "",
       applied.geometryRejected ? `${applied.geometryRejected} route shape${applied.geometryRejected === 1 ? "" : "s"} withheld because the trace does not reach the sourced journey endpoints` : "",
     ].filter(Boolean)
@@ -1258,6 +1259,7 @@ export default function App() {
       applied.updated ? `${applied.updated} refreshed` : "",
       applied.schematicAdded ? `${applied.schematicAdded} dotted schematic connector${applied.schematicAdded === 1 ? "" : "s"} added · actual transit path unknown` : "",
       applied.guidanceAdded ? `${applied.guidanceAdded} operator guidance record${applied.guidanceAdded === 1 ? "" : "s"} added` : "",
+      applied.guidanceUpdated ? `${applied.guidanceUpdated} operator guidance record${applied.guidanceUpdated === 1 ? "" : "s"} refreshed` : "",
       applied.routeDetailsAdded ? `${applied.routeDetailsAdded} sourced route detail${applied.routeDetailsAdded === 1 ? "" : "s"} added` : "",
       applied.geometryRejected ? `${applied.geometryRejected} route shape${applied.geometryRejected === 1 ? "" : "s"} withheld because the trace does not reach the sourced journey endpoints` : "",
       applied.alreadyApplied ? `${applied.alreadyApplied} already applied` : "",

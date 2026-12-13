@@ -420,6 +420,34 @@ describe("local route reference imports", () => {
     expect(segment.geometryQuality).toBe("unknown")
   })
 
+  it("counts replacing existing route guidance as refreshed rather than newly added", () => {
+    const guidance = {
+      boardAt: "Sourced origin stop",
+      exitAt: "Sourced destination stop",
+      note: "Operator access details checked.",
+      observedAt: "2026-12-12",
+      sourceName: "Synthetic operator guidance",
+      sourceUrl: "https://example.com/operator-guidance",
+      operatorPolicy: "Follow posted operator instructions.",
+    }
+    const guidanceBundle = localRouteReferencePackageSchema.parse({
+      ...bundle,
+      references: [{ ...reference, guidance }],
+    })
+    const scenario = mutableScenario()
+    const existing = scenario.days[0].legs[0].segments[0]
+    existing.routeGuidanceSourceUrl = "https://example.com/older-guidance"
+    existing.routeGuidanceSourceName = "Older operator guidance"
+    existing.routeGuidanceObservedAt = "2026-12-01"
+    existing.routeGuidanceSourceRevision = "older-source-revision"
+
+    const result = applyLocalRouteReferencePackage(scenario, guidanceBundle)
+
+    expect(result.guidanceAdded).toBe(0)
+    expect(result.guidanceUpdated).toBe(1)
+    expect(result.scenario.days[0].legs[0].segments[0].routeGuidanceSourceUrl).toBe(guidance.sourceUrl)
+  })
+
   it("prefers directed sourced transit stops to surrounding places and draws only a schematic when the trace misses those stops", () => {
     const places: Place[] = [
       { id: "place-a", name: "Origin", localName: null, coordinate: [0, 0], coordinateKind: "facility_proxy", address: null, sourceUrl: null, evidence: [], familyAccess: { stroller: null, carrier: null, elevator: null, restroom: null, feeding: null, warming: null, carSeat: null, seatBelt: null }, photoIds: [] },
@@ -458,6 +486,7 @@ describe("local route reference imports", () => {
     expect(result.schematicAdded).toBe(0)
     expect(result.routeDetailsAdded).toBe(1)
     expect(result.guidanceAdded).toBe(1)
+    expect(result.guidanceUpdated).toBe(0)
     expect(segment.geometry).toEqual([[10, 10], [10.01, 10.01]])
     expect(segment.geometryQuality).toBe("reference")
     expect(segment.geometrySourceModel).toBe("transit")
