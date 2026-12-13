@@ -984,6 +984,8 @@ test("route references are explicit, sourced, and separate from schedule facts",
   if (await page.locator(".inspector").isVisible()) {
     await activate(page, page.locator(".inspector-head .icon-button"))
   }
+  const showJourneyDetails = page.getByTestId("map-route-details-toggle")
+  if (await showJourneyDetails.isVisible() && await showJourneyDetails.getAttribute("aria-expanded") !== "true") await activate(page, showJourneyDetails)
   const activeRouteRow = page.locator(".route-tray-row.active")
   await expect(activeRouteRow).toBeVisible()
   await expect(activeRouteRow).toContainText(/route reference/i)
@@ -1353,6 +1355,8 @@ test("GTFS route reference saves to the selected transit segment inside a multim
   })
   await page.reload({ waitUntil: "domcontentloaded" })
   await activate(page, page.getByRole("button", { name: "Trip map" }))
+  const showJourneyDetails = page.getByTestId("map-route-details-toggle")
+  if (await showJourneyDetails.isVisible() && await showJourneyDetails.getAttribute("aria-expanded") !== "true") await activate(page, showJourneyDetails)
   const route = page.locator('.map-route-tray .route-tray-row[data-leg-id="pdx-walk-1-a-b"]')
   await activate(page, route)
   const inspector = page.getByRole("complementary", { name: "Selected" })
@@ -1781,8 +1785,8 @@ test("trip map filters days and modes, selects routes, compares baseline and pla
   const mapColorMode = page.getByTestId("route-color-mode")
   const mapColorDay = page.getByTestId("route-color-day")
   await expect(mapColorDay).toHaveAttribute("aria-pressed", "true")
-  await expect(mapColorDay).toHaveAttribute("aria-label", "Color routes by day")
-  await expect(mapColorMode).toHaveAttribute("aria-label", "Color routes by travel mode")
+  await expect(mapColorDay).toHaveAccessibleName("Day")
+  await expect(mapColorMode).toHaveAccessibleName(/^(Travel mode|Mode)$/)
   await expect(mapColorDay.locator(".map-color-swatch i")).toHaveCount(3)
   await expect(mapColorMode.locator(".map-color-swatch i")).toHaveCount(3)
   await activate(page, mapColorMode)

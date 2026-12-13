@@ -344,6 +344,8 @@ test("synthetic map preserves every disconnected journey segment and its evidenc
   await expect(mapKey).toContainText("Direction")
   await expect(mapKey.locator(".map-geometry-key-item").nth(2)).toHaveAttribute("title", "Schematic connection, not a route")
   await expect(mapKey.locator(".map-geometry-key-item").nth(3)).toHaveAttribute("title", "Unknown geometry is not drawn")
+  const showJourneyDetails = page.getByTestId("map-route-details-toggle")
+  if (await showJourneyDetails.isVisible() && await showJourneyDetails.getAttribute("aria-expanded") !== "true") await activate(page, showJourneyDetails)
   const route = page.locator(".map-route-tray .route-tray-row[data-leg-id]").first()
   await expect(route).toContainText("schematic relation · not a route")
   await expect(route).toContainText("route reference")
