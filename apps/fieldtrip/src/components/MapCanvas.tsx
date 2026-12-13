@@ -85,6 +85,39 @@ function segmentHeadingLabel(mode: string, kind: string, locale: Locale) {
   return mode === kind ? modeText : `${modeText} · ${segmentKindLabel(kind, locale)}`
 }
 
+function validMapPoint(value: unknown): value is MapCoordinate {
+  return Array.isArray(value)
+    && value.length >= 2
+    && typeof value[0] === "number"
+    && typeof value[1] === "number"
+    && Number.isFinite(value[0])
+    && Number.isFinite(value[1])
+    && value[0] >= -180 && value[0] <= 180
+    && value[1] >= -90 && value[1] <= 90
+}
+
+function connectOffsetMarkerToPoint(map: MapLibreMap, marker: Marker, coordinate: MapCoordinate, displayCoordinate: MapCoordinate) {
+  const element = marker.getElement()
+  const target = map.project(coordinate)
+  const display = map.project(displayCoordinate)
+  const deltaX = target.x - display.x
+  const deltaY = target.y - display.y
+  const distance = Math.hypot(deltaX, deltaY)
+  const unitX = distance ? deltaX / distance : 0
+  const unitY = distance ? deltaY / distance : 0
+  const bounds = element.getBoundingClientRect()
+  const edgeDistance = Math.min(
+    Math.abs(unitX) > 0.001 ? bounds.width / 2 / Math.abs(unitX) : Number.POSITIVE_INFINITY,
+    Math.abs(unitY) > 0.001 ? bounds.height / 2 / Math.abs(unitY) : Number.POSITIVE_INFINITY,
+  )
+  const lineLength = Math.max(0, distance - edgeDistance - 8)
+  element.style.setProperty("--transfer-leader-x", `${unitX * edgeDistance}px`)
+  element.style.setProperty("--transfer-leader-y", `${unitY * edgeDistance}px`)
+  element.style.setProperty("--transfer-leader-angle", `${Math.atan2(deltaY, deltaX)}rad`)
+  element.style.setProperty("--transfer-leader-length", `${lineLength}px`)
+  element.dataset.leaderLength = String(Math.round(lineLength))
+}
+
 function routeLayers(dark: boolean, visibleModes: string[] | null = null): NonNullable<StyleSpecification["layers"]> {
   const verified = ["==", ["get", "geometryQuality"], "verified"] as FilterSpecification
   const reference = ["==", ["get", "geometryQuality"], "reference"] as FilterSpecification
@@ -141,9 +174,9 @@ function installProtocol(pack: OfflineMapPack, onCorruption: (message: string) =
 
 const routePalette = ["#51708b", "#9c624f", "#707a55", "#826d99", "#a08045", "#4b8584", "#a45d76", "#6e77a5", "#86704a", "#4d7780", "#9a6557"]
 
-function measureRouteLabel(label: string) {
+function measureRouteLabel(label: string, className = "map-route-label") {
   const element = document.createElement("div")
-  element.className = "map-route-label"
+  element.className = className
   element.textContent = label
   element.style.position = "fixed"
   element.style.left = "-10000px"
@@ -172,7 +205,7 @@ function routeLabelFitsViewport(element: HTMLElement, map: MapLibreMap) {
   })
 }
 
-function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number, number], before: [number, number], after: [number, number], places: Place[], label: string, occupiedLabels: [number, number][] = []): [number, number] | null {
+function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number, number], before: [number, number], after: [number, number], places: Place[], label: string, occupiedLabels: [number, number][] = [], measurementClass = "map-route-label"): [number, number] | null {
   if (!map) return anchor
   const mapRect = map.getContainer().getBoundingClientRect()
   const center = map.project(anchor)
@@ -181,9 +214,10 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
   const dx = afterPoint.x - beforePoint.x
   const dy = afterPoint.y - beforePoint.y
   const length = Math.hypot(dx, dy) || 1
+  const hasRouteDirection = Math.hypot(dx, dy) > 1
   const normalX = -dy / length
   const normalY = dx / length
-  const { halfWidth, halfHeight } = measureRouteLabel(label)
+  const { halfWidth, halfHeight } = measureRouteLabel(label, measurementClass)
   const placeOffsets = collisionOffsets(map, places)
   const markerPoints = places.map((place, index) => {
     const position = map.project(place.coordinate!)
@@ -221,14 +255,16 @@ function collisionSafeLabelAnchor(map: MapLibreMap | undefined, anchor: [number,
       return Math.hypot(gapX, gapY) - 22
     })) : 0
     const labelClearance = occupiedPoints.length ? Math.min(...occupiedPoints.map((point) => Math.hypot(point.x - x, point.y - y) - halfWidth - 34)) : 1000
-    const routeClearance = Math.abs((x - beforePoint.x) * normalX + (y - beforePoint.y) * normalY)
-      - Math.abs(normalX) * halfWidth
-      - Math.abs(normalY) * halfHeight
-      - 16
+    const routeClearance = hasRouteDirection
+      ? Math.abs((x - beforePoint.x) * normalX + (y - beforePoint.y) * normalY)
+        - Math.abs(normalX) * halfWidth
+        - Math.abs(normalY) * halfHeight
+        - 16
+      : 1000
     const markerPenalty = markerPoints.length && markerClearance < 0 ? 10_000 : 0
     const actualMarkerCollision = markerBoxes.some((box) => x + halfWidth >= box.left && x - halfWidth <= box.right && y + halfHeight >= box.top && y - halfHeight <= box.bottom)
     const labelPenalty = occupiedPoints.length && labelClearance < 0 ? 10_000 : 0
-    const routePenalty = routeClearance < 0 ? 10_000 : 0
+    const routePenalty = hasRouteDirection && routeClearance < 0 ? 10_000 : 0
     return Math.min(markerClearance, labelClearance, routeClearance) - overlayPenalty - markerPenalty - (actualMarkerCollision ? 10_000 : 0) - labelPenalty - routePenalty - Math.hypot(offsetX, offsetY) * 0.18
   }
   const offset = offsets.reduce((best, candidate) => score(candidate) > score(best) ? candidate : best)
@@ -564,6 +600,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const markerRefs = useRef<Marker[]>([])
   const routeLabelMarkerRef = useRef<Marker[]>([])
   const journeyEndpointMarkerRefs = useRef<Marker[]>([])
+  const transferEventMarkerRefs = useRef<Marker[]>([])
   const previewMarkerRef = useRef<Marker | null>(null)
   const playbackMarkerRef = useRef<Marker | null>(null)
   const playbackElementRef = useRef<HTMLDivElement | null>(null)
@@ -1259,6 +1296,106 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       journeyEndpointMarkerRefs.current = []
     }
   }, [locale, status, transitStopGeojson, visibleModes])
+
+  useEffect(() => {
+    transferEventMarkerRefs.current.forEach((marker) => marker.remove())
+    transferEventMarkerRefs.current = []
+    const map = mapRef.current
+    if (!map || status === "loading") return
+
+    const selectedLeg = selectedLegId ? day.legs.find((leg) => leg.id === selectedLegId) : null
+    const selectedActivity = selectedActivityId ? day.activities.find((activity) => activity.id === selectedActivityId) : null
+    const selectedSegments = [
+      ...(selectedLeg?.segments.map((segment) => ({ segment, ownerId: selectedLeg.id })) ?? []),
+      ...(selectedActivity?.segments?.map((segment) => ({ segment, ownerId: selectedActivity.id })) ?? []),
+    ]
+    const placeById = new Map(places.map((place) => [place.id, place]))
+
+    for (const { segment, ownerId } of selectedSegments) {
+      if (segment.mode !== "transfer" && segment.kind !== "transfer") continue
+      if (visibleModes !== null && !visibleModes.includes(segment.mode)) continue
+
+      const fromPlace = segment.fromPlaceId ? placeById.get(segment.fromPlaceId) : undefined
+      const toPlace = segment.toPlaceId ? placeById.get(segment.toPlaceId) : undefined
+      const pointForPlace = (place: Place | undefined, endpoint: "from" | "to" | "at") => {
+        if (!place || !validMapPoint(place.coordinate)) return null
+        const coordinateEvidence = place.evidence.find((item) => item.field === "coordinate")
+        const pointPrecision = place.coordinateKind === "venue_entrance" && coordinateEvidence?.status === "verified"
+          ? "Source-verified entrance point; platform and transfer passage remain unverified."
+          : place.coordinateKind === "representative_point"
+            ? "Representative point; entrance, platform and transfer passage remain unverified."
+            : "Map point only; entrance, platform and transfer passage are unverified."
+        return { coordinate: place.coordinate, placeId: place.id, name: locale === "ko" && place.localName ? place.localName : place.name, pointPrecision, coordinateQuality: String(coordinateEvidence?.status ?? "unknown"), endpoint }
+      }
+      let points = segment.fromPlaceId && segment.fromPlaceId === segment.toPlaceId
+        ? [pointForPlace(fromPlace, "at")].filter((point): point is NonNullable<typeof point> => Boolean(point))
+        : [pointForPlace(fromPlace, "from"), pointForPlace(toPlace, "to")].filter((point): point is NonNullable<typeof point> => Boolean(point))
+
+      if (!points.length) {
+        const sourcedStops = journeyTransitStopsForSegment(segment).filter((stop) => validMapPoint(stop.coordinate))
+        if (sourcedStops.length) {
+          const first = sourcedStops[0]
+          const last = sourcedStops[sourcedStops.length - 1]
+          const stopPoints = first.id === last.id ? [first] : [first, last]
+          points = stopPoints.map((stop, stopIndex) => ({
+            coordinate: stop.coordinate as MapCoordinate,
+            placeId: stop.id,
+            name: transitStopDisplayName(stop, locale),
+            pointPrecision: `${stop.coordinateQuality === "verified" ? "Source-verified" : "Sourced reference"} stop point; platform, entrance and transfer passage remain unverified.`,
+            coordinateQuality: stop.coordinateQuality,
+            endpoint: stopPoints.length === 1 ? "at" as const : stopIndex === 0 ? "from" as const : "to" as const,
+          }))
+        }
+      }
+
+      const coincident = points.length === 2
+        && points[0].coordinate[0] === points[1].coordinate[0]
+        && points[0].coordinate[1] === points[1].coordinate[1]
+      if (coincident) points = [{ ...points[0], endpoint: "at" }]
+
+      for (const point of points) {
+        const element = document.createElement("span")
+        const selected = selectedSegmentId === segment.id
+        element.className = `map-transfer-event-marker${selected ? " is-selected" : ""}`
+        element.dataset.testid = "map-transfer-event-marker"
+        element.dataset.segmentId = segment.id
+        element.dataset.ownerId = ownerId
+        element.dataset.placeId = point.placeId
+        element.dataset.endpointRole = point.endpoint
+        element.dataset.coordinateQuality = point.coordinateQuality
+        element.style.setProperty("--route-color", routeColorBy === "mode" ? mapModeColor(segment.mode) : routePalette[Math.max(0, paletteDays.findIndex((item) => item.id === day.id)) % routePalette.length])
+        const markerLabel = document.createElement("span")
+        markerLabel.className = "map-transfer-event-marker-label"
+        markerLabel.textContent = point.endpoint === "from"
+          ? locale === "ko" ? "환승 · 출발" : "TRANSFER · FROM"
+          : point.endpoint === "to"
+            ? locale === "ko" ? "환승 · 도착" : "TRANSFER · TO"
+            : locale === "ko" ? "환승 지점" : "TRANSFER"
+        element.append(markerLabel)
+        element.setAttribute("role", "img")
+        const waitNote = segment.kind === "wait"
+          ? segment.durationMinutes === null
+            ? locale === "ko" ? "대기 시간 미확인." : "Wait time unknown."
+            : locale === "ko" ? `대기 약 ${Math.round(segment.durationMinutes)}분.` : `Wait about ${Math.round(segment.durationMinutes)} minutes.`
+          : ""
+        const pathNote = mapSegmentCoordinates(segment)
+          ? locale === "ko" ? "표시된 경로는 참고 형상입니다." : "The displayed path is a route reference."
+          : locale === "ko" ? "환승 통로 경로는 지도에 표시하지 않았습니다." : "No transfer passage line is drawn."
+        const description = `${locale === "ko" ? "환승 지점" : "Transfer point"} · ${point.name} · ${point.pointPrecision} ${pathNote} ${waitNote}`.trim()
+        element.setAttribute("aria-label", description)
+        element.title = description
+        const displayCoordinate = collisionSafeLabelAnchor(map, point.coordinate, point.coordinate, point.coordinate, activePlaces, markerLabel.textContent ?? "TRANSFER", [], "map-transfer-event-marker") ?? point.coordinate
+        const marker = new Marker({ element, anchor: "center" }).setLngLat(displayCoordinate).addTo(map)
+        connectOffsetMarkerToPoint(map, marker, point.coordinate, displayCoordinate)
+        transferEventMarkerRefs.current.push(marker)
+      }
+    }
+
+    return () => {
+      transferEventMarkerRefs.current.forEach((marker) => marker.remove())
+      transferEventMarkerRefs.current = []
+    }
+  }, [activePlaces, day, locale, mapDimensions, mapViewport.center, mapViewport.zoom, paletteDays, places, routeColorBy, selectedActivityId, selectedLegId, selectedSegmentId, status, visibleModes])
 
   useEffect(() => {
     const map = mapRef.current

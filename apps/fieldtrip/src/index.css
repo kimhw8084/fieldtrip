@@ -250,6 +250,10 @@ a { color: inherit; }
 .map-journey-endpoint-marker::after { position: absolute; bottom: -4px; left: calc(50% - 3px); width: 6px; height: 6px; border-right: 1.5px solid var(--route-color, var(--foreground)); border-bottom: 1.5px solid var(--route-color, var(--foreground)); background: var(--panel); content: ""; transform: rotate(45deg); }
 .map-journey-endpoint-marker.boarding { border-bottom-width: 3px; }
 .map-journey-endpoint-marker.exit { border-style: double; }
+.map-transfer-event-marker { position: relative; z-index: 0; isolation: isolate; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0 7px; border: 1px solid var(--foreground); border-left: 3px solid var(--route-color, var(--foreground)); border-radius: 5px; background: var(--panel); color: var(--foreground); box-shadow: 0 1px 6px rgb(0 0 0 / 25%); font-size: 9px; font-weight: 760; letter-spacing: .025em; line-height: 1; pointer-events: none; white-space: nowrap; }
+.map-transfer-event-marker::before { position: absolute; z-index: 0; top: calc(50% + var(--transfer-leader-y, 0px)); left: calc(50% + var(--transfer-leader-x, 0px)); width: var(--transfer-leader-length, 0px); border-top: 1px dashed var(--line-strong); content: ""; opacity: .9; transform: translateY(-50%) rotate(var(--transfer-leader-angle, 0rad)); transform-origin: left center; }
+.map-transfer-event-marker-label { position: relative; z-index: 1; }
+.map-transfer-event-marker.is-selected { background: var(--foreground); color: var(--panel); box-shadow: 0 0 0 2px var(--panel), 0 1px 7px rgb(0 0 0 / 35%); }
 .time-scrubber { position: absolute; right: 14px; bottom: 14px; z-index: 3; width: min(300px, 38%); padding: 10px 12px 8px; border: 1px solid rgb(0 0 0 / 8%); border-radius: 8px; background: var(--panel); box-shadow: 0 2px 10px rgb(0 0 0 / 9%); }
 .scrubber-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ft-type-control); }
 .scrubber-heading > span { min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--soft-text); }

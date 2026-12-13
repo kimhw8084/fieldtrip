@@ -2374,6 +2374,12 @@ test("mobile map keeps a selected multimodal journey readable", async ({ page, i
   await expect(segments.nth(2)).toHaveAttribute("data-selected-segment", "true")
   await expect(segments.nth(0)).toHaveAttribute("data-selected-segment", "false")
   await expect(showBusSegment).toHaveAttribute("aria-pressed", "true")
+  const transferPoint = page.getByTestId("map-transfer-event-marker")
+  await expect(transferPoint).toHaveCount(1)
+  await expect(transferPoint).toHaveAttribute("data-segment-id", "mobile-transfer-wait")
+  await expect(transferPoint).toHaveAttribute("data-place-id", "pdx-mobile-stop")
+  await expect(transferPoint).toHaveAttribute("data-endpoint-role", "at")
+  await expect(transferPoint).toHaveAttribute("title", /Transfer point · Example Transfer Stop .*Representative point.*No transfer passage line is drawn.*Wait time unknown/)
   await expect(page.getByTestId("playback-position-label")).toHaveText("09:15")
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   if (testInfo.project.name === "mobile-webkit") {
@@ -2386,9 +2392,13 @@ test("mobile map keeps a selected multimodal journey readable", async ({ page, i
       await page.setViewportSize({ width, height: 844 })
       const noteBox = await providerNote.boundingBox()
       const focusBox = await focusPoint.boundingBox()
+      const transferBox = await transferPoint.boundingBox()
       expect(noteBox).not.toBeNull()
       expect(focusBox).not.toBeNull()
+      expect(transferBox).not.toBeNull()
       expect(intersects(noteBox!, focusBox!)).toBe(false)
+      expect(intersects(noteBox!, transferBox!)).toBe(false)
+      expect(intersects(focusBox!, transferBox!), `transfer marker overlaps the map focus control at ${width}px`).toBe(false)
       if (width === 320) {
         const busEndpoints = page.locator('[data-segment-id="mobile-bus-segment"] .segment-endpoint-flow')
         await expect(busEndpoints).toHaveText(/Example Transfer Stop\s*→\s*Example Children's Museum/)
@@ -2399,6 +2409,30 @@ test("mobile map keeps a selected multimodal journey readable", async ({ page, i
     }
     await page.setViewportSize({ width: 390, height: 844 })
     await page.screenshot({ path: "evidence/screenshots/mobile-selected-multimodal-journey.png", fullPage: false, animations: "disabled", timeout: 12_000 })
+    await activate(page, segments.nth(1).getByTestId("focus-segment-on-map"))
+    await expect(mapFrame).toHaveAttribute("data-selected-segment-id", "mobile-transfer-wait")
+    await expect(transferPoint).toHaveClass(/is-selected/)
+    await expect(mapFrame).toHaveAttribute("data-map-idle", "true")
+    const finalProviderBox = await page.locator(".map-provider-note").boundingBox()
+    const finalFocusBox = await page.locator(".map-focus-button").boundingBox()
+    const finalTransferBox = await transferPoint.boundingBox()
+    const transferOverlappingPins = await page.locator(".map-place-hit").evaluateAll((markers, selectedPlaceId) => {
+      const target = document.querySelector<HTMLElement>('[data-testid="map-transfer-event-marker"]')?.getBoundingClientRect()
+      if (!target) return []
+      return markers.flatMap((marker) => {
+        const element = marker as HTMLElement
+        if (element.dataset.placeId === selectedPlaceId) return []
+        const bounds = element.getBoundingClientRect()
+        return target.left < bounds.right && target.right > bounds.left && target.top < bounds.bottom && target.bottom > bounds.top ? [element.dataset.placeId] : []
+      })
+    }, "pdx-mobile-stop")
+    expect(finalProviderBox).not.toBeNull()
+    expect(finalFocusBox).not.toBeNull()
+    expect(finalTransferBox).not.toBeNull()
+    expect(intersects(finalProviderBox!, finalTransferBox!)).toBe(false)
+    expect(intersects(finalFocusBox!, finalTransferBox!), JSON.stringify({ focus: finalFocusBox, transfer: finalTransferBox })).toBe(false)
+    expect(transferOverlappingPins).toEqual([])
+    await page.screenshot({ path: "evidence/screenshots/mobile-map-transfer-focus.png", fullPage: false, animations: "disabled", timeout: 12_000 })
   }
 })
 
