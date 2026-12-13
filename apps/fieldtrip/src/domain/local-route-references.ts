@@ -532,6 +532,15 @@ export function applyLocalRouteReferencePackage(
     const geometryChanged =
       hasGeometry && !protectedGeometry && !geometryAlreadyApplied
     const geometryRefresh = geometryChanged && sameSourceReference
+    const restoresSingleSegmentConnection = Boolean(
+      leg.type === "leg" &&
+      leg.leg?.reconnectRequired &&
+      leg.leg.segments.length === 1 &&
+      hasGeometry &&
+      !protectedGeometry &&
+      (geometryChanged || geometryAlreadyApplied) &&
+      (reference.geometryDirection ?? "forward") !== "unknown"
+    )
     const geometrySourceUrl =
       reference.routeRelation?.sourceUrl ??
       reference.routeWay?.sourceUrl ??
@@ -599,7 +608,7 @@ export function applyLocalRouteReferencePackage(
     if (guidanceAlreadyApplied && !geometryAlreadyApplied && !schematicAlreadyApplied)
       result.alreadyApplied++
     if (guidanceChanged) result.guidanceAdded++
-    if (!geometryChanged && !schematicChanged && !guidanceChanged && !relationChanged && !wayChanged)
+    if (!geometryChanged && !schematicChanged && !guidanceChanged && !relationChanged && !wayChanged && !restoresSingleSegmentConnection)
       continue
 
     const before = {
@@ -693,6 +702,7 @@ export function applyLocalRouteReferencePackage(
       leg.leg.segments = nextSegments
       if ((geometryChanged || schematicChanged) && leg.leg.segments.length === 1)
         leg.leg.geometryQuality = geometryChanged ? "reference" : "schematic"
+      if (restoresSingleSegmentConnection) leg.leg.reconnectRequired = false
     } else if (leg.activity) {
       leg.activity.segments = nextSegments
     }

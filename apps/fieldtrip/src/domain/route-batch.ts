@@ -106,6 +106,12 @@ export function activitySegmentRouteRevision(activity: Activity, segment: Segmen
 function isUnresolvedWalk(leg: RouteLeg) {
   if (leg.mode !== "walk" && !(leg.mode === "unknown" && leg.reconnectRequired)) return false
   if (leg.segments.some((segment) => ["rail", "metro", "bus", "shuttle", "ropeway", "ferry", "flight", "drive", "taxi"].includes(segment.mode))) return false
+  const completeSourcedPath = leg.segments.length > 0 && leg.segments.every((segment) =>
+    segment.kind === "walk" && segment.mode === "walk" &&
+    (segment.geometryQuality === "verified" || segment.geometryQuality === "reference")
+      && Array.isArray(segment.geometry) && segment.geometry.length >= 2,
+  )
+  if (completeSourcedPath) return false
   if (leg.reconnectRequired) return true
   return leg.geometryQuality === "unknown"
     || leg.geometryQuality === "schematic"

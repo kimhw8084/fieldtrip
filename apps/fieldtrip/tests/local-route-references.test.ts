@@ -383,6 +383,25 @@ describe("local route reference imports", () => {
       geometryDurationMinutes: 16,
       geometryEndpointSnapMeters: { from: 18, to: 24 },
     })
+    expect(result.scenario.days[0].legs[0]).toMatchObject({
+      geometryQuality: "reference",
+      reconnectRequired: false,
+    })
+  })
+
+  it("keeps an explicitly undirected route reference marked for reconnection", () => {
+    const undirectedBundle = localRouteReferencePackageSchema.parse({
+      ...bundle,
+      references: [{ ...reference, geometryDirection: "unknown" }],
+    })
+    const result = applyLocalRouteReferencePackage(mutableScenario(), undirectedBundle)
+    const savedLeg = result.scenario.days[0].legs[0]
+
+    expect(savedLeg.segments[0]).toMatchObject({
+      geometryQuality: "reference",
+      geometryDirection: "unknown",
+    })
+    expect(savedLeg.reconnectRequired).toBe(true)
   })
 
   it("rejects a source trace that does not reach the known place endpoints", () => {

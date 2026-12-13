@@ -199,6 +199,101 @@ describe("optional place coordinate resolution", () => {
     expect(automaticReferencePlaceResolutionCandidate(job, conflicting)).toBeNull()
   })
 
+  it("matches colon-delimited multilingual OSM names and derives element provenance from GeoJSON properties", () => {
+    const target = place({ name: "Sapporo Station", localName: "札幌駅" })
+    const feature = {
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [141.3508, 43.0687] },
+      properties: { "@osm_type": "node", "@id": 987654, "name:ja": "札幌駅", "name:en": "Sapporo Station", railway: "station" },
+    }
+    const candidates = buildPlaceResolutionReferenceIndex([
+      { file: "hokkaido-exact-name-features.geojson", sha256: "f".repeat(64), payload: { type: "FeatureCollection", features: [feature] } },
+    ], [target]).get(target.id) ?? []
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0]).toMatchObject({
+      displayName: "札幌駅",
+      matchedNames: ["札幌駅", "Sapporo Station"],
+      category: "railway=station",
+      type: "node",
+      sourceUrl: "https://www.openstreetmap.org/node/987654",
+      referenceFeatureId: "node/987654",
+    })
+    expect(candidates[0].sourceNote).toContain("© OpenStreetMap contributors · ODbL-1.0")
+    const job = buildPlaceResolutionJobs([target])[0]
+    expect(automaticReferencePlaceResolutionCandidate(job, candidates)).toEqual(candidates[0])
+    const saved = applyPlaceCoordinateCandidate(target, candidates[0], "2026-12-12T12:00:00.000Z")
+    expect(saved).toMatchObject({ coordinate: [141.3508, 43.0687], coordinateKind: "representative_point" })
+    expect(saved.evidence[0].note).toContain("ODbL-1.0")
+    expect(saved.evidence[0].status).toBe("unverified")
+  })
+
+  it("uses source-derived representative points for named lines and areas", () => {
+    const linePlace = place({ id: "line-place", name: "Riverside Path", localName: null })
+    const areaPlace = place({ id: "area-place", name: "Central Plaza", localName: null })
+    const candidates = buildPlaceResolutionReferenceIndex([
+      {
+        file: "named-geometries.geojson",
+        sha256: "e".repeat(64),
+        payload: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              geometry: { type: "LineString", coordinates: [[0, 0], [0.01, 0], [0.02, 0]] },
+              properties: { "@osm_type": "way", "@id": 123, name: "Riverside Path", highway: "footway" },
+            },
+            {
+              type: "Feature",
+              geometry: { type: "Polygon", coordinates: [[[10, 10], [12, 10], [12, 12], [10, 12], [10, 10]]] },
+              properties: { "@osm_type": "relation", "@id": 456, name: "Central Plaza", leisure: "park" },
+            },
+            {
+              type: "Feature",
+              geometry: { type: "LineString", coordinates: [[181, 0], [182, 1]] },
+              properties: { "@osm_type": "way", "@id": 789, name: "Riverside Path" },
+            },
+          ],
+        },
+      },
+    ], [linePlace, areaPlace])
+
+    const line = candidates.get(linePlace.id)?.[0]
+    const area = candidates.get(areaPlace.id)?.[0]
+    expect(line).toMatchObject({
+      coordinate: [0.01, 0],
+      type: "way",
+      sourceUrl: "https://www.openstreetmap.org/way/123",
+    })
+    expect(line?.sourceNote).toContain("representative point from feature geometry")
+    expect(area).toMatchObject({
+      coordinate: [11, 11],
+      type: "relation",
+      sourceUrl: "https://www.openstreetmap.org/relation/456",
+    })
+  })
+
+  it("keeps a unique exact-name OSM point selectable beside area representations", () => {
+    const target = place({ id: "station", name: "Central Station", localName: null })
+    const features = [
+      { type: "Feature", geometry: { type: "Point", coordinates: [10, 10] }, properties: { "@osm_type": "node", "@id": 101, name: "Central Station" } },
+      { type: "Feature", geometry: { type: "Polygon", coordinates: [[[9.99, 9.99], [10.01, 9.99], [10.01, 10.01], [9.99, 10.01], [9.99, 9.99]]] }, properties: { "@osm_type": "way", "@id": 102, name: "Central Station", railway: "station" } },
+    ]
+    const candidates = buildPlaceResolutionReferenceIndex([
+      { file: "station-features.geojson", sha256: "d".repeat(64), payload: { type: "FeatureCollection", features } },
+    ], [target]).get(target.id) ?? []
+    const job = buildPlaceResolutionJobs([target])[0]
+
+    expect(candidates).toHaveLength(2)
+    expect(automaticReferencePlaceResolutionCandidate(job, candidates)).toMatchObject({
+      coordinate: [10, 10],
+      referenceGeometryType: "Point",
+    })
+    expect(automaticReferencePlaceResolutionCandidate(job, [
+      ...candidates,
+      { ...candidates[0], coordinate: [10.1, 10.1], referenceFeatureId: "node/103" },
+    ])).toBeNull()
+  })
+
   it("keeps local source candidates reviewable when they lack a source URL or share a place group", () => {
     const geojson = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [141.35, 43.06] }, properties: { name: "Example station" } }] }
     const candidate = buildPlaceResolutionReferenceIndex([{ file: "points.geojson", sha256: "b".repeat(64), payload: geojson }], [place()]).get("place-a")?.[0]

@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { extractSourceAddress, isSourceAddressField } from "./source-normalization"
 
 export type PlaceCoordinate = [longitude: number, latitude: number]
+type PlaceResolutionGeometryType = "Point" | "MultiPoint" | "LineString" | "MultiLineString" | "Polygon" | "MultiPolygon"
 
 export interface PlaceResolutionCandidate {
   sourceKind: "openstreetmap" | "local_reference"
@@ -16,6 +17,7 @@ export interface PlaceResolutionCandidate {
   sourceUrl: string | null
   sourceNote?: string
   sourceName?: string | null
+  referenceGeometryType?: PlaceResolutionGeometryType
   matchedNames?: string[]
   referenceFile?: string
   referenceSha256?: string
@@ -156,6 +158,14 @@ function parseOsmReferenceFeatureId(value: string | undefined): { type: "node" |
   return { type, id: match[2] ?? match[4] }
 }
 
+function parseOsmReferenceProperties(properties: Record<string, unknown>): { type: "node" | "way" | "relation"; id: string } | null {
+  const rawType = properties["@osm_type"] ?? properties.osm_type
+  const rawId = properties["@id"] ?? properties.osm_id
+  if (rawType !== "node" && rawType !== "way" && rawType !== "relation") return null
+  const id = typeof rawId === "number" ? rawId : typeof rawId === "string" && /^\d+$/u.test(rawId) ? Number(rawId) : NaN
+  return Number.isSafeInteger(id) && id > 0 ? { type: rawType, id: String(id) } : null
+}
+
 type PlaceResolutionReferenceFile = {
   file: string
   sha256: string
@@ -165,9 +175,10 @@ type PlaceResolutionReferenceFile = {
 
 function featureNames(properties: Record<string, unknown>): string[] {
   const aliases = new Set<string>()
-  const aliasField = /^(?:name(?:_[a-z]{2,3}(?:-[a-z0-9]+)?)?|local_name|localized_name|title|label|aliases?|alt_name|official_name|alternative_names?|search_aliases|map_query)$/i
+  const aliasField = /^(?:name|local_name|localized_name|title|label|aliases?|alt_name|official_name|alternative_names?|search_aliases|map_query|short_name|old_name|loc_name|int_name|reg_name)$/i
+  const localizedAliasField = /^(?:name|alt_name|official_name|short_name|old_name|loc_name|int_name|reg_name)(?::|_)[a-z]{2,3}(?:[-_][a-z0-9]+)*$/i
   for (const [key, raw] of Object.entries(properties)) {
-    if (!aliasField.test(key) && !isSourceAddressField(key)) continue
+    if (!aliasField.test(key) && !localizedAliasField.test(key) && !isSourceAddressField(key)) continue
     for (const value of Array.isArray(raw) ? raw : [raw]) {
       if (typeof value === "string" && value.trim() && value.trim().length <= 500) aliases.add(value.trim())
     }
@@ -198,7 +209,134 @@ function referenceNote(properties: Record<string, unknown>): string | undefined 
   return undefined
 }
 
-function geoJsonPointFeatures(payload: unknown): Record<string, unknown>[] {
+function geoJsonCoordinate(value: unknown): PlaceCoordinate | null {
+  if (!Array.isArray(value) || value.length < 2) return null
+  const [longitude, latitude] = value
+  if (typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
+    || typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) return null
+  return [longitude, latitude]
+}
+
+function distanceSquared(left: PlaceCoordinate, right: PlaceCoordinate) {
+  const latitudeScale = Math.cos(((left[1] + right[1]) / 2) * Math.PI / 180)
+  return ((left[0] - right[0]) * latitudeScale) ** 2 + (left[1] - right[1]) ** 2
+}
+
+function lineRepresentative(value: unknown): PlaceCoordinate | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 100_000) return null
+  const coordinates = value.map(geoJsonCoordinate)
+  if (coordinates.some((coordinate) => !coordinate)) return null
+  const line = coordinates as PlaceCoordinate[]
+  const lengths = line.slice(1).map((coordinate, index) => distanceSquared(line[index], coordinate))
+  const totalLength = lengths.reduce((sum, length) => sum + length, 0)
+  if (totalLength <= 0) return line[Math.floor(line.length / 2)]
+  let target = totalLength / 2
+  for (let index = 0; index < lengths.length; index += 1) {
+    const length = lengths[index]
+    if (target <= length) {
+      const ratio = length > 0 ? target / length : 0
+      return [
+        line[index][0] + (line[index + 1][0] - line[index][0]) * ratio,
+        line[index][1] + (line[index + 1][1] - line[index][1]) * ratio,
+      ]
+    }
+    target -= length
+  }
+  return line.at(-1) ?? null
+}
+
+function ringCentroid(ring: unknown): { coordinate: PlaceCoordinate; area: number } | null {
+  if (!Array.isArray(ring) || ring.length < 4 || ring.length > 100_000) return null
+  const coordinates = ring.map(geoJsonCoordinate)
+  if (coordinates.some((coordinate) => !coordinate)) return null
+  const points = coordinates as PlaceCoordinate[]
+  let twiceArea = 0
+  let longitudeTotal = 0
+  let latitudeTotal = 0
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const [x1, y1] = points[index]
+    const [x2, y2] = points[index + 1]
+    const cross = x1 * y2 - x2 * y1
+    twiceArea += cross
+    longitudeTotal += (x1 + x2) * cross
+    latitudeTotal += (y1 + y2) * cross
+  }
+  if (Math.abs(twiceArea) < Number.EPSILON) return null
+  return {
+    coordinate: [longitudeTotal / (3 * twiceArea), latitudeTotal / (3 * twiceArea)],
+    area: Math.abs(twiceArea / 2),
+  }
+}
+
+function pointInRing(point: PlaceCoordinate, ring: PlaceCoordinate[]) {
+  let inside = false
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+    const [longitude, latitude] = ring[index]
+    const [previousLongitude, previousLatitude] = ring[previous]
+    const crosses = (latitude > point[1]) !== (previousLatitude > point[1])
+      && point[0] < ((previousLongitude - longitude) * (point[1] - latitude)) / (previousLatitude - latitude) + longitude
+    if (crosses) inside = !inside
+  }
+  return inside
+}
+
+function polygonRepresentative(value: unknown): { coordinate: PlaceCoordinate; area: number } | null {
+  if (!Array.isArray(value) || !value.length || value.length > 10_000) return null
+  const outerRing = value[0]
+  const centroid = ringCentroid(outerRing)
+  const coordinates = Array.isArray(outerRing) ? outerRing.map(geoJsonCoordinate) : []
+  if (coordinates.some((coordinate) => !coordinate) || coordinates.length < 4) return null
+  const outer = coordinates as PlaceCoordinate[]
+  if (centroid) {
+    const insideOuter = pointInRing(centroid.coordinate, outer)
+    const insideHole = value.slice(1).some((hole) => {
+      if (!Array.isArray(hole)) return false
+      const points = hole.map(geoJsonCoordinate)
+      return points.length >= 4 && points.every((point) => point !== null) && pointInRing(centroid.coordinate, points as PlaceCoordinate[])
+    })
+    if (insideOuter && !insideHole) return centroid
+    const centralVertex = outer.slice(0, -1).reduce((best, current) =>
+      distanceSquared(current, centroid.coordinate) < distanceSquared(best, centroid.coordinate) ? current : best,
+    outer[0])
+    return { coordinate: centralVertex, area: centroid.area }
+  }
+  return { coordinate: outer[0], area: 0 }
+}
+
+function geoJsonFeatureCoordinate(geometry: Record<string, unknown>): PlaceCoordinate | null {
+  const coordinates = geometry.coordinates
+  if (geometry.type === "Point") return geoJsonCoordinate(coordinates)
+  if (geometry.type === "LineString") return lineRepresentative(coordinates)
+  if (geometry.type === "MultiPoint") {
+    if (!Array.isArray(coordinates) || coordinates.length > 100_000) return null
+    const points = coordinates.map(geoJsonCoordinate)
+    if (points.some((point) => !point)) return null
+    return points[Math.floor(points.length / 2)] ?? null
+  }
+  if (geometry.type === "MultiLineString") {
+    if (!Array.isArray(coordinates) || coordinates.length > 10_000) return null
+    return coordinates
+      .map((line) => ({ line, coordinate: lineRepresentative(line), length: Array.isArray(line) ? line.length : 0 }))
+      .filter((line): line is { line: unknown[]; coordinate: PlaceCoordinate; length: number } => line.coordinate !== null)
+      .sort((left, right) => right.length - left.length)[0]?.coordinate ?? null
+  }
+  if (geometry.type === "Polygon") return polygonRepresentative(coordinates)?.coordinate ?? null
+  if (geometry.type === "MultiPolygon") {
+    if (!Array.isArray(coordinates) || coordinates.length > 10_000) return null
+    return coordinates
+      .map((polygon) => polygonRepresentative(polygon))
+      .filter((polygon): polygon is { coordinate: PlaceCoordinate; area: number } => polygon !== null)
+      .sort((left, right) => right.area - left.area)[0]?.coordinate ?? null
+  }
+  return null
+}
+
+function isPlaceResolutionGeometryType(value: unknown): value is PlaceResolutionGeometryType {
+  return value === "Point" || value === "MultiPoint" || value === "LineString"
+    || value === "MultiLineString" || value === "Polygon" || value === "MultiPolygon"
+}
+
+function geoJsonNamedFeatures(payload: unknown): Record<string, unknown>[] {
   const collection = record(payload)
   if (!collection || (collection.type !== "FeatureCollection" && !Array.isArray(collection.features))) return []
   if (!Array.isArray(collection.features) || collection.features.length > 20_000) return []
@@ -206,16 +344,14 @@ function geoJsonPointFeatures(payload: unknown): Record<string, unknown>[] {
     const feature = record(value)
     if (!feature || feature.type !== "Feature") return []
     const geometry = record(feature.geometry)
-    if (!geometry || geometry.type !== "Point" || !Array.isArray(geometry.coordinates) || geometry.coordinates.length < 2) return []
-    const longitude = geometry.coordinates[0]
-    const latitude = geometry.coordinates[1]
-    if (typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
-      || typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) return []
-    return [{ ...feature, properties: record(feature.properties), coordinate: [longitude, latitude] }]
+    if (!geometry) return []
+    const coordinate = geoJsonFeatureCoordinate(geometry)
+    if (!coordinate || !validCoordinate(coordinate)) return []
+    return [{ ...feature, properties: record(feature.properties), coordinate, coordinateGeometryType: geometry.type }]
   })
 }
 
-/** Indexes named point features from user-attached geographic source files. */
+/** Indexes source-derived representative points from named geographic features. */
 export function buildPlaceResolutionReferenceIndex(
   files: PlaceResolutionReferenceFile[],
   places: Place[],
@@ -225,27 +361,37 @@ export function buildPlaceResolutionReferenceIndex(
   for (const file of files) {
     if (!file.file.toLowerCase().endsWith(".geojson") && file.mimeType !== "application/geo+json") continue
     if (!/^[a-f\d]{64}$/i.test(file.sha256)) continue
-    const features = geoJsonPointFeatures(file.payload)
+    const features = geoJsonNamedFeatures(file.payload)
     for (const [featureIndex, feature] of features.entries()) {
       const properties = record(feature.properties) ?? {}
       const names = featureNames(properties)
       if (!names.length) continue
-      const featureId = String(feature.id ?? properties.id ?? featureIndex + 1).slice(0, 240)
-      const osmReference = parseOsmReferenceFeatureId(featureId)
+      const rawFeatureId = feature.id ?? properties.id
+      const osmReference = parseOsmReferenceFeatureId(typeof rawFeatureId === "string" || typeof rawFeatureId === "number" ? String(rawFeatureId) : undefined)
+        ?? parseOsmReferenceProperties(properties)
+      const featureId = String(rawFeatureId ?? (osmReference ? `${osmReference.type}/${osmReference.id}` : featureIndex + 1)).slice(0, 240)
+      const categoryTag = ["amenity", "tourism", "shop", "leisure", "historic", "railway", "public_transport", "aeroway", "place", "natural", "building", "highway"]
+        .find((key) => typeof properties[key] === "string" && properties[key].trim())
+      const osmSourceNote = osmReference
+        ? `OpenStreetMap ${osmReference.type} ${osmReference.id}; © OpenStreetMap contributors · ODbL-1.0. Sourced representative point from feature geometry; venue entrance and access are unconfirmed.`
+        : null
       const candidate: PlaceResolutionCandidate = {
         sourceKind: "local_reference",
         coordinate: feature.coordinate as PlaceCoordinate,
         displayName: names[0],
         ...(extractSourceAddress(properties) ? { address: extractSourceAddress(properties)! } : {}),
-        category: typeof properties.category === "string" ? properties.category.slice(0, 120) : typeof properties.kind === "string" ? properties.kind.slice(0, 120) : null,
-        type: typeof properties.type === "string" ? properties.type.slice(0, 120) : null,
+        category: typeof properties.category === "string" ? properties.category.slice(0, 120) : typeof properties.kind === "string" ? properties.kind.slice(0, 120) : categoryTag ? `${categoryTag}=${String(properties[categoryTag])}`.slice(0, 120) : null,
+        type: typeof properties.type === "string" ? properties.type.slice(0, 120) : typeof properties["@osm_type"] === "string" ? properties["@osm_type"].slice(0, 120) : null,
         sourceUrl: safeReferenceUrl(properties) ?? (osmReference ? `https://www.openstreetmap.org/${osmReference.type}/${osmReference.id}` : null),
-        ...(referenceNote(properties) ? { sourceNote: referenceNote(properties) } : {}),
+        ...((referenceNote(properties) || osmSourceNote)
+          ? { sourceNote: [referenceNote(properties), osmSourceNote].filter(Boolean).join(" ").slice(0, 1000) }
+          : {}),
         sourceName: file.file,
+        ...(isPlaceResolutionGeometryType(feature.coordinateGeometryType) ? { referenceGeometryType: feature.coordinateGeometryType } : {}),
         matchedNames: names,
         referenceFile: file.file,
         referenceSha256: file.sha256.toLowerCase(),
-        referenceFeatureId: featureId,
+        referenceFeatureId: osmReference ? `${osmReference.type}/${osmReference.id}` : featureId,
       }
       for (const place of eligiblePlaces) {
         const match = placeResolutionMatch({
@@ -392,8 +538,11 @@ export function automaticReferencePlaceResolutionCandidate(
 ): PlaceResolutionCandidate | null {
   if (job.placeIds.length !== 1) return null
   const strongMatches = candidates.filter((candidate) => placeResolutionMatch(job.place, candidate) === "strong")
-  if (strongMatches.length !== 1) return null
-  const [candidate] = strongMatches
+  const pointMatches = strongMatches.filter((candidate) => candidate.referenceGeometryType === "Point")
+  const candidate = strongMatches.length === 1
+    ? strongMatches[0]
+    : pointMatches.length === 1 ? pointMatches[0] : null
+  if (!candidate) return null
   return candidate.sourceKind === "local_reference" && Boolean(candidate.sourceUrl) ? candidate : null
 }
 

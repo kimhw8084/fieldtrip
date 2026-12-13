@@ -79,6 +79,32 @@ describe("walking route batch planner", () => {
     expect(plan.eligible[0].legRevision).toContain('"mode":"unknown"')
   })
 
+  it("does not replace an already sourced segment when its enclosing leg summary is unknown", () => {
+    const leg = reconnect("a", "b", "existing-reference")
+    leg.mode = "walk"
+    leg.reconnectRequired = true
+    leg.geometryQuality = "unknown"
+    leg.segments = [{
+      ...leg.segments[0],
+      kind: "walk",
+      mode: "walk",
+      fromPlaceId: "place-a",
+      toPlaceId: "place-b",
+      geometry: [[-122.6, 45.5], [-122.65, 45.55], [-122.7, 45.6]],
+      geometryQuality: "reference",
+      geometryDirection: "forward",
+      geometrySourceUrl: "https://www.openstreetmap.org/relation/123",
+      geometrySourceName: "Sourced transit route relation",
+    }]
+    const plan = buildWalkRouteBatch(fixtureDay([leg]), [
+      place("place-a", [-122.6, 45.5]),
+      place("place-b", [-122.7, 45.6]),
+    ])
+
+    expect(plan.eligible).toEqual([])
+    expect(plan.blocked).toEqual([])
+  })
+
   it("prefers explicit segment endpoints over activity place links", () => {
     const leg = reconnect("a", "b")
     leg.segments[0].fromPlaceId = "platform"
