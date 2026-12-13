@@ -28,7 +28,7 @@ import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from
 import { isValidPlaceResolutionCandidate, placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
 import { activitySegmentRouteRevision, buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, replaceUnresolvedWalkSegmentGeometry, routeLegPlaceEndpoints, routeLegRevision } from "@/domain/route-batch"
 import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
-import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitStationEndpointName, mlitStationPlaceId, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailDayRouteCandidate, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
+import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitRailCandidateMatchesSegmentEndpoints, mlitRailSegmentEndpointNamePairs, mlitStationEndpointName, mlitStationPlaceId, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailDayRouteCandidate, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import { MlitRailDayReview } from "@/components/MlitRailDayReview"
 import { openMeteoAttributionUrl, openMeteoLicenseUrl, openMeteoTermsUrl, weatherCondition, weatherUnavailableCopy, weatherUnavailableReason, type WeatherLookup } from "@/domain/weather"
 import { fetchOpenMeteoForecastDay } from "@/services/open-meteo"
@@ -1714,7 +1714,15 @@ export default function App() {
       const currentSegment = activitySegment ?? legSegment
       const originName = mlitStationEndpointName(currentSegment?.boardAt) ?? originPlace?.localName ?? originPlace?.name ?? null
       const destinationName = mlitStationEndpointName(currentSegment?.exitAt) ?? destinationPlace?.localName ?? destinationPlace?.name ?? null
-      if (!originName || !destinationName || normalizeMlitStationName(originName) !== normalizeMlitStationName(candidate.originName) || normalizeMlitStationName(destinationName) !== normalizeMlitStationName(candidate.destinationName)) continue
+      const fallbackEndpoints = activitySegment
+        ? { origin: trip.places.find((item) => item.id === activity?.transport?.fromPlaceId), destination: trip.places.find((item) => item.id === activity?.transport?.toPlaceId) }
+        : routeLeg?.segments.length === 1
+          ? resolveMlitRailRouteEndpointPlaces(day, routeLeg, trip.places) ?? undefined
+          : undefined
+      const candidateMatchesEndpoints = currentSegment
+        ? mlitRailCandidateMatchesSegmentEndpoints(candidate, currentSegment, trip.places, fallbackEndpoints)
+        : Boolean(originName && destinationName && normalizeMlitStationName(originName) === normalizeMlitStationName(candidate.originName) && normalizeMlitStationName(destinationName) === normalizeMlitStationName(candidate.destinationName))
+      if (!candidateMatchesEndpoints) continue
       if ((mode === "rail" && !["11", "12"].includes(candidate.category)) || (mode === "metro" && candidate.category !== "16")) continue
 
       const referenceId = `mlit-rail-reference:${targetId}`
@@ -3233,7 +3241,7 @@ function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, se
             <summary>{segment.geometryQuality === "reference" ? locale === "ko" ? "경로 참조 다시 요청" : "Refresh route reference" : locale === "ko" ? "구간 경로 형태 추가" : "Add route geometry to this segment"}</summary>
             <RouteReferenceControls target={{ kind: "activity-segment", activity, segment }} locale={locale} routeProviderEndpoint={routeProviderEndpoint} routeLookup={segmentLookup} busy={segmentLookup?.status === "loading"} fromCoordinate={segmentFromPlace?.coordinate ?? null} toCoordinate={segmentToPlace?.coordinate ?? null} onRequestRouteReference={onRequestRouteReference} onOpenRouteSettings={onOpenRouteSettings} />
           </details>}
-          {(segment.mode === "rail" || segment.mode === "metro") && <MlitRailReference originName={mlitStationEndpointName(segment.boardAt) ?? segmentFromPlace?.localName ?? segmentFromPlace?.name} destinationName={mlitStationEndpointName(segment.exitAt) ?? segmentToPlace?.localName ?? segmentToPlace?.name} mode={segment.mode} locale={locale} onApply={(candidate) => onSaveMlitRailReference(dayId, { kind: "activity-segment", activity, segment }, candidate)} />}
+          {(segment.mode === "rail" || segment.mode === "metro") && <MlitRailReference originName={mlitStationEndpointName(segment.boardAt) ?? segmentFromPlace?.localName ?? segmentFromPlace?.name} destinationName={mlitStationEndpointName(segment.exitAt) ?? segmentToPlace?.localName ?? segmentToPlace?.name} endpointPairs={mlitRailSegmentEndpointNamePairs(segment, trip.places, activity.transport ? { origin: trip.places.find((item) => item.id === activity.transport?.fromPlaceId), destination: trip.places.find((item) => item.id === activity.transport?.toPlaceId) } : undefined)} mode={segment.mode} locale={locale} onApply={(candidate) => onSaveMlitRailReference(dayId, { kind: "activity-segment", activity, segment }, candidate)} />}
         </li>
       })}</ol>
     </details>}
@@ -3742,7 +3750,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, selectedSegmentId, 
           : <p>{segment.note || t("noEvidence")}</p>}
         {segment.sourceUrl && <a href={segment.sourceUrl} target="_blank" rel="noopener noreferrer">{segment.sourceName ?? "Route source"} ↗</a>}
         {segment.geometrySourceUrl && <p className="geometry-source"><a href={segment.geometrySourceUrl} target="_blank" rel="noopener noreferrer">{segment.geometrySourceName ?? "Geometry source"} · {segment.geometrySourceModel ?? "route reference"} ↗</a>{geometrySourceMetrics(segment, locale)}</p>}
-        {(segmentMode === "rail" || segmentMode === "metro") && <MlitRailReference originName={mlitStationEndpointName(segment.boardAt) ?? segmentFromPlace?.localName ?? segmentFromPlace?.name} destinationName={mlitStationEndpointName(segment.exitAt) ?? segmentToPlace?.localName ?? segmentToPlace?.name} mode={segmentMode} locale={locale} onApply={(candidate) => onSaveMlitRailReference(dayId, leg.segments.length === 1 ? { kind: "leg", leg } : { kind: "segment", leg, segment }, candidate)} />}
+        {(segmentMode === "rail" || segmentMode === "metro") && <MlitRailReference originName={mlitStationEndpointName(segment.boardAt) ?? segmentFromPlace?.localName ?? segmentFromPlace?.name} destinationName={mlitStationEndpointName(segment.exitAt) ?? segmentToPlace?.localName ?? segmentToPlace?.name} endpointPairs={mlitRailSegmentEndpointNamePairs(segment, trip.places, leg.segments.length === 1 && activeDay ? resolveMlitRailRouteEndpointPlaces(activeDay, leg, trip.places) ?? undefined : undefined)} mode={segmentMode} locale={locale} onApply={(candidate) => onSaveMlitRailReference(dayId, leg.segments.length === 1 ? { kind: "leg", leg } : { kind: "segment", leg, segment }, candidate)} />}
         {segment.kind !== "wait" && segment.kind !== "buffer" && segment.geometryQuality !== "verified" && ["walk", "drive", "taxi", "bike", "unknown"].includes(segment.mode) && <details className="segment-route-reference" open={segmentLookup?.status === "loading" || segmentLookup?.status === "error"}>
           <summary>{segment.geometryQuality === "reference" ? locale === "ko" ? "경로 참조 다시 요청" : "Refresh route reference" : locale === "ko" ? "구간 경로 형태 추가" : "Add route geometry to this segment"}</summary>
           <RouteReferenceControls target={{ kind: "segment", leg, segment }} locale={locale} routeProviderEndpoint={routeProviderEndpoint} routeLookup={segmentLookup} busy={routeLookup?.status === "loading"} fromCoordinate={segmentFromPlace?.coordinate ?? null} toCoordinate={segmentToPlace?.coordinate ?? null} onRequestRouteReference={onRequestRouteReference} onOpenRouteSettings={onOpenRouteSettings} />

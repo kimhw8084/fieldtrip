@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { attachMlitRailCorridorReference, findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitStationPlaceId, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
+import { attachMlitRailCorridorReference, findMlitRailDayRouteCandidates, findMlitRailRouteCandidates, MLIT_HOKKAIDO_BOUNDARY_SOURCE_URL, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitRailCandidateMatchesSegmentEndpoints, mlitRailSegmentEndpointNamePairs, mlitStationPlaceId, normalizeMlitStationName, type MlitRailNetwork } from "../src/domain/mlit-rail"
 import type { Activity, Place, RouteLeg, Segment } from "../src/domain/model"
 
 const fixture: MlitRailNetwork = {
@@ -34,6 +34,28 @@ describe("official MLIT rail corridor matching", () => {
     expect(mlitStationPlaceId("station", "北駅 · platform 1", [station, venue])).toBe("station")
     expect(mlitStationPlaceId("venue", "北駅", [station, venue])).toBeNull()
     expect(mlitStationPlaceId("venue", null, [station, venue])).toBe("venue")
+  })
+
+  it("revalidates the exact matched station pair when boarding notes use another language", () => {
+    const result = findMlitRailRouteCandidates(fixture, "北駅", "南駅", "rail")
+    if (result.status !== "matched") throw new Error("Expected fixture corridor candidates")
+    const candidate = result.candidates.find((item) => item.routeName === "North Line")!
+    const places = [
+      { id: "north", name: "North Station", localName: "北駅" } as Place,
+      { id: "south", name: "South Station", localName: "南駅" } as Place,
+    ]
+    const segment = {
+      id: "rail", kind: "ride", mode: "rail", fromPlaceId: "north", toPlaceId: "south",
+      departure: null, arrival: null, durationMinutes: null, durationStatus: "unknown", distanceKm: null, geometry: null,
+      geometryQuality: "unknown", boardAt: "North Station · platform unconfirmed", exitAt: "South Station · platform unconfirmed",
+      operatorPolicy: null, sourceUrl: null, sourceName: null, note: "",
+    } as Segment
+
+    const endpointPairs = mlitRailSegmentEndpointNamePairs(segment, places)
+    expect(endpointPairs[0]).toEqual({ originName: "North Station", destinationName: "South Station" })
+    expect(endpointPairs.at(-1)).toEqual({ originName: "北駅", destinationName: "南駅" })
+    expect(mlitRailCandidateMatchesSegmentEndpoints(candidate, segment, places)).toBe(true)
+    expect(mlitRailCandidateMatchesSegmentEndpoints({ ...candidate, originName: candidate.destinationName, destinationName: candidate.originName }, segment, places)).toBe(false)
   })
 
   it("requires a shared exact line and presents multiple valid corridors as choices", () => {

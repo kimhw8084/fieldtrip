@@ -428,6 +428,25 @@ function segmentEndpointNamePairs(
   })
 }
 
+export function mlitRailSegmentEndpointNamePairs(
+  segment: Segment,
+  places: Place[],
+  fallback?: { origin?: Place; destination?: Place },
+) {
+  return segmentEndpointNamePairs(segment, fallback, new Map(places.map((place) => [place.id, place])))
+}
+
+export function mlitRailCandidateMatchesSegmentEndpoints(
+  candidate: Pick<MlitRailRouteCandidate, "originName" | "destinationName">,
+  segment: Segment,
+  places: Place[],
+  fallback?: { origin?: Place; destination?: Place },
+) {
+  return mlitRailSegmentEndpointNamePairs(segment, places, fallback)
+    .some((pair) => normalizeMlitStationName(pair.originName) === normalizeMlitStationName(candidate.originName)
+      && normalizeMlitStationName(pair.destinationName) === normalizeMlitStationName(candidate.destinationName))
+}
+
 function matchedMlitSegmentEndpoints(
   network: MlitRailNetwork,
   segment: Segment,

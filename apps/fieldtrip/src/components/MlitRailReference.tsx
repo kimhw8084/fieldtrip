@@ -7,6 +7,7 @@ import type { Locale } from "@/domain/labels"
 type Props = {
   originName: string | null | undefined
   destinationName: string | null | undefined
+  endpointPairs?: { originName: string | null; destinationName: string | null }[]
   mode: TransportMode
   locale: Locale
   onApply: (candidate: MlitRailRouteCandidate) => boolean
@@ -19,7 +20,7 @@ const reasonCopy = (reason: Extract<MlitRailMatch, { status: "none" }>["reason"]
   return locale === "ko" ? "공식 선로 데이터에서 연결된 경로를 찾지 못했습니다." : "No connected corridor was found in the official rail data."
 }
 
-export function MlitRailReference({ originName, destinationName, mode, locale, onApply }: Props) {
+export function MlitRailReference({ originName, destinationName, endpointPairs, mode, locale, onApply }: Props) {
   const [expanded, setExpanded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [match, setMatch] = useState<MlitRailMatch | null>(null)
@@ -33,7 +34,14 @@ export function MlitRailReference({ originName, destinationName, mode, locale, o
     setError("")
     try {
       const network = await loadMlitHokkaidoRailNetwork()
-      setMatch(findMlitRailRouteCandidates(network, originName, destinationName, mode))
+      const pairs = endpointPairs?.length ? endpointPairs : [{ originName, destinationName }]
+      let result: MlitRailMatch = { status: "none", reason: "station-name-unknown" }
+      for (const pair of pairs) {
+        if (!pair.originName || !pair.destinationName) continue
+        result = findMlitRailRouteCandidates(network, pair.originName, pair.destinationName, mode)
+        if (result.status === "matched" || result.reason !== "station-name-unknown") break
+      }
+      setMatch(result)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : locale === "ko" ? "철도 데이터를 불러오지 못했습니다." : "Rail data could not be loaded.")
     } finally {
