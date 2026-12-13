@@ -4,7 +4,9 @@ import { attachValhallaGeometryReference, type ValhallaRouteReference } from "./
 export interface WalkRouteWorkItem {
   /** Stable identifier for a reconnectable route or imported activity segment. */
   workItemId: string
-  target: { kind: "leg"; legId: string } | { kind: "activity-segment"; activityId: string; segmentId: string }
+  target: { kind: "leg"; legId: string }
+    | { kind: "leg-segment"; legId: string; segmentId: string }
+    | { kind: "activity-segment"; activityId: string; segmentId: string }
   /** Kept for existing route-batch scope callers; equals workItemId for either target. */
   legId: string
   fromActivityId: string
@@ -186,26 +188,44 @@ export function buildWalkRouteBatch(day: DayPlan, places: Place[], limit = Numbe
   }
 
   for (const leg of day.legs) {
-    if (!isUnresolvedWalk(leg)) continue
     const fromActivity = activityById.get(leg.fromActivityId)
     const toActivity = activityById.get(leg.toActivityId)
     if (!fromActivity || !toActivity || fromActivity.status === "skipped" || toActivity.status === "skipped") continue
 
-    if (needsRouteReview(leg)) {
+    const unresolvedWalkSegments = leg.segments.filter(isUnresolvedWalkSegment)
+    if (isUnresolvedWalk(leg) && !needsRouteReview(leg)) {
+      const { fromPlaceId, toPlaceId } = routeLegPlaceEndpoints(leg, fromActivity.placeId, toActivity.placeId)
+      addWorkItem({
+        workItemId: leg.id,
+        target: { kind: "leg", legId: leg.id },
+        fromActivityId: fromActivity.id,
+        toActivityId: toActivity.id,
+        fromPlaceId,
+        toPlaceId,
+        sourceRevision: routeLegRevision(leg),
+      })
+      continue
+    }
+
+    if (isUnresolvedWalk(leg) && needsRouteReview(leg) && unresolvedWalkSegments.length === 0) {
       blocked.push({ legId: leg.id, reason: "needs_review" })
       continue
     }
 
-    const { fromPlaceId, toPlaceId } = routeLegPlaceEndpoints(leg, fromActivity.placeId, toActivity.placeId)
-    addWorkItem({
-      workItemId: leg.id,
-      target: { kind: "leg", legId: leg.id },
-      fromActivityId: fromActivity.id,
-      toActivityId: toActivity.id,
-      fromPlaceId,
-      toPlaceId,
-      sourceRevision: routeLegRevision(leg),
-    })
+    for (const segment of unresolvedWalkSegments) {
+      const workItemId = `leg-segment:${leg.id}:${segment.id}`
+      addWorkItem({
+        workItemId,
+        target: { kind: "leg-segment", legId: leg.id, segmentId: segment.id },
+        fromActivityId: fromActivity.id,
+        toActivityId: toActivity.id,
+        // A multimodal segment must use its own explicit stops; adjacent activities
+        // can be different places from the boarding point or alighting entrance.
+        fromPlaceId: segment.fromPlaceId ?? null,
+        toPlaceId: segment.toPlaceId ?? null,
+        sourceRevision: routeLegRevision(leg),
+      })
+    }
   }
 
   for (const activity of day.activities) {
@@ -297,4 +317,26 @@ export function replaceUnresolvedWalkGeometry(leg: RouteLeg, reference: Segment)
     geometryQuality: "reference",
     reconnectRequired: false,
   }
+}
+
+export function replaceUnresolvedWalkSegmentGeometry(leg: RouteLeg, segmentId: string, reference: Segment): RouteLeg {
+  const source = leg.segments.find((segment) => segment.id === segmentId)
+  if (!source || !isUnresolvedWalkSegment(source)) return leg
+  const useRouteDuration = source.durationMinutes === null || source.durationStatus === "estimate" || source.durationStatus === "stale"
+  const mergedReference: Segment = {
+    ...reference,
+    id: source.id,
+    departure: source.departure,
+    arrival: source.arrival,
+    durationMinutes: useRouteDuration && reference.durationMinutes !== null ? reference.durationMinutes : source.durationMinutes ?? reference.durationMinutes,
+    durationStatus: useRouteDuration && reference.durationMinutes !== null ? "estimate" : source.durationMinutes === null ? reference.durationStatus : source.durationStatus,
+    distanceKm: source.distanceKm ?? reference.distanceKm,
+    boardAt: source.boardAt,
+    exitAt: source.exitAt,
+    operatorPolicy: source.operatorPolicy,
+    sourceUrl: source.sourceUrl ?? reference.sourceUrl,
+    sourceName: source.sourceName ?? reference.sourceName,
+    note: [reference.note, source.note.trim() ? `Previous itinerary note: ${source.note.trim()}` : ""].filter(Boolean).join(" "),
+  }
+  return { ...leg, segments: leg.segments.map((segment) => segment.id === segmentId ? mergedReference : segment) }
 }

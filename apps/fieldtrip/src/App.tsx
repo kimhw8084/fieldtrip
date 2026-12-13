@@ -26,7 +26,7 @@ import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestRouteReference, routeProviderUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
 import { isValidPlaceResolutionCandidate, placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
-import { activitySegmentRouteRevision, buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, routeLegPlaceEndpoints, routeLegRevision } from "@/domain/route-batch"
+import { activitySegmentRouteRevision, buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, replaceUnresolvedWalkSegmentGeometry, routeLegPlaceEndpoints, routeLegRevision } from "@/domain/route-batch"
 import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
 import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitStationEndpointName, mlitStationPlaceId, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailDayRouteCandidate, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
 import { MlitRailDayReview } from "@/components/MlitRailDayReview"
@@ -775,6 +775,15 @@ export default function App() {
           if (updated === leg) continue
           day.legs = day.legs.map((item) => item.id === leg.id ? updated : item)
           before = { geometryQuality: leg.geometryQuality, reconnectRequired: leg.reconnectRequired }
+          activityId = leg.toActivityId
+        } else if (target.kind === "leg-segment") {
+          const leg = day.legs.find((item) => item.id === target.legId)
+          const segment = leg?.segments.find((item) => item.id === target.segmentId)
+          if (!leg || !segment || routeLegRevision(leg) !== result.item.legRevision) continue
+          const updated = replaceUnresolvedWalkSegmentGeometry(leg, segment.id, reference)
+          if (updated === leg) continue
+          day.legs = day.legs.map((item) => item.id === leg.id ? updated : item)
+          before = { geometryQuality: segment.geometryQuality, geometry: segment.geometry }
           activityId = leg.toActivityId
         } else {
           const activity = day.activities.find((item) => item.id === target.activityId)

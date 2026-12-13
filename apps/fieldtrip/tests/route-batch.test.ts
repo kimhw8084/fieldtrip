@@ -3,7 +3,7 @@ import { migrateLegacyTrip } from "../src/domain/legacy-import"
 import { buildPlaceResolutionJobs } from "../src/domain/place-resolution"
 import type { Activity, DayPlan, Place, RouteLeg } from "../src/domain/model"
 import { importMarkdownItinerary } from "../src/domain/markdown-import"
-import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry, routeLegPlaceEndpoints } from "../src/domain/route-batch"
+import { buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, replaceUnresolvedWalkGeometry, replaceUnresolvedWalkSegmentGeometry, routeLegPlaceEndpoints } from "../src/domain/route-batch"
 
 function place(id: string, coordinate: Place["coordinate"]): Place {
   return {
@@ -118,6 +118,41 @@ describe("walking route batch planner", () => {
       fromPlaceId: "platform", toPlaceId: "entrance",
       fromCoordinate: [-122.61, 45.51], toCoordinate: [-122.71, 45.61],
     })
+  })
+
+  it("routes an unresolved walking segment inside a mixed transit leg using only its explicit endpoints", () => {
+    const leg = reconnect("a", "b", "metro-journey")
+    leg.mode = "metro"
+    leg.reconnectRequired = false
+    leg.segments = [
+      { ...leg.segments[0], id: "station-walk", kind: "walk", mode: "walk", fromPlaceId: "walk-origin", toPlaceId: "walk-destination" },
+      { ...leg.segments[0], id: "metro-ride", kind: "ride", mode: "metro", fromPlaceId: "platform", toPlaceId: "exit", geometry: [[-122.6, 45.5], [-122.7, 45.6]], geometryQuality: "reference" },
+    ]
+    const plan = buildWalkRouteBatch(fixtureDay([leg]), [
+      place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]),
+      place("walk-origin", [-122.61, 45.51]), place("walk-destination", [-122.62, 45.52]),
+    ])
+
+    expect(plan.blocked).toEqual([])
+    expect(plan.eligible).toHaveLength(1)
+    expect(plan.eligible[0]).toMatchObject({
+      workItemId: "leg-segment:metro-journey:station-walk",
+      target: { kind: "leg-segment", legId: "metro-journey", segmentId: "station-walk" },
+      fromPlaceId: "walk-origin", toPlaceId: "walk-destination",
+      fromCoordinate: [-122.61, 45.51], toCoordinate: [-122.62, 45.52],
+    })
+  })
+
+  it("does not infer missing multimodal segment endpoints from surrounding activities", () => {
+    const leg = reconnect("a", "b", "bus-journey")
+    leg.mode = "bus"
+    leg.segments = [{ ...leg.segments[0], id: "bus-stop-walk", kind: "walk", mode: "walk", fromPlaceId: null, toPlaceId: "place-b" }]
+    const plan = buildWalkRouteBatch(fixtureDay([leg]), [
+      place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]),
+    ])
+
+    expect(plan.eligible).toEqual([])
+    expect(plan.blocked).toEqual([{ legId: "leg-segment:bus-journey:bus-stop-walk", reason: "missing_origin" }])
   })
 
   it("batches imported activity-level walking segments after their endpoints are resolved", () => {
@@ -236,6 +271,21 @@ describe("walking route batch planner", () => {
     expect(isWalkRouteWorkItemCurrent(item, changedPlaceRevision)).toBe(false)
   })
 
+  it("discards a mixed-leg walking response when a sibling transit segment changes", () => {
+    const leg = reconnect("a", "b", "mixed-route")
+    leg.mode = "metro"
+    leg.segments = [
+      { ...leg.segments[0], id: "access-walk", kind: "walk", mode: "walk", fromPlaceId: "walk-origin", toPlaceId: "walk-destination" },
+      { ...leg.segments[0], id: "metro-ride", kind: "ride", mode: "metro", geometry: [[-122.6, 45.5], [-122.7, 45.6]], geometryQuality: "reference" },
+    ]
+    const places = [place("place-a", [-122.6, 45.5]), place("place-b", [-122.7, 45.6]), place("walk-origin", [-122.61, 45.51]), place("walk-destination", [-122.62, 45.52])]
+    const original = buildWalkRouteBatch(fixtureDay([leg]), places).eligible[0]
+    const revisedLeg = { ...leg, segments: leg.segments.map((segment) => segment.id === "metro-ride" ? { ...segment, mode: "rail" as const } : segment) }
+    const current = buildWalkRouteBatch(fixtureDay([revisedLeg]), places).eligible[0]
+
+    expect(isWalkRouteWorkItemCurrent(original, current)).toBe(false)
+  })
+
   it("replaces schematic lines while keeping timing and records estimate-only route evidence", () => {
     const item = {
       legId: "gap", fromActivityId: "a", toActivityId: "b", fromPlaceId: "place-a", toPlaceId: "place-b",
@@ -267,6 +317,42 @@ describe("walking route batch planner", () => {
     })
     expect(updated.segments[0].note).toContain("not confirmed")
     expect(updated.segments[0].note).toContain("Previous itinerary note: Illustrative line.")
+  })
+
+  it("replaces only the chosen walk segment in a mixed leg and preserves its schedule and transit trace", () => {
+    const item: Parameters<typeof makeWalkReferenceSegment>[0] = {
+      workItemId: "leg-segment:metro:station-walk", target: { kind: "leg-segment", legId: "metro", segmentId: "station-walk" },
+      legId: "leg-segment:metro:station-walk", fromActivityId: "a", toActivityId: "b",
+      fromPlaceId: "walk-origin", toPlaceId: "walk-destination",
+      fromCoordinate: [-122.6, 45.5], toCoordinate: [-122.7, 45.6],
+      fromCoordinateRevision: "origin", toCoordinateRevision: "destination", legRevision: "revision",
+    }
+    const reference = makeWalkReferenceSegment(item, {
+      geometry: [[-122.6, 45.5], [-122.65, 45.55], [-122.7, 45.6]],
+      durationMinutes: 8, distanceKm: 0.7, endpointSnapMeters: { from: 3, to: 4 }, model: "pedestrian", endpointUrl: "https://router.example/route",
+    })
+    const transit = { id: "metro-ride", kind: "ride" as const, mode: "metro" as const, departure: "09:10", arrival: "09:22", durationMinutes: 12,
+      durationStatus: "planned" as const, distanceKm: 2, geometry: [[-122.7, 45.6], [-122.8, 45.7]] as Segment["geometry"], geometryQuality: "reference" as const,
+      boardAt: "Central platform", exitAt: "North exit", operatorPolicy: null, sourceUrl: "https://transit.example/route", sourceName: "Operator route", note: "Board train." }
+    const leg = reconnect("a", "b", "metro")
+    leg.mode = "metro"
+    leg.reconnectRequired = false
+    leg.geometryQuality = "reference"
+    leg.segments = [
+      { ...leg.segments[0], id: "station-walk", kind: "walk", mode: "walk", fromPlaceId: "walk-origin", toPlaceId: "walk-destination", departure: "09:00", arrival: "09:10", durationMinutes: 10, durationStatus: "planned", note: "Use the sheltered entrance." },
+      transit,
+    ]
+
+    const updated = replaceUnresolvedWalkSegmentGeometry(leg, "station-walk", reference)
+    expect(updated.mode).toBe("metro")
+    expect(updated.reconnectRequired).toBe(false)
+    expect(updated.segments[0]).toMatchObject({
+      id: "station-walk", geometryQuality: "reference", departure: "09:00", arrival: "09:10",
+      durationMinutes: 10, durationStatus: "planned", geometryDurationMinutes: 8,
+      fromPlaceId: "walk-origin", toPlaceId: "walk-destination",
+    })
+    expect(updated.segments[0].note).toContain("Use the sheltered entrance.")
+    expect(updated.segments[1]).toBe(transit)
   })
 
   it("leaves a walking leg with an explicit wait for manual review", () => {

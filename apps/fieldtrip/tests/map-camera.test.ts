@@ -27,13 +27,19 @@ describe("selected route camera geometry", () => {
     const multiSegmentDay = {
       ...day,
       legs: [{ id: "multi", segments: [
-        { geometry: [[141.0, 43.0], [141.1, 43.1]], kind: "ride", geometryQuality: "reference" },
-        { geometry: [[141.6, 43.6], [141.7, 43.7]], kind: "walk", geometryQuality: "verified" },
+        { id: "rail-segment", mode: "rail", geometry: [[141.0, 43.0], [141.1, 43.1]], kind: "ride", geometryQuality: "reference" },
+        { id: "walk-segment", mode: "walk", geometry: [[141.6, 43.6], [141.7, 43.7]], kind: "walk", geometryQuality: "verified" },
       ] }],
     } as unknown as DayPlan
 
     expect(selectedRouteCoordinates([multiSegmentDay], "multi", null)).toEqual([
       [141.0, 43.0], [141.1, 43.1], [141.6, 43.6], [141.7, 43.7],
+    ])
+    expect(selectedRouteCoordinates([multiSegmentDay], "multi", null, "walk-segment")).toEqual([
+      [141.6, 43.6], [141.7, 43.7],
+    ])
+    expect(selectedRouteCoordinates([multiSegmentDay], "multi", null, "walk-segment", new Set(["rail"]))).toEqual([
+      [141.0, 43.0], [141.1, 43.1],
     ])
   })
 

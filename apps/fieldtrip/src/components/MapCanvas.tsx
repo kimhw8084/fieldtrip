@@ -621,7 +621,13 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const selectedCoordinateIsVerified = selectedCoordinateEvidence?.status === "verified" && !selectedCoordinateIsStale
   const offlineDisplayZoomCap = offlineMapPack?.maxZoom ?? 19
   const selectedPlaceZoom = selectedPlace?.coordinate ? Math.min(selectedCoordinateIsVerified ? selectedPlace.coordinateKind === "venue_entrance" ? 17 : 15.5 : 13.5, offlineDisplayZoomCap) : null
-  const selectedRoute = useMemo(() => selectedRouteCoordinates(shownDays, selectedLegId, selectedActivityId), [shownDays, selectedLegId, selectedActivityId])
+  const selectedRoute = useMemo(() => selectedRouteCoordinates(
+    shownDays,
+    selectedLegId,
+    selectedActivityId,
+    selectedSegmentId,
+    visibleModes === null ? null : new Set(visibleModes),
+  ), [shownDays, selectedLegId, selectedActivityId, selectedSegmentId, visibleModes])
   const baselineGeojson = useMemo(() => comparisonVisibleDays.length ? buildMapRouteFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline") : null, [comparisonDays, comparisonVisibleDays])
   const visibleBaselineGeometryCount = baselineGeojson?.features.filter((feature) => visibleModes === null || (typeof feature.properties?.mode === "string" && visibleModes.includes(feature.properties.mode))).length ?? 0
   const geojson = useMemo(() => {

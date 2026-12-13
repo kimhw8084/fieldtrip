@@ -101,6 +101,32 @@ describe("route recalculation after edits", () => {
     expect(after.days[0].legs[0].reconnectRequired).toBe(true)
   })
 
+  it("invalidates only the affected segment inside a multimodal leg", () => {
+    const accessWalk = segment("place-a", "place-b", [[-122.68, 45.52], [-122.67, 45.52]])
+    const transitRide = { ...segment("place-b", "place-c", [[-122.67, 45.52], [-122.66, 45.52]]), id: "metro-ride", kind: "ride" as const, mode: "metro" as const }
+    const mixedLeg: RouteLeg = {
+      ...leg("mixed", "a", "b", "place-a", "place-b", accessWalk),
+      mode: "metro", reconnectRequired: false, segments: [accessWalk, transitRide],
+    }
+    const after = invalidateRoutesForPlaceCoordinateChange(scenario([mixedLeg]), "place-a")
+    const updatedSegments = after.days[0].legs[0].segments
+
+    expect(updatedSegments[0].geometry).toBeNull()
+    expect(updatedSegments[0].geometryQuality).toBe("unknown")
+    expect(updatedSegments[1].geometry).toEqual(transitRide.geometry)
+    expect(updatedSegments[1].geometryQuality).toBe("reference")
+    expect(after.days[0].legs[0].mode).toBe("metro")
+  })
+
+  it("uses the activity endpoint only when a segment has no explicit endpoint on that side", () => {
+    const partiallyBound = { ...segment("platform", "", [[-122.68, 45.52], [-122.67, 45.52]]), toPlaceId: null }
+    const before = scenario([leg("partial", "a", "b", "place-a", "place-b", partiallyBound)])
+    const after = invalidateRoutesForPlaceCoordinateChange(before, "place-b")
+
+    expect(after.days[0].legs[0].segments[0].geometry).toBeNull()
+    expect(after.days[0].legs[0].segments[0].geometryQuality).toBe("unknown")
+  })
+
   it("invalidates and requeues imported activity-level routes when an endpoint changes", () => {
     const importedWalk: Activity = {
       ...activity("source-walk", "place-a"),

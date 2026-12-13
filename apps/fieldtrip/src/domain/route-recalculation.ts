@@ -74,12 +74,28 @@ export function invalidateRoutesForPlaceCoordinateChange(scenario: Scenario, pla
         activityById.get(leg.fromActivityId)?.placeId,
         activityById.get(leg.toActivityId)?.placeId,
       )
-      const touchesPlace = fromPlaceId === placeId
-        || toPlaceId === placeId
-        || leg.segments.some((segment) => segment.fromPlaceId === placeId || segment.toPlaceId === placeId)
-      if (!touchesPlace || !leg.segments.some((segment) => segment.geometry?.length)) return leg
+      const matchingSegments = new Set(leg.segments
+        .filter((segment) => segment.fromPlaceId === placeId || segment.toPlaceId === placeId)
+        .map((segment) => segment.id))
+      const hasExplicitOrigin = leg.segments.some((segment) => segment.fromPlaceId)
+      const hasExplicitDestination = leg.segments.some((segment) => segment.toPlaceId)
+      const segmentsToStale = matchingSegments.size ? matchingSegments : new Set<string>()
+      if (!matchingSegments.size && !hasExplicitOrigin && !hasExplicitDestination && (fromPlaceId === placeId || toPlaceId === placeId)) {
+        for (const segment of leg.segments) segmentsToStale.add(segment.id)
+      } else {
+        if (fromPlaceId === placeId && !hasExplicitOrigin) {
+          const firstMapped = leg.segments.find((segment) => segment.geometry?.length)
+          if (firstMapped) segmentsToStale.add(firstMapped.id)
+        }
+        if (toPlaceId === placeId && !hasExplicitDestination) {
+          const lastMapped = [...leg.segments].reverse().find((segment) => segment.geometry?.length)
+          if (lastMapped) segmentsToStale.add(lastMapped.id)
+        }
+      }
+      if (!segmentsToStale.size) return leg
+      if (![...segmentsToStale].some((segmentId) => leg.segments.find((segment) => segment.id === segmentId)?.geometry?.length)) return leg
 
-      const segments = leg.segments.map(staleSegment)
+      const segments = leg.segments.map((segment) => segmentsToStale.has(segment.id) ? staleSegment(segment) : segment)
       changed = true
       return { ...leg, segments, geometryQuality: "unknown" as const, reconnectRequired: true }
     })
