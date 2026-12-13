@@ -7,7 +7,7 @@ import { parseRouteSourcePreview } from "@/domain/route-source-preview"
 import { validateFamilySyncEndpoint, type FamilySyncCredentials } from "@/domain/family-sync"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { buildWalkRouteBatch } from "@/domain/route-batch"
-import { automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, sortPlaceResolutionCandidates, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
+import { automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, isUnselectedLodgingPlace, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, sortPlaceResolutionCandidates, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
 import type { AppStore, ConditionalPlan, DayPlan, Trip } from "@/domain/model"
 import type { OfflineMapPack } from "@/lib/database"
 
@@ -167,7 +167,12 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
   })
   const [familySyncError, setFamilySyncError] = useState("")
   const [familySyncMessage, setFamilySyncMessage] = useState("")
-  const unresolvedPlaces = trip.places.filter((place) => !place.coordinate)
+  const activeScenario = trip.scenarios.find((scenario) => scenario.id === trip.activeScenarioId)
+  const selectedPlaceIds = new Set((activeScenario?.days ?? []).flatMap((scenarioDay) => scenarioDay.activities
+    .filter((activity) => activity.status !== "skipped" && activity.placeId)
+    .map((activity) => activity.placeId!)))
+  const pendingUnselectedLodgingPlaces = trip.places.filter((place) => !place.coordinate && isUnselectedLodgingPlace(place) && !selectedPlaceIds.has(place.id))
+  const unresolvedPlaces = trip.places.filter((place) => !place.coordinate && (!isUnselectedLodgingPlace(place) || selectedPlaceIds.has(place.id)))
   const placeReferenceFiles = useMemo(() => [
     ...(trip.legacySource?.files ?? []),
     ...(trip.sourceBundles ?? []).flatMap((bundle) => bundle.files.map((file) => ({ ...file, bundleLabel: bundle.label }))),
@@ -187,7 +192,6 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
     resolutionController.current?.abort()
   }, [trip.id])
   const walkRoutePlan = day ? buildWalkRouteBatch(day, trip.places, Number.MAX_SAFE_INTEGER) : null
-  const activeScenario = trip.scenarios.find((scenario) => scenario.id === trip.activeScenarioId)
   const tripWalkRoutePlans = (activeScenario?.days ?? []).map((scenarioDay) => buildWalkRouteBatch(scenarioDay, trip.places, Number.MAX_SAFE_INTEGER))
   const tripWalkRoutesReady = tripWalkRoutePlans.reduce((total, plan) => total + plan.eligible.length, 0)
   const tripWalkRoutesBlocked = tripWalkRoutePlans.reduce((total, plan) => total + plan.blocked.filter((item) => item.reason !== "needs_review").length, 0)
@@ -581,6 +585,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
             <small>{locale === "ko" ? `${unresolvedPlaces.length}개 좌표 미확인 · 로컬 출처 점 ${localReferencePlaceCount}개 · 예약과 가족 메모는 검색에서 제외` : `${unresolvedPlaces.length} places without coordinates · ${localReferencePlaceCount} local source matches · bookings and family notes stay out of search`}</small>
           </div>
         </div>
+        {pendingUnselectedLodgingPlaces.length > 0 && <p className="form-note" role="note">{locale === "ko" ? "선택되지 않은 숙소는 시나리오에서 선택될 때까지 장소 검색과 경로 재계산에서 제외됩니다." : "Unselected lodging stays out of place lookup and route recalculation until you choose it in a scenario."}</p>}
         <div className="tool-actions provider-presets">
           <Button type="button" size="sm" variant="outline" onClick={() => saveResolverPreset("https://nominatim.openstreetmap.org")}>{locale === "ko" ? "공개 Nominatim · 1회 여행 검색" : "Public Nominatim · one trip lookup"}</Button>
           <Button type="button" size="sm" variant="outline" onClick={() => saveResolverPreset("http://localhost:8080")}>{locale === "ko" ? "로컬 Nominatim" : "Use local Nominatim"}</Button>

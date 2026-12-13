@@ -25,7 +25,7 @@ import { loadLatestUndoSnapshot, loadOfflineMapPack, loadStore, loadUndoHistory,
 import { sha256Blob } from "@/lib/hash"
 import { attachValhallaGeometryReference, requestRouteReference, routeProviderUrl, type ValhallaTravelModel } from "@/domain/valhalla"
 import { applyLocalRouteReferencePackage, parseLocalRouteReferencePackage } from "@/domain/local-route-references"
-import { isValidPlaceResolutionCandidate, placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
+import { isUnselectedLodgingPlace, isValidPlaceResolutionCandidate, placeResolutionRevision, type PlaceResolutionCandidate } from "@/domain/place-resolution"
 import { activitySegmentRouteRevision, buildWalkRouteBatch, isWalkRouteWorkItemCurrent, makeWalkReferenceSegment, placeCoordinateRevision, replaceUnresolvedWalkGeometry, replaceUnresolvedWalkSegmentGeometry, routeLegPlaceEndpoints, routeLegRevision } from "@/domain/route-batch"
 import { invalidateRoutesForPlaceCoordinateChange, newlyEligibleWalkRouteJobs } from "@/domain/route-recalculation"
 import { attachMlitRailCorridorReference, MLIT_RAIL_ATTRIBUTION, MLIT_RAIL_LICENSE_URL, MLIT_RAIL_SOURCE_URL, mlitRailCandidateMatchesSegmentEndpoints, mlitRailSegmentEndpointNamePairs, mlitStationEndpointName, mlitStationPlaceId, normalizeMlitStationName, resolveMlitRailRouteEndpointPlaces, type MlitRailDayRouteCandidate, type MlitRailRouteCandidate } from "@/domain/mlit-rail"
@@ -1166,6 +1166,9 @@ export default function App() {
     const nextTrip = nextStore.trips.find((item) => item.id === tripId)
     if (!nextTrip) return []
     const previousScenario = nextTrip.scenarios.find((scenario) => scenario.id === nextTrip.activeScenarioId) ?? null
+    const selectedPlaceIds = new Set((previousScenario?.days ?? []).flatMap((day) => day.activities
+      .filter((activity) => activity.status !== "skipped" && activity.placeId)
+      .map((activity) => activity.placeId!)))
     const observedAt = new Date().toISOString()
     const savedPlaceIds: string[] = []
     const seenPlaceIds = new Set<string>()
@@ -1177,7 +1180,7 @@ export default function App() {
       const sourceFiles = [...(nextTrip.legacySource?.files ?? []), ...(nextTrip.sourceBundles ?? []).flatMap((bundle) => bundle.files)]
       const attachedReference = candidate.sourceKind === "openstreetmap"
         || sourceFiles.some((file) => file.file === candidate.referenceFile && file.sha256.toLowerCase() === candidate.referenceSha256?.toLowerCase())
-      if (!place || place.coordinate || placeResolutionRevision(place) !== selection.expectedRevision
+      if (!place || place.coordinate || (isUnselectedLodgingPlace(place) && !selectedPlaceIds.has(place.id)) || placeResolutionRevision(place) !== selection.expectedRevision
         || !attachedReference || !isValidPlaceResolutionCandidate(candidate)
         || !Number.isFinite(candidate.coordinate[0]) || candidate.coordinate[0] < -180 || candidate.coordinate[0] > 180
         || !Number.isFinite(candidate.coordinate[1]) || candidate.coordinate[1] < -90 || candidate.coordinate[1] > 90) continue

@@ -75,6 +75,16 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
 
+/** Imported placeholder lodging remains a planning choice until a scenario selects it. */
+export function isUnselectedLodgingPlace(place: Pick<Place, "legacySource">): boolean {
+  const legacy = record(place.legacySource)
+  const source = record(legacy?.source)
+  const status = typeof legacy?.coordinateStatus === "string"
+    ? legacy.coordinateStatus
+    : typeof source?.coordinate_status === "string" ? source.coordinate_status : ""
+  return status.trim().toLowerCase() === "hotel_unselected"
+}
+
 function parseCoordinateComponent(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null
   if (typeof value !== "string" || !value.trim() || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return null

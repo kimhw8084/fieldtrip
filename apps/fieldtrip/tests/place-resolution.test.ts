@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Place } from "../src/domain/model"
-import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionCandidateIdentity, placeResolutionContextDistanceMeters, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, sortPlaceResolutionCandidates, writePlaceResolutionCache } from "../src/domain/place-resolution"
+import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, isUnselectedLodgingPlace, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionCandidateIdentity, placeResolutionContextDistanceMeters, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, sortPlaceResolutionCandidates, writePlaceResolutionCache } from "../src/domain/place-resolution"
 
 function place(values: Partial<Place> = {}): Place {
   return {
@@ -64,6 +64,12 @@ describe("optional place coordinate resolution", () => {
     ])
     expect(candidates.map((item) => item.osmId)).toEqual([5])
     expect(candidates[0].coordinate).toEqual([0, 0])
+  })
+
+  it("identifies an unselected lodging placeholder in either imported status field", () => {
+    expect(isUnselectedLodgingPlace(place({ legacySource: { coordinateStatus: "hotel_unselected" } }))).toBe(true)
+    expect(isUnselectedLodgingPlace(place({ legacySource: { source: { coordinate_status: "hotel_unselected" } } }))).toBe(true)
+    expect(isUnselectedLodgingPlace(place({ legacySource: { coordinateStatus: "unresolved" } }))).toBe(false)
   })
 
   it("deduplicates identical multilingual place lookups while retaining every source place", () => {
