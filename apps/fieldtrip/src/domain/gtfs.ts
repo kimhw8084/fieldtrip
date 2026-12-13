@@ -10,6 +10,7 @@ export interface GtfsStop {
   name: string
   localName: string | null
   koreanName: string | null
+  aliases: string[]
   platform: string | null
   coordinate: GtfsCoordinate | null
 }
@@ -97,8 +98,10 @@ export interface GtfsRouteCandidate {
   destinationLocalName: string | null
   destinationKoreanName: string | null
   destinationPlatform: string | null
-  originDistanceMeters: number
-  destinationDistanceMeters: number
+  originDistanceMeters: number | null
+  destinationDistanceMeters: number | null
+  originMatch: "name" | "coordinate"
+  destinationMatch: "name" | "coordinate"
   departure: string | null
   arrival: string | null
   durationMinutes: number | null
@@ -117,6 +120,7 @@ const MAX_EXPANDED_BYTES = 100 * 1024 * 1024
 const MAX_ENTRY_BYTES = 80 * 1024 * 1024
 const MAX_ENTRIES = 17
 const MAX_ROWS_PER_TABLE = 1_000_000
+const MAX_STOP_NAME_ALIASES = 32
 const ALLOWED_FILES = new Set([
   "agency.txt", "stops.txt", "routes.txt", "trips.txt", "stop_times.txt", "shapes.txt",
   "calendar.txt", "calendar_dates.txt", "frequencies.txt", "feed_info.txt", "licenses.txt", "attributions.txt",
@@ -333,6 +337,43 @@ function nearestStops(stops: GtfsTripStop[], coordinate: GtfsCoordinate) {
   return nearest === undefined ? [] : ranked.filter((item) => item.distance <= nearest + NEAREST_STOP_GROUP_METERS)
 }
 
+function normalizedStopName(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "")
+}
+
+function endpointNameAliases(value: string | null | undefined): Set<string> {
+  if (!value?.trim()) return new Set()
+  let candidate = value.normalize("NFKC").trim()
+  // Board/exit fields often append a stand, platform, or uncertainty note. Keep
+  // the named stop itself, but never mine arbitrary prose for a guessed stop.
+  candidate = candidate.replace(/\s*[·•|]\s*(?=(?:platform|plat\.?|bay|stand|route|routes|via|toward|to|exact curb|curb position|乗り場|\d+番線|番線|승강장|승차장|exit|entrance)(?:\s|\b|$|\d)).*$/iu, "")
+  candidate = candidate.replace(/,\s*(?=(?:platform|plat\.?|bay|stand|乗り場|\d+番線|番線|승강장|승차장)(?:\s|\b|$|\d)).*$/iu, "")
+  candidate = candidate.replace(/\s*\((?:platform|bay|stand|乗り場|\d+番線|番線|승강장|승차장)\b[^)]*\)\s*$/iu, "")
+  candidate = candidate.replace(/\s+[A-Z]\d{1,3}\s*$/iu, "")
+  const variants = new Set([candidate])
+  let previous = ""
+  while (candidate && candidate !== previous) {
+    previous = candidate
+    candidate = candidate.replace(/\s+(?:bus terminal|bus center|bus stop|terminal|station|stop|역|駅|sta\.?|eki|정류장)\s*$/iu, "")
+    if (candidate) variants.add(candidate)
+  }
+  return new Set([...variants].map(normalizedStopName).filter((alias) => alias && !/^(?:\d+|platform\d*|stand\d*|bay\d*|exit\d*|entrance\d*|station\d*|stop\d*|terminal\d*|unknown|unconfirmed|tbd|na|none|미확인|불명|미정|未確認|不明|未定)$/u.test(alias)))
+}
+
+export function hasMeaningfulGtfsStopName(value: string | null | undefined): boolean {
+  return endpointNameAliases(value).size > 0
+}
+
+function namedStops(stops: GtfsTripStop[], endpointName: string | null | undefined, reference: GtfsCoordinate | null) {
+  const requested = endpointNameAliases(endpointName)
+  if (requested.size === 0) return []
+  return stops.flatMap((stop, index) => {
+    const stopNames = [stop.stop.name, stop.stop.localName, stop.stop.koreanName].filter((value): value is string => Boolean(value))
+    if (![...stopNames, ...stop.stop.aliases].some((name) => [...endpointNameAliases(name)].some((alias) => requested.has(alias)))) return []
+    return [{ stop, index, distance: reference && stop.stop.coordinate ? distanceMeters(reference, stop.stop.coordinate) : null }]
+  })
+}
+
 function formatTime(value: string | null): string | null {
   const total = minutes(value)
   if (total === null) return null
@@ -355,8 +396,18 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
   const licenseRows = csvRows(files["licenses.txt"], "licenses.txt")
   const translationRows = csvRows(files["translations.txt"], "translations.txt")
   const translations = new Map<string, { localName: string | null; koreanName: string | null }>()
+  const stopNameTranslations = new Map<string, string[]>()
   for (const row of translationRows) {
-    if (!row.table_name || !row.field_name || !row.record_id || !row.translation || (row.language !== "en" && row.language !== "ko")) continue
+    if (!row.table_name || !row.field_name || !row.record_id || !row.translation) continue
+    if (row.table_name === "stops" && row.field_name === "stop_name" && row.language) {
+      const aliases = stopNameTranslations.get(row.record_id) ?? []
+      const alias = row.translation.slice(0, 500)
+      if (!aliases.includes(alias) && aliases.length < MAX_STOP_NAME_ALIASES) {
+        aliases.push(alias)
+        stopNameTranslations.set(row.record_id, aliases)
+      }
+    }
+    if (row.language !== "en" && row.language !== "ko") continue
     const key = `${row.table_name}:${row.field_name}:${row.record_id}`
     const value = translations.get(key) ?? { localName: null, koreanName: null }
     if (row.language === "en") value.localName = value.localName ?? row.translation
@@ -369,7 +420,9 @@ export function parseGtfsScheduleZip(data: Uint8Array): GtfsFeed {
   for (const row of stopRows) {
     const id = row.stop_id
     if (!id || stops.has(id)) throw new Error("stops.txt contains a missing or duplicate stop_id.")
-    stops.set(id, { id, name: row.stop_name || id, ...translated("stops", "stop_name", id), platform: row.platform_code || null, coordinate: coordinate(row.stop_lon, row.stop_lat) })
+    const name = row.stop_name || id
+    const stopTranslation = translated("stops", "stop_name", id)
+    stops.set(id, { id, name, ...stopTranslation, aliases: [...new Set([name, stopTranslation.localName, stopTranslation.koreanName, ...(stopNameTranslations.get(id) ?? [])].filter((value): value is string => Boolean(value)))], platform: row.platform_code || null, coordinate: coordinate(row.stop_lon, row.stop_lat) })
   }
 
   const routes = new Map<string, GtfsRoute>()
@@ -470,19 +523,30 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
   mode: TransportMode
   from: GtfsCoordinate | null
   to: GtfsCoordinate | null
+  fromStopName?: string | null
+  toStopName?: string | null
   date: string
   targetTime?: string | null
   maximumCandidates?: number
 }): GtfsRouteCandidate[] {
-  if (!input.from || !input.to) return []
+  if ((!input.from && !input.fromStopName?.trim()) || (!input.to && !input.toStopName?.trim())) return []
   const candidates: { value: GtfsRouteCandidate; targetGap: number }[] = []
   for (const pattern of feed.patterns) {
     if (pattern.route.mode !== input.mode) continue
-    const origins = nearestStops(pattern.stops, input.from!)
-    const destinations = nearestStops(pattern.stops, input.to!)
+    // Explicit itinerary boarding and exit stops are stronger endpoint evidence
+    // than the surrounding activity/place pin. If supplied, a name mismatch is
+    // a real mismatch; do not silently substitute a nearby stop.
+    const origins = hasMeaningfulGtfsStopName(input.fromStopName)
+      ? namedStops(pattern.stops, input.fromStopName, input.from)
+      : input.from ? nearestStops(pattern.stops, input.from) : []
+    const destinations = hasMeaningfulGtfsStopName(input.toStopName)
+      ? namedStops(pattern.stops, input.toStopName, input.to)
+      : input.to ? nearestStops(pattern.stops, input.to) : []
     for (const origin of origins) for (const destination of destinations) {
       if (origin.index >= destination.index) continue
-      const geometry = pattern.shape ? cutShape(pattern.shape, origin.stop.stop.coordinate!, destination.stop.stop.coordinate!) : null
+      const geometry = pattern.shape && origin.stop.stop.coordinate && destination.stop.stop.coordinate
+        ? cutShape(pattern.shape, origin.stop.stop.coordinate, destination.stop.stop.coordinate)
+        : null
       if (pattern.shape && !geometry) continue
       const departureRaw = pattern.frequencyBased ? null : origin.stop.departure ?? origin.stop.arrival
       const arrivalRaw = pattern.frequencyBased ? null : destination.stop.arrival ?? destination.stop.departure
@@ -510,8 +574,10 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
         destinationLocalName: destination.stop.stop.localName,
         destinationKoreanName: destination.stop.stop.koreanName,
         destinationPlatform: destination.stop.stop.platform,
-        originDistanceMeters: Math.round(origin.distance),
-        destinationDistanceMeters: Math.round(destination.distance),
+        originDistanceMeters: origin.distance === null ? null : Math.round(origin.distance),
+        destinationDistanceMeters: destination.distance === null ? null : Math.round(destination.distance),
+        originMatch: hasMeaningfulGtfsStopName(input.fromStopName) ? "name" : "coordinate",
+        destinationMatch: hasMeaningfulGtfsStopName(input.toStopName) ? "name" : "coordinate",
         departure: formatTime(departureRaw),
         arrival: formatTime(arrivalRaw),
         durationMinutes: duration,
@@ -536,15 +602,17 @@ export function findGtfsRouteCandidates(feed: GtfsFeed, input: {
   for (const candidate of candidates) {
     const key = candidate.value.id
     const previous = unique.get(key)
-    const score = candidate.value.originDistanceMeters + candidate.value.destinationDistanceMeters
-    const previousScore = previous ? previous.value.originDistanceMeters + previous.value.destinationDistanceMeters : Number.MAX_SAFE_INTEGER
+    const score = (candidate.value.originDistanceMeters ?? MAX_STOP_MATCH_METERS) + (candidate.value.destinationDistanceMeters ?? MAX_STOP_MATCH_METERS)
+    const previousScore = previous ? (previous.value.originDistanceMeters ?? MAX_STOP_MATCH_METERS) + (previous.value.destinationDistanceMeters ?? MAX_STOP_MATCH_METERS) : Number.MAX_SAFE_INTEGER
     if (!previous || score < previousScore) unique.set(key, candidate)
   }
   return [...unique.values()]
     .sort((left, right) => {
       const leftPriority = left.value.serviceState === "active" && left.value.feedCoverage === "covered" ? 0 : left.value.serviceState === "unknown" ? 1 : 2
       const rightPriority = right.value.serviceState === "active" && right.value.feedCoverage === "covered" ? 0 : right.value.serviceState === "unknown" ? 1 : 2
-      return leftPriority - rightPriority || left.targetGap - right.targetGap || (left.value.originDistanceMeters + left.value.destinationDistanceMeters) - (right.value.originDistanceMeters + right.value.destinationDistanceMeters)
+      const leftDistance = (left.value.originDistanceMeters ?? MAX_STOP_MATCH_METERS) + (left.value.destinationDistanceMeters ?? MAX_STOP_MATCH_METERS)
+      const rightDistance = (right.value.originDistanceMeters ?? MAX_STOP_MATCH_METERS) + (right.value.destinationDistanceMeters ?? MAX_STOP_MATCH_METERS)
+      return leftPriority - rightPriority || left.targetGap - right.targetGap || leftDistance - rightDistance
     })
     .slice(0, input.maximumCandidates ?? 12)
     .map((candidate) => candidate.value)

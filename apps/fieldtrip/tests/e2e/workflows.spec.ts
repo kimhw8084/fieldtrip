@@ -1012,6 +1012,34 @@ test("local GTFS shapes stay on device and attach a dated schedule reference to 
   })
   await page.locator('input[aria-label="Import data"]').setInputFiles({ name: "routing-fixture.zip", mimeType: "application/zip", buffer: Buffer.from(valhallaFixtureZip()) })
   await expect(page.getByRole("heading", { name: "Routing adapter fixture" })).toBeVisible()
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
+      const request = indexedDB.open("fieldtrip-v1")
+      request.onsuccess = () => resolveDb(request.result)
+      request.onerror = () => rejectDb(request.error)
+    })
+    const store = await new Promise<Record<string, unknown>>((resolveStore, rejectStore) => {
+      const request = db.transaction("stores", "readonly").objectStore("stores").get("root")
+      request.onsuccess = () => resolveStore(request.result as Record<string, unknown>)
+      request.onerror = () => rejectStore(request.error)
+    })
+    const trip = (store.trips as Array<Record<string, unknown>>).find((item) => item.id === store.activeTripId)!
+    const scenario = (trip.scenarios as Array<Record<string, unknown>>).find((item) => item.id === trip.activeScenarioId)!
+    const activity = (scenario.days as Array<{ activities: Array<Record<string, unknown>> }>).flatMap((day) => day.activities).find((item) => item.id === "synthetic-rail")!
+    const transport = activity.transport as Record<string, unknown>
+    transport.boardAt = "Fixture origin Station · platform not confirmed for the trip date"
+    transport.exitAt = "Fixture destination Station · platform 3"
+    const transaction = db.transaction("stores", "readwrite")
+    transaction.objectStore("stores").put({ ...store, id: "root" })
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      transaction.oncomplete = () => resolveWrite()
+      transaction.onerror = () => rejectWrite(transaction.error)
+      transaction.onabort = () => rejectWrite(transaction.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "Routing adapter fixture" })).toBeVisible()
   const languageButton = page.locator(".language-button")
   if ((await languageButton.innerText()).trim() === "EN") await activate(page, languageButton)
   await activate(page, page.locator(".mobile-nav button:nth-child(2)"))
@@ -1027,6 +1055,7 @@ test("local GTFS shapes stay on device and attach a dated schedule reference to 
   await activate(page, inspector.getByRole("button", { name: "Find services" }))
   const addReference = inspector.getByRole("button", { name: "Use this route reference: JR from Fixture origin to Fixture destination" })
   await expect(addReference).toBeVisible()
+  await expect(inspector.locator(".gtfs-candidate-stops")).toContainText("name matched")
   await expect(inspector).toContainText("2030-03-14 · Static 10:05–10:35 · not live")
   await activate(page, addReference)
   await expect(inspector).toContainText("Static GTFS route shape")

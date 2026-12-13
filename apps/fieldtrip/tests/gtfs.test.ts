@@ -22,6 +22,7 @@ function sampleFeed(routeType = "2", frequencyBased = false, nested = false, inc
       "trips,trip_headsign,ko,항구 터미널,t1",
       "stops,stop_name,en,West Station,origin",
       "stops,stop_name,ko,웨스트 역,origin",
+      "stops,stop_name,ja,西駅,origin",
       "stops,stop_name,en,River Station,middle",
       "stops,stop_name,ko,리버 역,middle",
       "stops,stop_name,en,Harbor Terminal,destination",
@@ -158,6 +159,104 @@ describe("local GTFS schedule and geometry references", () => {
       expect.objectContaining({ id: "middle", sequence: 2, name: "River Station", platform: "1", coordinate: null }),
       expect.objectContaining({ id: "destination", sequence: 3, coordinate: [139.844, 35.6972] }),
     ])
+  })
+
+  it("uses explicit multilingual boarding and exit names before surrounding place coordinates", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed())
+    const candidates = findGtfsRouteCandidates(feed, {
+      mode: "rail",
+      // These coordinates are intentionally near a different feed stop. The
+      // explicit itinerary stops are stronger evidence and must win.
+      from: [139.712, 35.606],
+      to: [139.7001, 35.6001],
+      fromStopName: "西駅 · 2番線",
+      toStopName: "항구 터미널 · platform 3",
+      date: "2030-03-14",
+    })
+
+    expect(candidates).toHaveLength(2)
+    expect(candidates[0]).toMatchObject({
+      originName: "West Station",
+      destinationName: "Harbor Terminal",
+      originMatch: "name",
+      destinationMatch: "name",
+      originDistanceMeters: expect.any(Number),
+      destinationDistanceMeters: expect.any(Number),
+      geometry: [[139.7001, 35.6001], [139.712, 35.606], [139.844, 35.6972]],
+    })
+  })
+
+  it("extracts a stop identity from qualified bay guidance without taking the route description as the stop name", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed())
+    const candidates = findGtfsRouteCandidates(feed, {
+      mode: "rail",
+      from: [139.7, 35.6],
+      to: [139.844, 35.6972],
+      fromStopName: "West Station bus terminal, stand 3 · routes 10/11 toward Harbor Terminal",
+      toStopName: "Harbor Terminal · exact curb position not confirmed",
+      date: "2030-03-14",
+    })
+
+    expect(candidates[0]).toMatchObject({
+      originName: "West Station",
+      destinationName: "Harbor Terminal",
+      originMatch: "name",
+      destinationMatch: "name",
+    })
+  })
+
+  it("allows explicit stop-name matching without coordinates and keeps genuinely unknown endpoint measures unknown", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed("2", false, false, false))
+    const candidates = findGtfsRouteCandidates(feed, {
+      mode: "rail",
+      from: null,
+      to: null,
+      fromStopName: "웨스트 역 · platform 2",
+      toStopName: "Harbor Terminal",
+      date: "2030-03-14",
+    })
+
+    expect(candidates).toHaveLength(2)
+    expect(candidates[0]).toMatchObject({
+      originMatch: "name",
+      destinationMatch: "name",
+      originDistanceMeters: null,
+      destinationDistanceMeters: null,
+      geometry: null,
+      transitStops: expect.arrayContaining([
+        expect.objectContaining({ name: "West Station", coordinate: [139.7001, 35.6001] }),
+        expect.objectContaining({ name: "Harbor Terminal", coordinate: [139.844, 35.6972] }),
+      ]),
+    })
+  })
+
+  it("never silently falls back to a coordinate-near stop when an explicit boarding name misses", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed())
+    expect(findGtfsRouteCandidates(feed, {
+      mode: "rail",
+      from: [139.7001, 35.6001],
+      to: [139.844, 35.6972],
+      fromStopName: "A different station",
+      toStopName: "Harbor Terminal",
+      date: "2030-03-14",
+    })).toEqual([])
+  })
+
+  it("uses coordinates when a boarding field contains only a platform descriptor or an unknown placeholder", () => {
+    const feed = parseGtfsScheduleZip(sampleFeed())
+    for (const fromStopName of ["Platform 2", "Unknown"]) {
+      const candidates = findGtfsRouteCandidates(feed, {
+        mode: "rail",
+        from: [139.7001, 35.6001],
+        to: [139.844, 35.6972],
+        fromStopName,
+        toStopName: "Exit 3",
+        date: "2030-03-14",
+      })
+
+      expect(candidates).toHaveLength(2)
+      expect(candidates[0]).toMatchObject({ originName: "West Station", destinationName: "Harbor Terminal", originMatch: "coordinate", destinationMatch: "coordinate" })
+    }
   })
 
   it("honors service exceptions, feed validity, and travel direction", () => {

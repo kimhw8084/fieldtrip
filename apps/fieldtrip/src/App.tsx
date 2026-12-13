@@ -12,7 +12,7 @@ import { boardingCutoffPlan, calculateDay, connectionTiming, dropFirstActivities
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { scheduleIssueMessage, scheduleIssueSeverityLabel } from "@/domain/issue-copy"
 import { attachHokkaidoReferencePackage, attachPlaceGeoJsonSource, attachSourcePdf, importHokkaidoTripZip, MAX_PLACE_GEOJSON_BYTES, MAX_REFERENCE_PACKAGE_BYTES, MAX_SOURCE_PDF_BYTES, MAX_TRIP_PACKAGE_BYTES } from "@/domain/fieldtrip-interchange"
-import { findGtfsRouteCandidates, parseGtfsScheduleZip, type GtfsCoordinate, type GtfsFeed, type GtfsJourneyStop, type GtfsRouteCandidate, type GtfsFeedSummary } from "@/domain/gtfs"
+import { findGtfsRouteCandidates, hasMeaningfulGtfsStopName, parseGtfsScheduleZip, type GtfsCoordinate, type GtfsFeed, type GtfsJourneyStop, type GtfsRouteCandidate, type GtfsFeedSummary } from "@/domain/gtfs"
 import { importMarkdownItinerary, inspectMarkdownItinerary, type MarkdownItineraryPreview } from "@/domain/markdown-import"
 import { preparePrivatePhoto } from "@/domain/private-photo"
 import { decryptPrivateBackup, encryptPrivateBackup, isEncryptedBackup } from "@/domain/private-backup"
@@ -3330,7 +3330,7 @@ function ActivityInspector({ trip, activity, place, dayId, visitDate, locale, se
     {activity.transport.sourceUrl && !activity.segments?.some((segment) => segment.sourceUrl) && <a className="transport-source-link" href={activity.transport.sourceUrl} target="_blank" rel="noopener noreferrer">{activity.transport.sourceName ?? "Source"} ↗</a>}
     <RouteReferenceControls key={`${activity.id}:${activity.transport.mode}`} target={{ kind: "activity", activity }} locale={locale} routeProviderEndpoint={routeProviderEndpoint} routeLookup={routeLookup} fromCoordinate={origin?.coordinate ?? null} toCoordinate={transportDestination?.coordinate ?? null} onRequestRouteReference={onRequestRouteReference} onOpenRouteSettings={onOpenRouteSettings} />
     {(activity.transport.mode === "rail" || activity.transport.mode === "metro") && <MlitRailReference originName={origin?.localName ?? origin?.name} destinationName={transportDestination?.localName ?? transportDestination?.name} mode={activity.transport.mode} locale={locale} onApply={(candidate) => onSaveMlitRailReference(dayId, { kind: "activity", activity }, candidate)} />}
-    <TransitFeedImporter mode={activity.transport?.mode ?? null} date={visitDate} targetTime={activity.targetStart} locale={locale} fromCoordinate={origin?.coordinate ?? null} toCoordinate={transportDestination?.coordinate ?? null} onApply={(candidate, source) => onSaveGtfsRouteReference(dayId, activity.id, candidate, source)} />
+    <TransitFeedImporter mode={activity.transport?.mode ?? null} date={visitDate} targetTime={activity.targetStart} locale={locale} fromCoordinate={origin?.coordinate ?? null} toCoordinate={transportDestination?.coordinate ?? null} fromStopName={activity.transport?.operatorSchedule?.boardAt ?? activity.transport?.boardAt ?? null} toStopName={activity.transport?.operatorSchedule?.exitAt ?? activity.transport?.exitAt ?? null} onApply={(candidate, source) => onSaveGtfsRouteReference(dayId, activity.id, candidate, source)} />
     </> : <>
       <section className="inspector-section opening-hours-section">
         <div className="opening-hours-heading"><h3>{locale === "ko" ? "운영 시간" : "Opening hours"}</h3>{openingStatus !== "unknown" && <span className={`evidence-pill ${openingStatus}`}>{openingStatus}</span>}</div>
@@ -3462,7 +3462,7 @@ function RouteReferenceControls({ target, locale, routeProviderEndpoint, routeLo
   </section>
 }
 
-function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, toCoordinate, onApply }: { mode: TransportMode | null; date: string; targetTime: string | null; locale: Locale; fromCoordinate: Place["coordinate"]; toCoordinate: Place["coordinate"]; onApply: (candidate: GtfsRouteCandidate, source: GtfsRouteSource) => boolean }) {
+function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, toCoordinate, fromStopName, toStopName, onApply }: { mode: TransportMode | null; date: string; targetTime: string | null; locale: Locale; fromCoordinate: Place["coordinate"]; toCoordinate: Place["coordinate"]; fromStopName?: string | null; toStopName?: string | null; onApply: (candidate: GtfsRouteCandidate, source: GtfsRouteSource) => boolean }) {
   const [feed, setFeed] = useState<GtfsFeed | null>(null)
   const [fileSha256, setFileSha256] = useState("")
   const [sourceUrl, setSourceUrl] = useState("")
@@ -3513,8 +3513,8 @@ function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, t
     event.preventDefault()
     setError("")
     setCandidates([])
-    if (!feed || !fromCoordinate || !toCoordinate) {
-      setError(locale === "ko" ? "출발지와 도착지의 지도 점을 먼저 확인하세요." : "Add map points for both endpoints before matching stops.")
+    if (!feed || (!fromCoordinate && !hasMeaningfulGtfsStopName(fromStopName)) || (!toCoordinate && !hasMeaningfulGtfsStopName(toStopName))) {
+      setError(locale === "ko" ? "각 출발·도착점에 지도 좌표 또는 명시된 승차·하차 정류장이 필요합니다." : "Each endpoint needs a map point or an explicit boarding/exit stop.")
       return
     }
     let feedSource: URL
@@ -3534,11 +3534,13 @@ function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, t
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
     try {
       const targetMode = mode === "shuttle" ? "bus" : mode
-      const found = findGtfsRouteCandidates(feed, { mode: targetMode, from: fromCoordinate, to: toCoordinate, date, targetTime })
+      const found = findGtfsRouteCandidates(feed, { mode: targetMode, from: fromCoordinate, to: toCoordinate, fromStopName, toStopName, date, targetTime })
       setCandidates(found)
       setStatus(found.length
-        ? (locale === "ko" ? `${found.length}개 출발·도착 정류장 조합을 찾았습니다. 거리와 날짜를 확인하세요.` : `${found.length} ordered stop matches. Check endpoint distances and feed dates.`)
-        : (locale === "ko" ? "2km 이내에서 출발 후 도착하는 경로가 없습니다." : "No ordered route matched stops within 2 km of both map points."))
+        ? (locale === "ko" ? `${found.length}개 순서 경로를 찾았습니다. 출발·하차 정류장과 날짜를 확인하세요.` : `${found.length} ordered journeys found. Check boarding, exit, and feed dates.`)
+        : hasMeaningfulGtfsStopName(fromStopName) || hasMeaningfulGtfsStopName(toStopName)
+          ? (locale === "ko" ? "명시된 승차·하차 정류장과 순서가 일치하는 경로가 없습니다. 좌표 근처의 다른 정류장으로 대체하지 않았습니다." : "No ordered route matches the explicit boarding/exit stop names. Nearby stops were not substituted.")
+          : (locale === "ko" ? "두 지도 점에서 2km 이내에 출발 후 도착하는 경로가 없습니다." : "No ordered route matched stops within 2 km of both map points."))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : locale === "ko" ? "정류장 조합을 찾지 못했습니다." : "Could not match the stops.")
     } finally {
@@ -3558,7 +3560,7 @@ function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, t
     : { rail: "Rail", metro: "Metro", bus: "Bus", shuttle: "Shuttle", ropeway: "Ropeway", ferry: "Ferry" }
   return <details className="gtfs-route-importer">
     <summary>{locale === "ko" ? "오프라인 GTFS 시간표에서 찾기" : "Match a local GTFS feed"}</summary>
-    <p className="gtfs-route-note">{locale === "ko" ? "ZIP은 이 기기에서만 읽습니다. 좌표 근처의 정류장 조합을 제안합니다. 정류장 이름과 거리 확인 후 저장하세요. 자동 네트워크 요청은 없습니다." : "The ZIP stays on this device. Nearby stops are suggestions: check each stop name and distance before saving. No network request is made."}</p>
+    <p className="gtfs-route-note">{locale === "ko" ? "ZIP은 이 기기에서만 읽습니다. 일정에 명시된 승차·하차 정류장이 있으면 먼저 대조하고, 없을 때만 좌표 주변 정류장을 제안합니다. 정류장 순서와 날짜를 확인하세요. 자동 네트워크 요청은 없습니다." : "The ZIP stays on this device. Explicit itinerary boarding/exit stops take priority; coordinate-nearby stops are used only when a stop name is absent. Check stop order and feed dates. No network request is made."}</p>
     <form className="gtfs-route-form" onSubmit={(event) => void findMatches(event)}>
       <label>{locale === "ko" ? "GTFS ZIP" : "GTFS ZIP"}<input aria-label="GTFS ZIP" type="file" accept=".zip,application/zip" required onChange={(event) => void handleFeedFile(event)} /></label>
       {feed && <div className="gtfs-feed-summary" role="status"><strong>{feed.summary.publisherName}</strong><span>{locale === "ko" ? "운행 데이터 기간" : "Feed dates"}: {range}{feed.summary.version ? ` · v${feed.summary.version}` : ""}</span></div>}
@@ -3568,7 +3570,7 @@ function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, t
       <label className="check-field"><input type="checkbox" required checked={permissionConfirmed} onChange={(event) => setPermissionConfirmed(event.target.checked)} />{locale === "ko" ? "이 피드를 저장하고 시간표 및 제공된 경로 형태를 사용할 권한이 있음을 확인합니다." : "I have permission to retain this feed and use its timetable and any supplied route shapes."}</label>
       {error && <p className="form-error" role="alert">{error}</p>}
       {status && <p className="gtfs-route-status" role="status">{status}</p>}
-      <Button type="submit" size="sm" variant="outline" disabled={!feed || isParsing || isMatching || !fromCoordinate || !toCoordinate}>{isParsing ? (locale === "ko" ? "이 기기에서 읽는 중…" : "Reading on this device…") : isMatching ? (locale === "ko" ? "정류장 대조 중…" : "Matching stops…") : locale === "ko" ? "운행 찾기" : "Find services"}</Button>
+      <Button type="submit" size="sm" variant="outline" disabled={!feed || isParsing || isMatching || (!fromCoordinate && !hasMeaningfulGtfsStopName(fromStopName)) || (!toCoordinate && !hasMeaningfulGtfsStopName(toStopName))}>{isParsing ? (locale === "ko" ? "이 기기에서 읽는 중…" : "Reading on this device…") : isMatching ? (locale === "ko" ? "정류장 대조 중…" : "Matching stops…") : locale === "ko" ? "운행 찾기" : "Find services"}</Button>
     </form>
     {candidates.length > 0 && <ol className="gtfs-candidate-list">{candidates.map((candidate) => {
       const validSchedule = candidate.feedCoverage === "covered" && candidate.serviceState === "active" && !candidate.frequencyBased && Boolean(candidate.departure && candidate.arrival)
@@ -3591,12 +3593,23 @@ function TransitFeedImporter({ mode, date, targetTime, locale, fromCoordinate, t
       const headsign = gtfsDisplayName(candidate.headsign, candidate.headsignLocalName, candidate.headsignKoreanName, locale)
       const originName = gtfsDisplayName(candidate.originName, candidate.originLocalName, candidate.originKoreanName, locale)
       const destinationName = gtfsDisplayName(candidate.destinationName, candidate.destinationLocalName, candidate.destinationKoreanName, locale)
+      const endpointMatchLabel = (match: GtfsRouteCandidate["originMatch"], distance: number | null) => {
+        const method = match === "name"
+          ? locale === "ko" ? "정류장 이름 일치" : "name matched"
+          : locale === "ko" ? "좌표 근접" : "near map point"
+        if (distance === null) return `${method} · ${locale === "ko" ? "지도 거리 미확인" : "map distance unknown"}`
+        return `${method} · ${distance} m`
+      }
       const saveLabel = candidate.geometry
         ? locale === "ko" ? `경로 참고 저장 · ${routeName} · ${originName}에서 ${destinationName}까지` : `Use this route reference: ${routeName} from ${originName} to ${destinationName}`
         : locale === "ko" ? `시간표 참고 저장 · ${routeName} · ${originName}에서 ${destinationName}까지` : `Save schedule reference: ${routeName} from ${originName} to ${destinationName}`
       return <li key={candidate.id}>
         <div className="gtfs-candidate-heading"><strong>{routeName}{headsign ? ` · ${headsign}` : ""}</strong><span>{routeMode}{candidate.distanceKm !== null ? ` · ${candidate.distanceKm.toFixed(1)} km` : ""}</span></div>
-        <div className="gtfs-candidate-stops"><span>{originName}{candidate.originPlatform ? ` · ${candidate.originPlatform}` : ""} <small>{candidate.originDistanceMeters} m</small></span><span aria-hidden="true">→</span><span>{destinationName}{candidate.destinationPlatform ? ` · ${candidate.destinationPlatform}` : ""} <small>{candidate.destinationDistanceMeters} m</small></span></div>
+        <div className="gtfs-candidate-stops">
+          <span><strong>{locale === "ko" ? "승차" : "Board"}</strong> {originName}{candidate.originPlatform ? ` · ${candidate.originPlatform}` : ""} <small>{endpointMatchLabel(candidate.originMatch, candidate.originDistanceMeters)}</small></span>
+          <span aria-hidden="true">→</span>
+          <span><strong>{locale === "ko" ? "하차" : "Exit"}</strong> {destinationName}{candidate.destinationPlatform ? ` · ${candidate.destinationPlatform}` : ""} <small>{endpointMatchLabel(candidate.destinationMatch, candidate.destinationDistanceMeters)}</small></span>
+        </div>
         <small>{scheduleState}{candidate.durationMinutes !== null ? ` · ${candidate.durationMinutes} min` : ""} · {geometryState}</small>
         {candidate.transitStops.length > 0 && <details className="gtfs-candidate-sequence"><summary>{locale === "ko" ? `정류장 순서 · ${candidate.transitStops.length}` : `Stop sequence · ${candidate.transitStops.length}`}</summary><ol>{candidate.transitStops.map((stop) => <li key={`${candidate.id}:${stop.id}`}>{gtfsDisplayName(stop.name, stop.localName, stop.koreanName, locale)}{!stop.coordinate && <small>{locale === "ko" ? " · 위치 미확인" : " · location unknown"}</small>}</li>)}</ol></details>}
         <Button type="button" size="sm" variant="outline" aria-label={saveLabel} onClick={() => applyCandidate(candidate)}>{candidate.geometry ? locale === "ko" ? "경로 참고 저장" : "Use this route reference" : locale === "ko" ? "시간표 참고 저장" : "Save schedule reference"}</Button>
@@ -3760,7 +3773,7 @@ function LegInspector({ trip, dayId, visitDate, leg, locale, selectedSegmentId, 
       </section>
     })}
     {continuity && <p className="segment-continuity" data-testid="route-continuity-evidence">{continuity}</p>}
-    {gtfsSegment && <TransitFeedImporter mode={leg.mode} date={visitDate} targetTime={gtfsSegment.departure ?? routeTiming?.departure ?? null} locale={locale} fromCoordinate={gtfsFromPlace?.coordinate ?? null} toCoordinate={gtfsToPlace?.coordinate ?? null} onApply={(candidate, source) => onSaveGtfsRouteReference(dayId, leg.id, gtfsSegment.id, candidate, source)} />}
+    {gtfsSegment && <TransitFeedImporter mode={leg.mode} date={visitDate} targetTime={gtfsSegment.departure ?? routeTiming?.departure ?? null} locale={locale} fromCoordinate={gtfsFromPlace?.coordinate ?? null} toCoordinate={gtfsToPlace?.coordinate ?? null} fromStopName={gtfsSegment.boardAt} toStopName={gtfsSegment.exitAt} onApply={(candidate, source) => onSaveGtfsRouteReference(dayId, leg.id, gtfsSegment.id, candidate, source)} />}
     {leg.reconnectRequired && <div className="route-warning"><CircleHelp size={15} /> {t("unknownRoute")}</div>}
     <p className="inspector-private">{trip.timezone} · {t("plannedOnly")}</p>
   </div>
