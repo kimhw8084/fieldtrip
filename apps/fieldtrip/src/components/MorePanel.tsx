@@ -7,7 +7,7 @@ import { parseRouteSourcePreview } from "@/domain/route-source-preview"
 import { validateFamilySyncEndpoint, type FamilySyncCredentials } from "@/domain/family-sync"
 import { label, type LabelKey, type Locale } from "@/domain/labels"
 import { buildWalkRouteBatch } from "@/domain/route-batch"
-import { automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
+import { automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidatesForQuery, isPlaceResolutionJobCurrent, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, sortPlaceResolutionCandidates, writePlaceResolutionCache, type PlaceResolutionCandidate, type PlaceResolutionJob } from "@/domain/place-resolution"
 import type { AppStore, ConditionalPlan, DayPlan, Trip } from "@/domain/model"
 import type { OfflineMapPack } from "@/lib/database"
 
@@ -318,10 +318,7 @@ export function MorePanel({ trip, store, locale, day, offlineMapPack, damagedOff
         staleCount += 1
         continue
       }
-      const candidates = [...candidatesById.values()].sort((left, right) => {
-        const rank = { strong: 0, possible: 1, weak: 2 }
-        return rank[placeResolutionMatch(job.place, left)] - rank[placeResolutionMatch(job.place, right)]
-      }).slice(0, 8)
+      const candidates = sortPlaceResolutionCandidates(job, [...candidatesById.values()]).slice(0, 8)
       if (!candidates.length) {
         noCandidatePlaces += job.placeIds.length
         setResolutionBatch((current) => current?.requestId === requestId ? { ...current, noCandidatePlaces } : current)

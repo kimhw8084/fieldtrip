@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Place } from "../src/domain/model"
-import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionCandidateIdentity, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, writePlaceResolutionCache } from "../src/domain/place-resolution"
+import { applyPlaceCoordinateCandidate, automaticPlaceResolutionCandidate, automaticReferencePlaceResolutionCandidate, buildPlaceResolutionJobs, buildPlaceResolutionReferenceIndex, findPlaceResolutionCandidates, isPlaceResolutionJobCurrent, parsePlaceResolutionCandidates, placeResolutionBiasRevision, placeResolutionCacheKey, placeResolutionCandidateIdentity, placeResolutionContextDistanceMeters, placeResolutionMatch, placeResolutionRevision, placeResolverSearchUrl, readPlaceResolutionCache, sortPlaceResolutionCandidates, writePlaceResolutionCache } from "../src/domain/place-resolution"
 
 function place(values: Partial<Place> = {}): Place {
   return {
@@ -133,6 +133,38 @@ describe("optional place coordinate resolution", () => {
     expect(automaticPlaceResolutionCandidate(job, [longerName])).toBeNull()
   })
 
+  it("keeps Japanese partial names in the review queue without auto-selecting them", () => {
+    const target = place({ id: "branch-place", name: "青空屋神社前店", localName: "Aozora shrine-front branch" })
+    const feature = {
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [141.31, 43.05] },
+      properties: { "@osm_type": "node", "@id": 987, name: "青空屋", shop: "confectionery" },
+    }
+    const candidate = buildPlaceResolutionReferenceIndex([
+      { file: "local-places.geojson", sha256: "b".repeat(64), payload: { type: "FeatureCollection", features: [feature] } },
+    ], [target]).get(target.id)?.[0]
+    const job = buildPlaceResolutionJobs([target], new Map([[target.id, [141.31, 43.05]]]))[0]
+
+    expect(candidate).toMatchObject({ displayName: "青空屋", referenceGeometryType: "Point" })
+    expect(placeResolutionMatch(job.place, candidate!)).toBe("possible")
+    expect(automaticReferencePlaceResolutionCandidate(job, [candidate!])).toBeNull()
+
+    const genericCity = { ...candidate!, displayName: "札幌" }
+    expect(placeResolutionMatch(place({ name: "アカプラ", localName: "Akapura" }), genericCity)).toBe("weak")
+  })
+
+  it("orders same-confidence candidates by nearby mapped trip context", () => {
+    const target = place({ id: "context-place", name: "栄町駅", localName: "사카에마치역" })
+    const job = buildPlaceResolutionJobs([target], new Map([[target.id, [141.367, 43.113]]]))[0]
+    const far = { sourceKind: "openstreetmap" as const, osmType: "node" as const, osmId: 100, coordinate: [141.36, 43.11] as [number, number], displayName: "地下鉄栄町駅", category: "public_transport", type: "platform", sourceUrl: "https://www.openstreetmap.org/node/100" }
+    const near = { ...far, osmId: 101, coordinate: [141.3671, 43.1131] as [number, number], sourceUrl: "https://www.openstreetmap.org/node/101" }
+
+    expect(placeResolutionMatch(job.place, far)).toBe("possible")
+    expect(placeResolutionContextDistanceMeters(job.geographicBias, near)).toBeLessThan(placeResolutionContextDistanceMeters(job.geographicBias, far)!)
+    expect(sortPlaceResolutionCandidates(job, [far, near])).toEqual([near, far])
+    expect(automaticReferencePlaceResolutionCandidate(job, [near, far])).toBeNull()
+  })
+
   it("auto-populates only one exact candidate near a known itinerary anchor", () => {
     const job = buildPlaceResolutionJobs([place()], new Map([["place-a", [141.35, 43.06]]]))[0]
     const candidate = parsePlaceResolutionCandidates([{ osm_type: "node", osm_id: 5, lon: 141.351, lat: 43.061, display_name: "例駅, Example city" }])[0]
@@ -154,10 +186,11 @@ describe("optional place coordinate resolution", () => {
     }
     const index = buildPlaceResolutionReferenceIndex([{ file: "points.geojson", sha256: "a".repeat(64), payload: geojson }], [place()])
     const candidates = index.get("place-a") ?? []
-    expect(candidates).toHaveLength(2)
+    expect(candidates).toHaveLength(3)
     expect(candidates.map(placeResolutionCandidateIdentity)).toEqual([
       `reference:${"a".repeat(64)}:points.geojson:one`,
       `reference:${"a".repeat(64)}:points.geojson:two`,
+      `reference:${"a".repeat(64)}:points.geojson:similar`,
     ])
     expect(candidates.every((candidate) => candidate.sourceKind === "local_reference" && candidate.sourceUrl?.startsWith("https://official.example/"))).toBe(true)
     expect(candidates[0].address).toBe("1 Example Street")

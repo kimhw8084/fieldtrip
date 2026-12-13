@@ -1196,9 +1196,11 @@ test("keeps source uncertainty visible during manual place-candidate review", as
   const candidateReview = page.locator(".place-resolution-group")
   await expect(candidateReview).toContainText("Needs review")
   await expect(candidateReview.locator(".place-resolution-candidate")).toHaveCount(2)
-  await expect(candidateReview.locator(".place-source-note").first()).toContainText("Source note · unverified: Reference point only; visitor entrance not confirmed.")
+  const venueCandidate = candidateReview.locator(".place-resolution-candidate").filter({ hasText: "Reference point only; visitor entrance not confirmed." })
+  await expect(venueCandidate).toHaveCount(1)
+  await expect(venueCandidate.locator(".place-source-note")).toContainText("Source note · unverified: Reference point only; visitor entrance not confirmed.")
   if (testInfo.project.name === "chromium") await page.screenshot({ path: testInfo.outputPath("source-note-candidate-review-mobile.png"), fullPage: true })
-  await activate(page, candidateReview.locator(".place-resolution-candidate button").first())
+  await activate(page, venueCandidate.locator("button"))
   const selected = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolveDb, rejectDb) => {
       const request = indexedDB.open("fieldtrip-v1")

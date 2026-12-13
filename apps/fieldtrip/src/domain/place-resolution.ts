@@ -399,7 +399,7 @@ export function buildPlaceResolutionReferenceIndex(
           localName: place.localName,
           aliases: placeSearchAliases(place),
         }, candidate)
-        if (match !== "strong") continue
+        if (match === "weak") continue
         const candidates = result.get(place.id) ?? new Map<string, PlaceResolutionCandidate>()
         candidates.set(placeResolutionCandidateIdentity(candidate), candidate)
         result.set(place.id, candidates)
@@ -502,10 +502,42 @@ export function placeResolutionMatch(place: Pick<Place, "name" | "localName"> & 
   if (aliases.some((alias) => alias === primaryName || candidateNames.includes(alias))) return "strong"
   const display = candidateNames.join(" ")
   if (aliases.some((alias) => alias.length >= 4 && display.includes(alias))) return "possible"
+  if (aliases.some((alias) => candidateNames.some((candidateName) => cjkNameOverlap(alias, candidateName)))) return "possible"
   const words = aliases.flatMap((alias) => alias.match(/[\p{L}\p{N}]{3,}/gu) ?? [])
   const uniqueWords = [...new Set(words)]
   const matchingWords = uniqueWords.filter((word) => display.includes(word)).length
   return uniqueWords.length && matchingWords / uniqueWords.length >= 0.6 ? "possible" : "weak"
+}
+
+function cjkNameOverlap(left: string, right: string): boolean {
+  const shorter = Array.from(left).length <= Array.from(right).length ? left : right
+  const longer = shorter === left ? right : left
+  return Array.from(shorter).length >= 3
+    && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{3,}/u.test(shorter)
+    && longer.includes(shorter)
+}
+
+export function placeResolutionContextDistanceMeters(
+  geographicBias: PlaceCoordinate | null,
+  candidate: Pick<PlaceResolutionCandidate, "coordinate">,
+): number | null {
+  if (!geographicBias || !validCoordinate(geographicBias) || !validCoordinate(candidate.coordinate)) return null
+  return distanceMeters(geographicBias, candidate.coordinate)
+}
+
+export function sortPlaceResolutionCandidates(
+  job: Pick<PlaceResolutionJob, "place" | "geographicBias">,
+  candidates: PlaceResolutionCandidate[],
+): PlaceResolutionCandidate[] {
+  const rank = { strong: 0, possible: 1, weak: 2 }
+  return candidates.map((candidate, index) => ({ candidate, index })).sort((left, right) => {
+    const matchDifference = rank[placeResolutionMatch(job.place, left.candidate)] - rank[placeResolutionMatch(job.place, right.candidate)]
+    if (matchDifference) return matchDifference
+    const leftDistance = placeResolutionContextDistanceMeters(job.geographicBias, left.candidate)
+    const rightDistance = placeResolutionContextDistanceMeters(job.geographicBias, right.candidate)
+    if (leftDistance !== null && rightDistance !== null && leftDistance !== rightDistance) return leftDistance - rightDistance
+    return left.index - right.index
+  }).map(({ candidate }) => candidate)
 }
 
 function distanceMeters(left: PlaceCoordinate, right: PlaceCoordinate): number {
