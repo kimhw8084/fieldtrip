@@ -435,6 +435,7 @@ a { color: inherit; }
 .transport-reference > summary, .operator-schedule-editor > summary { display: flex; align-items: center; justify-content: space-between; gap: 7px; cursor: pointer; font-size: var(--ft-type-caption); font-weight: 610; }
 .transport-subsegments { display: grid; gap: 6px; margin: 9px 0 0; padding: 0; list-style: none; }
 .transport-subsegments li { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.transport-subsegments li.is-selected { padding-left: 8px; box-shadow: inset 2px 0 var(--foreground); }
 .transport-subsegments li div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .transport-subsegments li strong { font-size: var(--ft-type-caption); font-weight: 590; }
 .transport-subsegments li span, .transport-subsegments li small { color: var(--soft-text); font-size: var(--ft-type-micro); overflow-wrap: anywhere; }
@@ -491,9 +492,14 @@ a { color: inherit; }
 .directions-button { width: 100%; height: 34px; margin: 14px 0 9px; gap: 7px; font-size: var(--ft-type-control); }
 .inspector-private { display: block; color: var(--soft-text); font-size: var(--ft-type-micro); }
 .segment-detail { margin: 0; padding: 13px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; scroll-margin-top: 12px; }
+.segment-detail.is-selected { padding-left: 9px; box-shadow: inset 2px 0 var(--foreground); }
 .segment-continuity { margin: 3px 0 14px; color: var(--soft-text); font-size: var(--ft-type-caption); line-height: 1.45; }
 .segment-title { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 9px; font-size: var(--ft-type-control); font-weight: 600; text-transform: capitalize; }
 .segment-title > span:first-child { min-width: 0; display: flex; align-items: center; gap: 7px; }
+.segment-title-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; }
+.segment-map-focus { min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--soft-text); font-size: var(--ft-type-micro); font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.segment-map-focus[aria-pressed="true"] { border-color: var(--foreground); color: var(--foreground); }
+.segment-map-focus:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .segment-step-number { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px; color: var(--soft-text); font-size: var(--ft-type-micro); font-style: normal; font-variant-numeric: tabular-nums; }
 .segment-detail .segment-endpoint-flow { display: flex; align-items: center; gap: 7px; margin: 0 0 4px !important; color: var(--foreground) !important; font-size: var(--ft-type-control) !important; font-weight: 580; }
 .segment-endpoint-flow span:first-child, .segment-endpoint-flow span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

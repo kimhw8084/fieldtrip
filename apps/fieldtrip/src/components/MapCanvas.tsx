@@ -22,6 +22,7 @@ type Props = {
   places: Place[]
   selectedActivityId: string | null
   selectedLegId: string | null
+  selectedSegmentId: string | null
   playbackTime: number
   dark: boolean
   locale: Locale
@@ -32,6 +33,7 @@ type Props = {
   onOfflinePackError: (pack: OfflineMapPack, message: string) => void
   onSelectActivity: (id: string, dayId?: string) => void
   onSelectLeg: (id: string, dayId?: string) => void
+  onSelectSegment: (id: string, dayId: string) => void
   onSelectDay: (dayId: string) => void
   onPickCoordinate: (coordinate: [number, number]) => void
   onMapCenterChange: (coordinate: [number, number]) => void
@@ -550,7 +552,7 @@ function collisionOffsets(map: MapLibreMap, places: Place[], clearance = 56): [n
   return offsets
 }
 
-export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDays, layoutKey, places, selectedActivityId, selectedLegId, playbackTime, dark, locale, offlineMapPack, onlineBasemap, coordinatePicking, previewCoordinate, onOfflinePackError, onSelectActivity, onSelectLeg, onSelectDay, onPickCoordinate, onMapCenterChange, onOpenOfflineMaps, onVisibleDaysChange }: Props) {
+export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDays, layoutKey, places, selectedActivityId, selectedLegId, selectedSegmentId, playbackTime, dark, locale, offlineMapPack, onlineBasemap, coordinatePicking, previewCoordinate, onOfflinePackError, onSelectActivity, onSelectLeg, onSelectSegment, onSelectDay, onPickCoordinate, onMapCenterChange, onOpenOfflineMaps, onVisibleDaysChange }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null)
@@ -565,6 +567,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const mapContextKeyRef = useRef("")
   const selectedLegIdRef = useRef(selectedLegId)
   const selectedActivityIdRef = useRef(selectedActivityId)
+  const onSelectSegmentRef = useRef(onSelectSegment)
   const localeRef = useRef(locale)
   const coordinatePickingRef = useRef(coordinatePicking)
   const routeColorByRef = useRef<"day" | "mode">("day")
@@ -622,14 +625,14 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   const baselineGeojson = useMemo(() => comparisonVisibleDays.length ? buildMapRouteFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline") : null, [comparisonDays, comparisonVisibleDays])
   const visibleBaselineGeometryCount = baselineGeojson?.features.filter((feature) => visibleModes === null || (typeof feature.properties?.mode === "string" && visibleModes.includes(feature.properties.mode))).length ?? 0
   const geojson = useMemo(() => {
-    const active = buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId, paletteDays, "active", routeColorBy)
+    const active = buildMapRouteFeatures(shownDays, selectedLegId, selectedActivityId, paletteDays, "active", routeColorBy, selectedSegmentId)
     return baselineGeojson ? { ...active, features: [...baselineGeojson.features, ...active.features] } : active
-  }, [shownDays, selectedLegId, selectedActivityId, paletteDays, baselineGeojson, routeColorBy])
+  }, [shownDays, selectedLegId, selectedActivityId, selectedSegmentId, paletteDays, baselineGeojson, routeColorBy])
   const transitStopGeojson = useMemo(() => {
-    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, paletteDays, "active", routeColorBy, locale)
+    const active = buildMapTransitStopFeatures(shownDays, selectedLegId, selectedActivityId, paletteDays, "active", routeColorBy, locale, selectedSegmentId)
     const baseline = comparisonVisibleDays.length ? buildMapTransitStopFeatures(comparisonVisibleDays, null, null, comparisonDays, "baseline", routeColorBy, locale) : null
     return baseline ? { ...active, features: [...baseline.features, ...active.features] } : active
-  }, [shownDays, selectedLegId, selectedActivityId, paletteDays, comparisonVisibleDays, comparisonDays, routeColorBy, locale])
+  }, [shownDays, selectedLegId, selectedActivityId, selectedSegmentId, paletteDays, comparisonVisibleDays, comparisonDays, routeColorBy, locale])
   const geojsonRef = useRef(geojson)
   const transitStopGeojsonRef = useRef(transitStopGeojson)
   const routeEntries = useMemo(() => shownDays.flatMap((shownDay) => {
@@ -682,6 +685,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   useEffect(() => { paletteDaysRef.current = paletteDays }, [paletteDays])
   useEffect(() => { selectedLegIdRef.current = selectedLegId }, [selectedLegId])
   useEffect(() => { selectedActivityIdRef.current = selectedActivityId }, [selectedActivityId])
+  useEffect(() => { onSelectSegmentRef.current = onSelectSegment }, [onSelectSegment])
   useEffect(() => { localeRef.current = locale }, [locale])
   useEffect(() => { coordinatePickingRef.current = coordinatePicking }, [coordinatePicking])
   useEffect(() => { visibleModesRef.current = visibleModes }, [visibleModes])
@@ -823,6 +827,10 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
       const handleRouteClick = (event: MapLayerMouseEvent) => {
         if (coordinatePickingRef.current) return
         const properties = event.features?.[0]?.properties
+        if (properties?.scenarioRole === "active" && typeof properties.segmentId === "string" && typeof properties.dayId === "string") {
+          onSelectSegmentRef.current(properties.segmentId, properties.dayId)
+          return
+        }
         if (typeof properties?.legId === "string") onSelectLeg(properties.legId, typeof properties.dayId === "string" ? properties.dayId : undefined)
         else if (typeof properties?.activityId === "string") onSelectActivity(properties.activityId, typeof properties.dayId === "string" ? properties.dayId : undefined)
       }
@@ -1279,7 +1287,7 @@ export function MapCanvas({ day, playbackDay, contextDays, allDays, comparisonDa
   }, [dark])
 
   return (
-    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-transit-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey").length} data-transit-boarding-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey" && feature.properties.endpointRole === "boarding").length} data-transit-exit-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey" && feature.properties.endpointRole === "exit").length} data-source-route-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "source-route").length} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-route-color-by={routeColorBy} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
+    <section className="map-frame" aria-label="Trip map" data-map-idle={mapIdle ? "true" : "false"} data-map-center={mapViewport.center} data-map-zoom={mapViewport.zoom} data-map-dimensions={mapDimensions} data-map-segment-count={geojson.features.length - (baselineGeojson?.features.length ?? 0)} data-baseline-segment-count={baselineGeojson?.features.length ?? 0} data-transit-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey").length} data-transit-boarding-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey" && feature.properties.endpointRole === "boarding").length} data-transit-exit-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "journey" && feature.properties.endpointRole === "exit").length} data-source-route-stop-count={transitStopGeojson.features.filter((feature) => feature.properties.scenarioRole === "active" && feature.properties.scope === "source-route").length} data-visible-days={shownDays.length} data-visible-modes={visibleModes === null ? "all" : visibleModes.join(",")} data-route-color-by={routeColorBy} data-has-route-tray={routeEntries.length > 0} data-selected-day-id={day.id} data-selected-activity-id={selectedActivityId ?? ""} data-selected-leg-id={selectedLegId ?? ""} data-selected-segment-id={selectedSegmentId ?? ""} data-selected-route-geometry={selectedRoute ? "true" : "false"}>
       <div ref={container} className="map-canvas" />
       {selectedPlace?.coordinate && selectedPlaceZoom !== null && <button
         type="button"

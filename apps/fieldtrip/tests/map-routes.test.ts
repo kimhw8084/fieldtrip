@@ -114,6 +114,15 @@ describe("segment-level map geometry", () => {
     expect(features[2].properties?.weight).toBe(6)
   })
 
+  it("emphasizes one selected segment within a multi-segment journey", () => {
+    const features = buildMapRouteFeatures([day], "leg-a", null, [day], "active", "day", "transfer").features
+    expect(features.map((feature) => [feature.properties?.segmentId, feature.properties?.weight])).toEqual([
+      ["ride-a", 6],
+      ["transfer", 8],
+      ["walk-c", 6],
+    ])
+  })
+
   it("keeps an undirected corridor visible without a direction cue", () => {
     const corridor = { ...transfer, mode: "rail" as const, geometryDirection: "unknown" as const }
     const corridorDay = { ...day, legs: [{ ...leg, segments: [corridor] }] }
@@ -224,6 +233,8 @@ describe("segment-level map geometry", () => {
     expect(features.map((feature) => feature.properties.sequence)).toEqual([1, 3])
     expect(features[0].properties).toMatchObject({ coordinateQuality: "verified", selected: true, mode: "bus", sourceName: "Synthetic source", sourceRevision: "test-only" })
     expect(features[1].properties).toMatchObject({ coordinateQuality: "reference", selected: true, attribution: "Synthetic attribution" })
+    const focusedStops = buildMapTransitStopFeatures([busDay], null, null, [busDay], "active", "mode", "en", busSegment.id).features
+    expect(focusedStops.every((feature) => feature.properties.selected)).toBe(true)
   })
 
   it("uses the selected language for translated transit stop labels on the map", () => {

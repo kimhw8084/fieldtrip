@@ -363,7 +363,7 @@ function usableSegments(segments: Segment[]) {
   return segments.flatMap((segment, segmentIndex) => mapSegmentCoordinates(segment) ? [{ segment, segmentIndex }] : [])
 }
 
-export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null, paletteDays: DayPlan[] = days, scenarioRole: "active" | "baseline" = "active", colorBy: "day" | "mode" = "day"): FeatureCollection<LineString, MapRouteProperties> {
+export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | null, selectedActivityId: string | null, paletteDays: DayPlan[] = days, scenarioRole: "active" | "baseline" = "active", colorBy: "day" | "mode" = "day", selectedSegmentId: string | null = null): FeatureCollection<LineString, MapRouteProperties> {
   const features: Feature<LineString, MapRouteProperties>[] = []
   for (const day of days) {
     const paletteIndex = Math.max(0, paletteDays.findIndex((item) => item.id === day.id))
@@ -388,7 +388,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             geometryQuality: segment.geometryQuality,
             directional: geometryHasForwardDirection(segment),
             color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
-            weight: leg.id === selectedLegId ? 6 : 3.5,
+            weight: segment.id === selectedSegmentId ? 8 : leg.id === selectedLegId ? 6 : 3.5,
             offset: (visibleDayIndex - (days.length - 1) / 2) * 2.5 + (legIndex - (day.legs.length - 1) / 2) * 1.4 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
@@ -415,7 +415,7 @@ export function buildMapRouteFeatures(days: DayPlan[], selectedLegId: string | n
             geometryQuality: segment.geometryQuality,
             directional: geometryHasForwardDirection(segment),
             color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
-            weight: activity.id === selectedActivityId ? 6 : 3.5,
+            weight: segment.id === selectedSegmentId ? 8 : activity.id === selectedActivityId ? 6 : 3.5,
             offset: (visibleDayIndex - (days.length - 1) / 2) * 2.5 + (activityIndex - (segmentActivities.length - 1) / 2) * 1.1 + (scenarioRole === "baseline" ? 4 : 0),
           },
           geometry: { type: "LineString", coordinates: segment.geometry! },
@@ -434,6 +434,7 @@ export function buildMapTransitStopFeatures(
   scenarioRole: "active" | "baseline" = "active",
   colorBy: "day" | "mode" = "day",
   locale: Locale = "en",
+  selectedSegmentId: string | null = null,
 ): FeatureCollection<GeoJSONPoint, MapTransitStopProperties> {
   const features: Feature<GeoJSONPoint, MapTransitStopProperties>[] = []
   for (const day of days) {
@@ -469,7 +470,9 @@ export function buildMapTransitStopFeatures(
             attribution: stop.attribution,
             license: stop.license,
             color: colorBy === "mode" ? mapModeColor(segment.mode) : dayColor,
-            selected: legId === selectedLegId || activityId === selectedActivityId,
+            selected: selectedSegmentId
+              ? segment.id === selectedSegmentId
+              : legId === selectedLegId || activityId === selectedActivityId,
             scenarioRole,
           },
           geometry: { type: "Point", coordinates: coordinate },
